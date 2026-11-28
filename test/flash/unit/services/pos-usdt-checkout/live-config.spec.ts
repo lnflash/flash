@@ -72,6 +72,9 @@ it("isolates the store checkout scope from the test environment", () => {
   expect(parseLiveSettings({ ...config, POS_USDT_LIVE_SCOPES: production }).ok).toBe(true)
   expect(parseLiveSettings(config).ok).toBe(false)
   expect(
+    parseLiveSettings({ ...config, POS_USDT_LIVE_SCOPES: production + "/extra" }).ok,
+  ).toBe(false)
+  expect(
     parseLiveSettings({
       ...config,
       POS_USDT_LIVE_SCOPES: production + "," + base.POS_USDT_LIVE_SCOPES,

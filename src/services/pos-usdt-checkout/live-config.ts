@@ -72,12 +72,11 @@ export function parseLiveSettings(env: NodeJS.ProcessEnv): Parsed<LiveSettings> 
     }
   const scopes = parseScopes(env.POS_USDT_LIVE_SCOPES)
   if (!scopes.ok) return scopes
-  const includesProduction = scopes.value.includes(PROD_SCOPE)
-  if (
+  const matchesEnvironment =
     environment === "production"
-      ? !includesProduction || scopes.value.length !== 1
-      : includesProduction
-  )
+      ? scopes.value.length === 1 && scopes.value[0] === PROD_SCOPE
+      : scopes.value.every((scope) => scope !== PROD_SCOPE)
+  if (!matchesEnvironment)
     return {
       ok: false,
       reason: "POS_USDT_LIVE_SCOPES does not match the APNs environment",
