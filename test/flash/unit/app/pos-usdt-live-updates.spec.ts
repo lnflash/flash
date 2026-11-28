@@ -9,6 +9,7 @@ import {
   livePayload,
   LiveStore,
   liveUpdateService,
+  LEASE_MS,
   MAX_ATTEMPTS,
   pushFor,
   PushResult,
@@ -34,22 +35,23 @@ function memoryStore() {
   const docs = new Map<string, Held>()
   const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v))
   const store: LiveStore = {
-    async load(k) {
+    async load(k, lease) {
       const d = docs.get(k)
-      if (!d) return null
+      if (!d || (lease && lease !== d.lease)) return null
       const out = copy(d)
       delete out.lease
       delete out.leaseUntil
       return out
     },
-    async save(doc) {
+    async save(doc, lease) {
       const cur = docs.get(doc._id)
       if (doc.version === 0) {
         if (cur) return false
         docs.set(doc._id, { ...copy(doc), version: 1 })
         return true
       }
-      if (!cur || cur.version !== doc.version) return false
+      if (!cur || cur.version !== doc.version || (lease && lease !== cur.lease))
+        return false
       docs.set(doc._id, {
         ...copy(doc),
         version: doc.version + 1,
@@ -231,7 +233,7 @@ describe("opting in", () => {
     const env = setup()
     await env.consent({ status: "PAID", stage: 1, folded: false } as never)
     await run(env, 10_000)
-    expect(env.sent).toEqual([])
+    expect(env.sent.map((s) => s.push.stage)).toEqual([-1])
   })
 
   it("refuses a new device once the checkout is paid", async () => {
@@ -277,7 +279,8 @@ describe("the outbox", () => {
     const env = setup()
     await env.enroll(1, 1)
     await run(env, 5_000)
-    expect(env.sent).toEqual([])
+    expect(env.sent.map((s) => s.push.stage)).toEqual([-1])
+    const baseline = env.sent.shift()!
 
     env.statuses.set(KEY, "DETECTED")
     await run(env, 5_000)
@@ -285,6 +288,7 @@ describe("the outbox", () => {
     env.statuses.set(KEY, "PAID")
     await run(env, 10_000)
     expect(ranks(env.sent)).toEqual([0, 1, 2, 3])
+    expect(env.sent[0].push.timestamp).toBeGreaterThan(baseline.push.timestamp)
 
     const gaps = env.sent.slice(1).map((s, i) => s.at - env.sent[i].at)
     for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(2_000)
@@ -311,6 +315,119 @@ describe("the outbox", () => {
     expect(ranks(env.sent)).toEqual([2, 3])
   })
 
+  it("finishes a verified payment even if the checkout becomes unreadable", async () => {
+    const env = setup()
+    await env.enroll(1, 1)
+    env.statuses.set(KEY, "PAID")
+    await env.tick()
+    ;(env.deps.checkout.status as jest.Mock).mockRejectedValue(new Error("unavailable"))
+    await run(env, 5_000)
+    expect(ranks(env.sent)).toEqual([2, 3])
+    expect(slot(env).state).toBe("DONE")
+  })
+
+  it("corrects both devices after a block replacement, detects again and keeps payment terminal", async () => {
+    const env = setup()
+    await env.enroll(1, 1)
+    await env.enroll(2, 2)
+    for (const status of ["DETECTED", "AWAITING_PAYMENT", "DETECTED"] as const) {
+      env.statuses.set(KEY, status)
+      await run(env, 8_000)
+    }
+    env.statuses.set(KEY, "PAID")
+    env.advance(3_000)
+    await env.tick()
+    env.statuses.set(KEY, "AWAITING_PAYMENT")
+    await expect(env.enroll(3, 3)).rejects.toThrow("already paid")
+    await run(env, 8_000)
+    for (const device of [token(1), token(2)]) {
+      const pushes = env.sent.filter((s) => s.token === device).map((s) => s.push)
+      expect(pushes.map((p) => [p.stage, p.folded])).toEqual([
+        [0, true],
+        [0, false],
+        [-1, false],
+        [0, true],
+        [0, false],
+        [1, true],
+        [1, false],
+      ])
+      expect(pushes.filter((p) => p.end)).toEqual([pushes[6]])
+      expect(pushes.slice(1).every((p, i) => p.timestamp > pushes[i].timestamp)).toBe(
+        true,
+      )
+    }
+  })
+
+  it("corrects a detection with a lost acknowledgement and supersedes an ambiguous correction", async () => {
+    const env = setup()
+    await env.enroll(1, 1)
+    env.statuses.set(KEY, "DETECTED")
+    env.results.push({ kind: "retry", reason: "timeout" })
+    await env.tick()
+    env.statuses.set(KEY, "AWAITING_PAYMENT")
+    env.advance(1_000)
+    env.results.push({ kind: "retry", reason: "timeout" })
+    await env.tick()
+    env.statuses.set(KEY, "DETECTED")
+    await run(env, 8_000)
+    expect(env.sent.map((s) => [s.push.stage, s.push.folded])).toEqual([
+      [0, true],
+      [-1, false],
+      [0, true],
+      [0, false],
+    ])
+    expect(slot(env)).toMatchObject({ state: "ACTIVE", attempts: 0, sentRank: 1 })
+  })
+
+  it("discards a slow status read after another worker replaces its lease", async () => {
+    const env = setup()
+    await env.enroll(1, 1)
+    let releaseOldRead!: () => void
+    const started = new Promise<void>((resolve) => {
+      ;(env.deps.checkout.status as jest.Mock).mockImplementationOnce(() => {
+        resolve()
+        return new Promise((done) => {
+          releaseOldRead = () => done("DETECTED")
+        })
+      })
+    })
+    const oldPass = env.tick()
+    await started
+    env.advance(LEASE_MS + 1)
+    await env.tick()
+    releaseOldRead()
+    await oldPass
+    expect(env.sent.map((s) => s.push.stage)).toEqual([-1])
+    expect(env.docs.get(KEY)!.stage).toBe(-1)
+  })
+
+  it("ignores an older push acknowledgement after another worker corrects the activity", async () => {
+    const env = setup()
+    await env.enroll(1, 1)
+    env.statuses.set(KEY, "DETECTED")
+    let releaseOldPush!: () => void
+    const started = new Promise<void>((resolve) => {
+      env.transport.send.mockImplementationOnce((tok: string, push: LivePush) => {
+        env.sent.push({ token: tok, push, at: env.now() })
+        resolve()
+        return new Promise((done) => {
+          releaseOldPush = () => done({ kind: "gone", reason: "Unregistered" })
+        })
+      })
+    })
+    const oldPass = env.tick()
+    await started
+    env.advance(LEASE_MS + 1)
+    env.statuses.set(KEY, "AWAITING_PAYMENT")
+    await env.tick()
+    releaseOldPush()
+    await oldPass
+    await run(env, 5_000)
+    expect(env.sent.map((s) => s.push.stage)).toEqual([0, -1])
+    expect(env.sent[1].push.timestamp).toBeGreaterThan(env.sent[0].push.timestamp)
+    expect(slot(env).state).toBe("ACTIVE")
+  })
+
   it("builds exactly the payload the private relay sends, and nothing about the sale", () => {
     const now = 1_800_000_000
     // apple-relay.cjs, for a stage and a pose.
@@ -324,6 +441,7 @@ describe("the outbox", () => {
       return { aps }
     }
     expect(livePayload(pushFor(0, now))).toEqual(relay(0, true))
+    expect(livePayload(pushFor(-2, now))).toEqual(relay(-1, false))
     expect(livePayload(pushFor(1, now))).toEqual(relay(0, false))
     expect(livePayload(pushFor(2, now))).toEqual(relay(1, true))
     expect(livePayload(pushFor(3, now))).toEqual(relay(1, false))

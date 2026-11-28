@@ -1,13 +1,11 @@
-# POS USDT Live Activity updates (iOS, APNs sandbox preview)
+# POS USDT Live Activity updates (iOS)
 
 The server side of the iOS Live Activity for a public POS USDT checkout. The
 private workstation observer (`qa/watch-apple.py` + `qa/apple-relay.cjs`) works
 by reading a token off a USB-paired phone. This replaces it with a deployable
 path: the app opts a device in over GraphQL, and a worker sends the pushes.
 
-It is **off by default**, only talks to the **APNs sandbox**, and production
-APNs is not implemented. Turning production on needs a reviewed code change,
-not a configuration change.
+The service is off by default. Select the APNs environment that issued the activity token. Store builds use the Flash production checkout scope and the com.flash.pos app topic.
 
 ## What it does
 
@@ -18,19 +16,23 @@ not a configuration change.
 - **Progress comes only from the checkout**: `followedStatus`, the same verified,
   throttled read-back the POS's own status poll runs. A device can never give a
   milestone: the input has no stage, status or amount.
-- **Pushes, at most four per device**, each at least 2 s after the previous one,
-  with strictly increasing APNs timestamps:
+- **Pushes per device.** The worker reconciles a newly enrolled activity to the
+  current receipt and sends each pose once after APNs accepts it. Pushes carry
+  increasing APNs timestamps. Accepted poses are spaced at least 2 s apart.
 
   | rank | checkout status | pose   | APNs event |
   |------|-----------------|--------|------------|
+  | -2   | AWAITING_PAYMENT | resting | `update` |
   | 0    | DETECTED        | folded | `update`   |
   | 1    | DETECTED        | lifted | `update`   |
   | 2    | PAID            | folded | `update`   |
   | 3    | PAID            | lifted | `end` (terminal, dismissed after 300 s) |
 
-  The worker sends only the poses for the stage the checkout is in now, so a sale
-  first seen PAID gets ranks 2 and 3 only. Once APNs accepts a rank, it is never
-  sent again and never goes backwards. Only an accepted rank 3 ends a device.
+  A sale first seen PAID gets ranks 2 and 3 only. If a block replacement removes
+  the detected transfer before settlement, the worker sends Awaiting payment
+  (widget stage -1). If the transfer is included again, the device can display
+  both detection poses again. Verified PAID is terminal. Only an accepted rank 3
+  ends a device.
 - **Failure isolation**: the opt-in and the worker have their own collection,
   rate limits and process. Nothing here writes a checkout row or a credit. A
   failure in the store, vault, APNs or worker can delay a lock-screen update.
@@ -90,7 +92,8 @@ The headers are `apns-push-type: liveactivity`, `apns-topic:
         "content-state":{"stage":0,"cents":0,"folded":true,"singleStroke":false}}}
 ```
 
-`event` is `"end"` only for `stage: 1, folded: false`, which also adds
+`stage: -1, folded: false` shows Awaiting payment. `event` is `"end"` only
+for `stage: 1, folded: false`, which also adds
 `"dismissal-date": timestamp + 300`. `ContentState` is unchanged from the
 current widget. No receipt, amount, wallet, address or account is ever sent.
 ActivityKit drops a push whose timestamp is not newer, and the server never
@@ -106,7 +109,7 @@ worker exits 0 with a log line that names the variable but not its value.
 |----------|-------|
 | `POS_USDT_CHECKOUT_ENABLED` | `true` (the checkout itself, see `flash.ts`) |
 | `POS_USDT_LIVE_UPDATES_ENABLED` | `true` |
-| `POS_USDT_LIVE_APNS_ENVIRONMENT` | `sandbox`. This is the only accepted value; `production` keeps the feature off. |
+| `POS_USDT_LIVE_APNS_ENVIRONMENT` | `sandbox` or `production`. Production requires the single scope `https://api.flashapp.me/graphql`. Sandbox refuses that scope. |
 | `POS_USDT_LIVE_SCOPES` | 1–3 comma-separated endpoints, exactly as the app hashes them, in canonical URL form (`new URL(s).toString() === s`). For example: `https://api.test.flashapp.me/graphql` |
 | `POS_USDT_LIVE_TOKEN_KEYS` *or* `POS_USDT_LIVE_TOKEN_KEYS_FILE` | keyring `kid:base64(32 random bytes)[,kid:…]`. The first key seals and every listed key opens. The file form must not be readable by "other" (for example, a secret volume with `defaultMode: 0440` and `fsGroup`). |
 | `POS_USDT_LIVE_FOLLOW_MINUTES` | optional, 1–480, default 60 |
@@ -118,11 +121,11 @@ Worker only:
 | `POS_USDT_LIVE_APNS_TEAM_ID` | 10-character Apple team id |
 | `POS_USDT_LIVE_APNS_KEY_ID` | 10-character key id of the token-signing key |
 | `POS_USDT_LIVE_APNS_KEY_FILE` | path to the `.p8` (P-256). It must not be readable by "other". Keep it in the secret store; never in the image or the repo. |
-| `POS_USDT_LIVE_APNS_TOPIC` | `<bundle id>.push-type.liveactivity`, for example `com.flash.pos.preview.push-type.liveactivity` |
+| `POS_USDT_LIVE_APNS_TOPIC` | `<bundle id>.push-type.liveactivity`, `com.flash.pos.push-type.liveactivity` for production, for example `com.flash.pos.preview.push-type.liveactivity` in development |
 
 **Worker.** Run `node lib/servers/pos-usdt-live-worker.js` with the same config
 as the API. Run one or more replicas: receipts are leased, so a push is sent by
-one worker only. No chart is included. Scale it to 0 to stop pushes; enrolment
+one worker only. Scale it to 0 to stop pushes; enrolment
 keeps working and the backlog expires on its own.
 
 **Rate limits** (`src/domain/rate-limit/index.ts`):
@@ -156,8 +159,6 @@ until the app sends a new one. A provider-token refusal (403) is retried, and
 
 ## Not included
 
-- Production APNs: no host, no flag.
-- A Helm chart or deployment for the worker.
+- Android delivery through APNs. Android follows the receipt with its user-started foreground service.
 - Waking the worker from the IBEX Hub webhook. It polls each followed receipt
   every 3 s instead, so the hub route stays unchanged.
-- Android: it uses its own user-started foreground service.

@@ -48,6 +48,20 @@ export type Row = {
   attempt?: string
   // The sale can never get a destination.
   failed?: FailReason
+  // Set by the store when the row is first reserved.
+  createdAt?: Date
+}
+
+/**
+ * Optional early sighting of the payment on its own chain (see
+ * ethereum-detector.ts). Asked only while IBEX shows nothing for the sale: it
+ * can show DETECTED, never PAID. Neither method may throw.
+ */
+export type ChainDetector = {
+  // The sale's address was just published: transfers from now on are its own.
+  watch(key: string, address: string): Promise<void>
+  // A canonical, successful USDT transfer to the sale's address exists.
+  detected(row: Row): Promise<boolean>
 }
 
 export type CreditState = "DETECTED" | "POSTED"
@@ -112,6 +126,7 @@ export type Dependencies = {
   // Check eligibility before issuing an address. Existing receipt holders
   // can still follow a payment after the merchant stops taking new sales.
   enabled(walletId: string): boolean | string | Promise<boolean | string>
+  allocationsPaused?: boolean
   limitNew(walletId: string, ip: string): Promise<void>
   // Throws ProviderRejectedError when IBEX certainly created nothing; any
   // other throw is treated as "may have created one".
@@ -121,6 +136,7 @@ export type Dependencies = {
   // null when IBEX cannot be read right now.
   readPosted(transactionId: string): Promise<PostedReadback | null>
   report(event: string, detail: Record<string, unknown>): void
+  chain?: ChainDetector
 }
 
 export class UsdtCheckoutError extends Error {}
@@ -366,7 +382,19 @@ export function usdtCheckoutService(d: Dependencies) {
     return credits
   }
 
-  function receipt(id: string, row: Row, credits: Credit[]) {
+  // IBEX's verified accounting first; the chain can only add DETECTED to a
+  // sale IBEX shows nothing for yet.
+  async function statusOf(row: Row, credits: Credit[]): Promise<UsdtCheckoutStatus> {
+    const status = classify(row.amountMinor, credits)
+    if (status !== "AWAITING_PAYMENT" || !d.chain) return status
+    try {
+      return (await d.chain.detected(row)) ? "DETECTED" : status
+    } catch {
+      return status
+    }
+  }
+
+  function receipt(id: string, row: Row, status: UsdtCheckoutStatus) {
     if (!row.address || !row.receiveInfoId || row.network !== USDT_NETWORK)
       throw working()
     return {
@@ -374,7 +402,7 @@ export function usdtCheckoutService(d: Dependencies) {
       recipientWalletId: row.recipientWalletId,
       address: row.address,
       network: row.network,
-      status: classify(row.amountMinor, credits),
+      status,
       amountMinor: row.amountMinor,
     }
   }
@@ -497,7 +525,7 @@ export function usdtCheckoutService(d: Dependencies) {
 
   return {
     async supports(walletId?: string) {
-      return walletId ? Boolean(await d.enabled(walletId)) : false
+      return walletId && !d.allocationsPaused ? Boolean(await d.enabled(walletId)) : false
     },
 
     async create(
@@ -524,6 +552,9 @@ export function usdtCheckoutService(d: Dependencies) {
       const id = hash("flash-pos-usdt-v1/" + recipientWalletId + "/" + requestId)
       const key = hash(id)
       let row = await d.store.read(key)
+      // A published address remains usable and its credit can settle during a rollout pause.
+      if (d.allocationsPaused && !row?.address)
+        throw new UsdtCheckoutError("New USDT checkouts are paused.")
       const newRecord = !row
       if (!row) {
         await d.limitNew(recipientWalletId, ip)
@@ -546,7 +577,8 @@ export function usdtCheckoutService(d: Dependencies) {
         throw new UsdtCheckoutError(
           "This sale reference already has different payment details.",
         )
-      if (row.address) return receipt(id, row, await d.store.credits(key))
+      if (row.address)
+        return receipt(id, row, await statusOf(row, await d.store.credits(key)))
       if (row.failed)
         throw new UsdtCheckoutError(
           "This sale cannot receive a payment. Start a new sale.",
@@ -571,7 +603,9 @@ export function usdtCheckoutService(d: Dependencies) {
           }
           throw err
         }
-        return receipt(id, { ...current, ...allocation }, [])
+        // One store write, no chain call: anchors the sale's start for the detector.
+        await d.chain?.watch(key, allocation.address).catch(() => undefined)
+        return receipt(id, { ...current, ...allocation }, "AWAITING_PAYMENT")
       } finally {
         await d.store.release(key, lease)
       }
@@ -583,7 +617,7 @@ export function usdtCheckoutService(d: Dependencies) {
       if (!capability.test(key)) return null
       const row = await d.store.read(key)
       if (!row?.address || !row.receiveInfoId || row.network !== USDT_NETWORK) return null
-      return classify(row.amountMinor, await confirmedCredits(key, row))
+      return statusOf(row, await confirmedCredits(key, row))
     },
 
     async status(id: string) {
@@ -592,7 +626,7 @@ export function usdtCheckoutService(d: Dependencies) {
       const row = await d.store.read(key)
       if (!row || !row.address || row.network !== USDT_NETWORK) throw unknownCheckout()
       const credits = await confirmedCredits(key, row)
-      return receipt(id, row, credits)
+      return receipt(id, row, await statusOf(row, credits))
     },
 
     /**

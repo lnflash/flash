@@ -91,12 +91,17 @@ const fields = (doc: LiveDoc) => ({
 })
 
 export const posUsdtLiveStore: LiveStore = {
-  async load(key) {
+  async load(key, lease) {
     await ensureIndexes()
-    const d = await PosUsdtLiveUpdate.findById(key).lean<Doc>().exec()
+    const d = await PosUsdtLiveUpdate.findOne({
+      _id: { $eq: key },
+      ...(lease && { lease: { $eq: lease } }),
+    })
+      .lean<Doc>()
+      .exec()
     return d ? fromDoc(d) : null
   },
-  async save(doc) {
+  async save(doc, lease) {
     await ensureIndexes()
     if (doc.version === 0) {
       try {
@@ -108,7 +113,11 @@ export const posUsdtLiveStore: LiveStore = {
       }
     }
     const r = await PosUsdtLiveUpdate.updateOne(
-      { _id: { $eq: doc._id }, version: { $eq: doc.version } },
+      {
+        _id: { $eq: doc._id },
+        version: { $eq: doc.version },
+        ...(lease && { lease: { $eq: lease } }),
+      },
       { $set: { ...fields(doc), version: doc.version + 1 } },
     )
     return r.modifiedCount === 1

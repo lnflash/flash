@@ -8,7 +8,7 @@ import { DEFAULT_FOLLOW_MS, MAX_FOLLOW_MS } from "@app/pos-usdt-checkout/live-up
  * API and worker:
  *   POS_USDT_CHECKOUT_ENABLED=true          the checkout itself (flash.ts)
  *   POS_USDT_LIVE_UPDATES_ENABLED=true
- *   POS_USDT_LIVE_APNS_ENVIRONMENT=sandbox  the only accepted value
+ *   POS_USDT_LIVE_APNS_ENVIRONMENT=sandbox or production
  *   POS_USDT_LIVE_SCOPES                    comma-separated endpoints, exactly
  *                                           as the app hashes them into the
  *                                           sale key (1-3, canonical URL form)
@@ -21,7 +21,13 @@ import { DEFAULT_FOLLOW_MS, MAX_FOLLOW_MS } from "@app/pos-usdt-checkout/live-up
  *   POS_USDT_LIVE_APNS_TOPIC                "<bundle id>.push-type.liveactivity"
  */
 
-export type LiveSettings = { scopes: string[]; followMs: number }
+export type ApnsEnvironment = "sandbox" | "production"
+const PROD_SCOPE = "https://api.flashapp.me/graphql"
+export type LiveSettings = {
+  scopes: string[]
+  followMs: number
+  environment: ApnsEnvironment
+}
 export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string }
 
 export function parseScopes(raw: string | undefined): Parsed<string[]> {
@@ -58,11 +64,23 @@ export function parseScopes(raw: string | undefined): Parsed<string[]> {
 export function parseLiveSettings(env: NodeJS.ProcessEnv): Parsed<LiveSettings> {
   if (env.POS_USDT_LIVE_UPDATES_ENABLED !== "true")
     return { ok: false, reason: "POS_USDT_LIVE_UPDATES_ENABLED is not true" }
-  // Production pushes are not implemented; sandbox must be said explicitly.
-  if (env.POS_USDT_LIVE_APNS_ENVIRONMENT !== "sandbox")
-    return { ok: false, reason: "POS_USDT_LIVE_APNS_ENVIRONMENT is not sandbox" }
+  const environment = env.POS_USDT_LIVE_APNS_ENVIRONMENT
+  if (environment !== "production" && environment !== "sandbox")
+    return {
+      ok: false,
+      reason: "POS_USDT_LIVE_APNS_ENVIRONMENT must be sandbox or production",
+    }
   const scopes = parseScopes(env.POS_USDT_LIVE_SCOPES)
   if (!scopes.ok) return scopes
+  const matchesEnvironment =
+    environment === "production"
+      ? scopes.value.length === 1 && scopes.value[0] === PROD_SCOPE
+      : scopes.value.every((scope) => scope !== PROD_SCOPE)
+  if (!matchesEnvironment)
+    return {
+      ok: false,
+      reason: "POS_USDT_LIVE_SCOPES does not match the APNs environment",
+    }
   const minutes = (env.POS_USDT_LIVE_FOLLOW_MINUTES || "").trim()
   let followMs = DEFAULT_FOLLOW_MS
   if (minutes) {
@@ -70,5 +88,5 @@ export function parseLiveSettings(env: NodeJS.ProcessEnv): Parsed<LiveSettings> 
       return { ok: false, reason: "POS_USDT_LIVE_FOLLOW_MINUTES must be 1 to 480" }
     followMs = Number(minutes) * 60_000
   }
-  return { ok: true, value: { scopes: scopes.value, followMs } }
+  return { ok: true, value: { scopes: scopes.value, followMs, environment } }
 }

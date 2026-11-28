@@ -22,16 +22,15 @@ import type { UsdtCheckoutStatus } from "./checkout"
  * push token. The caller never sends a milestone: the stage is always the
  * checkout's real status.
  *
- * The outbox sends, per device, at most four pushes in this order, each at
- * least MIN_GAP_MS after the previous one, with strictly increasing APNs
- * timestamps:
+ * The outbox reconciles each new activity to the checkout and sends changes
+ * with strictly increasing APNs timestamps. Awaiting takes one update.
+ * Detection and payment each have two poses:
  *
  *   rank 0  DETECTED folded      rank 2  PAID folded
  *   rank 1  DETECTED lifted      rank 3  PAID lifted  (event "end", terminal)
  *
- * Only the poses of the stage the checkout is in now are sent: a sale first
- * seen PAID goes straight to rank 2. A rank is never sent twice once APNs
- * accepted it, and never goes backwards.
+ * A replaced block may return a detected checkout to awaiting and a new
+ * block may detect it again. Once paid, only the terminal poses are sent.
  */
 
 export const SALE_KEY_DOMAIN = "flash.pos.usdt-flight.v1"
@@ -57,6 +56,8 @@ export const MAX_FOLLOW_MS = 8 * 60 * 60 * 1000
 export const APNS_EXPIRATION_S = 180
 export const DISMISS_AFTER_S = 300
 export const LEASE_MS = 60_000
+// -1 means unsent in deployed rows. Awaiting is a single, nonterminal pose.
+const AWAITING_RANK = -2
 
 const hex64 = /^[0-9a-f]{64}$/
 // Hex as ActivityKit's pushToken Data is exported: 16 to 512 bytes, lowercase.
@@ -96,7 +97,7 @@ export type Slot = {
   // The push token, sealed by the vault. Only while ACTIVE.
   sealed?: string
   tokenDigest?: string
-  // Highest rank APNs accepted, -1 before the first.
+  // Accepted pose in the current stage, -1 until reconciled.
   sentRank: number
   // Last APNs timestamp (seconds) handed out for this slot, accepted or not.
   lastTimestamp: number
@@ -113,7 +114,7 @@ export type LiveDoc = {
   createdAt: number
   followUntil: number
   expiresAt: number
-  // Highest stage seen: -1 awaiting, 0 detected, 1 paid.
+  // Last checkout stage: -1 awaiting, 0 detected, 1 paid (terminal).
   stage: number
   slots: Slot[]
   slotsCreated: number
@@ -122,11 +123,12 @@ export type LiveDoc = {
 }
 
 export type LiveStore = {
-  load(key: string): Promise<LiveDoc | null>
+  // When a worker supplies a lease, only its current holder can read or save.
+  load(key: string, lease?: string): Promise<LiveDoc | null>
   // Inserts when doc.version is 0, else replaces the stored doc only if its
   // version still equals doc.version. False on a lost race. Never touches
   // the lease.
-  save(doc: LiveDoc): Promise<boolean>
+  save(doc: LiveDoc, lease?: string): Promise<boolean>
   // Leases up to `limit` docs that are not done and are due.
   claimDue(now: number, lease: string, leaseMs: number, limit: number): Promise<string[]>
   release(key: string, lease: string): Promise<void>
@@ -139,7 +141,7 @@ export type Vault = {
 
 export type LivePush = {
   timestamp: number
-  stage: 0 | 1
+  stage: -1 | 0 | 1
   folded: boolean
   end: boolean
 }
@@ -210,7 +212,7 @@ export const stageOf = (status: UsdtCheckoutStatus) =>
 
 /** The next rank to send a slot for this stage, if any. */
 export function nextRank(sentRank: number, stage: number): number | undefined {
-  if (stage < 0) return undefined
+  if (stage < 0) return sentRank === AWAITING_RANK ? undefined : AWAITING_RANK
   const fold = stage * 2
   if (sentRank < fold) return fold
   if (sentRank < fold + 1) return fold + 1
@@ -218,6 +220,7 @@ export function nextRank(sentRank: number, stage: number): number | undefined {
 }
 
 export function pushFor(rank: number, timestamp: number): LivePush {
+  if (rank === AWAITING_RANK) return { timestamp, stage: -1, folded: false, end: false }
   const stage = rank >= 2 ? 1 : 0
   const folded = rank % 2 === 0
   return { timestamp, stage, folded, end: stage === 1 && !folded }
@@ -288,12 +291,13 @@ export function liveUpdateService(d: Dependencies) {
   // Load, change and store one doc, retrying a lost race.
   async function mutate<T>(
     key: string,
+    lease: string | undefined,
     change: (doc: LiveDoc | null) => { doc?: LiveDoc; value: T },
   ): Promise<T> {
     for (let i = 0; i < 5; i++) {
-      const loaded = await d.store.load(key)
+      const loaded = await d.store.load(key, lease)
       const { doc, value } = change(loaded ? clone(loaded) : null)
-      if (!doc || (await d.store.save(doc))) return value
+      if (!doc || (await d.store.save(doc, lease))) return value
     }
     throw new LiveUpdateError("Live updates are busy. Retry in a moment.")
   }
@@ -355,7 +359,7 @@ export function liveUpdateService(d: Dependencies) {
     const digest = action === "ENROLL" ? tokenDigest(key, pushToken as string) : undefined
     const now = d.now()
 
-    const outcome = await mutate<ConsentResult | Refusal>(key, (loaded) => {
+    const outcome = await mutate<ConsentResult | Refusal>(key, undefined, (loaded) => {
       const doc = loaded ?? fresh(key, now)
       // Nothing is held for an ended receipt, so a withdrawal is already true.
       if (doc.done || now >= doc.followUntil)
@@ -389,7 +393,7 @@ export function liveUpdateService(d: Dependencies) {
 
       const token = pushToken as string
       if (!slot) {
-        if (status === "PAID") return { value: "paid" }
+        if (status === "PAID" || doc.stage === 1) return { value: "paid" }
         if (activeOthers >= MAX_LIVE_DEVICES || doc.slots.length >= MAX_SLOTS)
           return { value: "full" }
         doc.slots.push({
@@ -416,10 +420,13 @@ export function liveUpdateService(d: Dependencies) {
         return { value: "conflict" }
       }
       if (slot.state === "DONE") return { value: "finished" }
+      if (slot.state !== "ACTIVE" && (status === "PAID" || doc.stage === 1))
+        return { value: "paid" }
       if (slot.state !== "ACTIVE" && activeOthers >= MAX_LIVE_DEVICES)
         return { value: "full" }
       // A rotated token, or a new opt-in after a withdrawal or a dead token.
       const wasActive = slot.state === "ACTIVE"
+      if (!wasActive) slot.sentRank = -1
       slot.seq = tokenSequence
       slot.state = "ACTIVE"
       slot.sealed = d.vault.seal(token, aad)
@@ -447,8 +454,8 @@ export function liveUpdateService(d: Dependencies) {
   }
 
   // Hands out the next push of one slot, with its timestamp stored first.
-  async function reserve(key: string, slotId: string, now: number) {
-    return mutate<Reservation | undefined>(key, (doc) => {
+  async function reserve(key: string, slotId: string, now: number, lease: string) {
+    return mutate<Reservation | undefined>(key, lease, (doc) => {
       if (!doc || doc.done) return { value: undefined }
       const slot = doc.slots.find((s) => s.id === slotId)
       if (!slot || slot.state !== "ACTIVE" || !slot.sealed || slot.nextAt > now)
@@ -464,15 +471,27 @@ export function liveUpdateService(d: Dependencies) {
     })
   }
 
-  async function settle(key: string, r: Reservation, result: PushResult, now: number) {
-    await mutate<void>(key, (doc) => {
+  async function settle(
+    key: string,
+    r: Reservation,
+    result: PushResult,
+    now: number,
+    lease: string,
+  ) {
+    await mutate<void>(key, lease, (doc) => {
       const slot = doc?.slots.find((s) => s.id === r.slotId)
       // Rotated or withdrawn meanwhile: the new token gets its own push.
-      if (!doc || !slot || slot.seq !== r.seq || slot.state !== "ACTIVE")
+      if (
+        !doc ||
+        !slot ||
+        slot.seq !== r.seq ||
+        slot.state !== "ACTIVE" ||
+        slot.lastTimestamp !== r.timestamp
+      )
         return { value: undefined }
       switch (result.kind) {
         case "ok":
-          slot.sentRank = Math.max(slot.sentRank, r.rank)
+          slot.sentRank = r.rank
           slot.lastSentAt = now
           slot.attempts = 0
           slot.nextAt = now + MIN_GAP_MS
@@ -507,8 +526,8 @@ export function liveUpdateService(d: Dependencies) {
     })
   }
 
-  async function markUnreadable(key: string, r: Reservation, now: number) {
-    await mutate<void>(key, (doc) => {
+  async function markUnreadable(key: string, r: Reservation, now: number, lease: string) {
+    await mutate<void>(key, lease, (doc) => {
       const slot = doc?.slots.find((s) => s.id === r.slotId)
       if (!doc || !slot || slot.seq !== r.seq) return { value: undefined }
       slot.state = "FAILED"
@@ -521,18 +540,24 @@ export function liveUpdateService(d: Dependencies) {
   type FollowSummary = { pushed: number; failed: number; finished: boolean }
 
   /** One look at one claimed receipt. Never throws for a device's failure. */
-  async function follow(key: string, transport: Transport): Promise<FollowSummary> {
+  async function follow(
+    key: string,
+    transport: Transport,
+    lease: string,
+  ): Promise<FollowSummary> {
     const summary: FollowSummary = { pushed: 0, failed: 0, finished: false }
     const now = d.now()
-    const doc = await d.store.load(key)
+    const doc = await d.store.load(key, lease)
     if (!doc || doc.done) return summary
 
     let status: UsdtCheckoutStatus | null
     try {
-      status = now >= doc.followUntil ? null : await d.checkout.status(key)
+      if (now >= doc.followUntil) status = null
+      else if (doc.stage === 1) status = "PAID"
+      else status = await d.checkout.status(key)
     } catch {
       // The checkout could not be read: look again later, change nothing.
-      await mutate<void>(key, (current) => {
+      await mutate<void>(key, lease, (current) => {
         if (!current || current.done) return { value: undefined }
         current.nextAt = now + POLL_MS
         return { doc: current, value: undefined }
@@ -541,14 +566,19 @@ export function liveUpdateService(d: Dependencies) {
       return summary
     }
 
-    // Record the stage (never lower), or end the receipt.
-    const plan = await mutate<string[]>(key, (current) => {
+    // A revoked detection must be corrected even when the last send timed
+    // out: APNs may have delivered it before the connection failed.
+    const plan = await mutate<string[]>(key, lease, (current) => {
       if (!current || current.done) return { value: [] }
       if (!status) {
         finish(current, now)
         return { doc: current, value: [] }
       }
-      current.stage = Math.max(current.stage, stageOf(status))
+      const stage = stageOf(status)
+      if (current.stage !== 1 && current.stage !== stage) {
+        current.stage = stage
+        for (const slot of live(current)) slot.sentRank = -1
+      }
       schedule(current, now)
       if (current.done) return { doc: current, value: [] }
       const due = live(current)
@@ -558,13 +588,8 @@ export function liveUpdateService(d: Dependencies) {
         .map((s) => s.id)
       return { doc: current, value: due }
     })
-    if (!status) {
-      summary.finished = true
-      return summary
-    }
-
     for (const slotId of plan) {
-      const r = await reserve(key, slotId, now)
+      const r = await reserve(key, slotId, now, lease)
       if (!r) continue
       let token: string
       try {
@@ -572,7 +597,7 @@ export function liveUpdateService(d: Dependencies) {
         if (!PUSH_TOKEN.test(token)) throw new Error("malformed")
       } catch {
         d.report("live_token_unreadable", { checkout: short(key), slot: short(slotId) })
-        await markUnreadable(key, r, now)
+        await markUnreadable(key, r, now, lease)
         summary.failed += 1
         continue
       }
@@ -593,7 +618,7 @@ export function liveUpdateService(d: Dependencies) {
           reason: result.reason,
         })
       }
-      await settle(key, r, result, d.now())
+      await settle(key, r, result, d.now(), lease)
     }
     const after = await d.store.load(key)
     summary.finished = !!after?.done
@@ -621,7 +646,7 @@ export function liveUpdateService(d: Dependencies) {
       await Promise.all(
         keys.map(async (key) => {
           try {
-            const s = await follow(key, transport)
+            const s = await follow(key, transport, lease)
             totals.pushed += s.pushed
             totals.failed += s.failed
             if (s.finished) totals.finished += 1

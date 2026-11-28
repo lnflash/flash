@@ -1,5 +1,6 @@
 import { hubPublicKey } from "@services/ibex/hub-public-key"
 import {
+  ChainDetector,
   DEFAULT_MAX_AMOUNT_MINOR,
   ProviderRejectedError,
   UsdtCheckoutError,
@@ -18,6 +19,7 @@ import { baseLogger } from "@services/logger"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 import { consumeLimiter } from "@services/rate-limit"
 
+import { flashEthereumDetector } from "./ethereum"
 import { posUsdtStore } from "./store"
 
 const logger = baseLogger.child({ module: "pos-usdt-checkout" })
@@ -96,7 +98,9 @@ async function cashWallet(recipient: string) {
   return { wallet, account, settlement: candidates[0] }
 }
 
-export function flashUsdtCheckout() {
+// `chain`: the Ethereum detector (ethereum.ts), off unless configured. A
+// caller in this process (tests, replay) may hand in its own.
+export function flashUsdtCheckout(chain: ChainDetector | null = flashEthereumDetector()) {
   if (!posUsdtCheckoutEnabled()) return null
   const minLevel = minimumLevel()
   const maxAmountMinor = maximumAmountMinor()
@@ -112,6 +116,7 @@ export function flashUsdtCheckout() {
   return usdtCheckoutService({
     store: posUsdtStore,
     maxAmountMinor,
+    ...(chain ? { chain } : {}),
     async enabled(recipient) {
       // Only issue addresses when the webhook can verify incoming deposits.
       if (!hubPublicKey) return false
@@ -122,6 +127,7 @@ export function flashUsdtCheckout() {
         (minLevel !== undefined && effectiveAccountLevel(found.account.level) >= minLevel)
       return eligible ? found.settlement.id : false
     },
+    allocationsPaused: process.env.POS_USDT_PAUSE_NEW_CHECKOUTS === "true",
     async limitNew(recipient, ip) {
       const found = await cashWallet(recipient)
       if (!found)

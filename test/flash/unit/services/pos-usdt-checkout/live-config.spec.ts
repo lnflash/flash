@@ -13,7 +13,7 @@ it("is off unless explicitly enabled", () => {
   )
 })
 
-it.each([[undefined], ["production"], ["Sandbox"], ["development"]])(
+it.each([[undefined], ["prod"], ["Sandbox"], ["development"]])(
   "never turns on for APNs environment %p",
   (environment) => {
     const parsed = parseLiveSettings({
@@ -22,7 +22,7 @@ it.each([[undefined], ["production"], ["Sandbox"], ["development"]])(
     })
     expect(parsed).toEqual({
       ok: false,
-      reason: "POS_USDT_LIVE_APNS_ENVIRONMENT is not sandbox",
+      reason: "POS_USDT_LIVE_APNS_ENVIRONMENT must be sandbox or production",
     })
   },
 )
@@ -30,7 +30,11 @@ it.each([[undefined], ["production"], ["Sandbox"], ["development"]])(
 it("defaults to a one-hour follow window, bounded by ActivityKit's eight hours", () => {
   expect(parseLiveSettings(base)).toEqual({
     ok: true,
-    value: { scopes: ["https://api.test.flashapp.me/graphql"], followMs: 3_600_000 },
+    value: {
+      environment: "sandbox",
+      scopes: ["https://api.test.flashapp.me/graphql"],
+      followMs: 3_600_000,
+    },
   })
   expect(parseLiveSettings({ ...base, POS_USDT_LIVE_FOLLOW_MINUTES: "480" }).ok).toBe(
     true,
@@ -60,4 +64,21 @@ it("accepts the endpoints the app hashes, exactly", () => {
     "a,b,c,d",
   ])
     expect(parseScopes(bad).ok).toBe(false)
+})
+
+it("isolates the store checkout scope from the test environment", () => {
+  const production = "https://api.flashapp.me/graphql"
+  const config = { ...base, POS_USDT_LIVE_APNS_ENVIRONMENT: "production" }
+  expect(parseLiveSettings({ ...config, POS_USDT_LIVE_SCOPES: production }).ok).toBe(true)
+  expect(parseLiveSettings(config).ok).toBe(false)
+  expect(
+    parseLiveSettings({ ...config, POS_USDT_LIVE_SCOPES: production + "/extra" }).ok,
+  ).toBe(false)
+  expect(
+    parseLiveSettings({
+      ...config,
+      POS_USDT_LIVE_SCOPES: production + "," + base.POS_USDT_LIVE_SCOPES,
+    }).ok,
+  ).toBe(false)
+  expect(parseLiveSettings({ ...base, POS_USDT_LIVE_SCOPES: production }).ok).toBe(false)
 })
