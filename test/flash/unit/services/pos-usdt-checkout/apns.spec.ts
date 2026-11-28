@@ -116,6 +116,27 @@ describe("APNs sandbox transport", () => {
     transport.close()
   })
 
+  it("uses the production host only with the store topic", async () => {
+    const apns = fakeApns([{ status: 200 }])
+    const topic = "com.flash.pos.push-type.liveactivity"
+    const transport = apnsTransport({
+      credential,
+      topic,
+      environment: "production",
+      connect: apns.connect,
+    })
+    expect(await transport.send(TOKEN, pushFor(3, NOW))).toEqual({ kind: "ok" })
+    expect(apns.requests[0].authority).toBe("https://api.push.apple.com")
+    expect(apns.requests[0].headers["apns-topic"]).toBe(topic)
+    expect(() => apnsTransport({ credential, topic, environment: "sandbox" })).toThrow(
+      /environment/,
+    )
+    expect(() =>
+      apnsTransport({ credential, topic: TOPIC, environment: "production" }),
+    ).toThrow(/environment/)
+    transport.close()
+  })
+
   it("reuses one connection and one provider token, refreshing it when Apple asks", async () => {
     let now = NOW
     const apns = fakeApns([

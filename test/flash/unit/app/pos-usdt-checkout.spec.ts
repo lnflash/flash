@@ -217,6 +217,21 @@ async function recordOnly(
 }
 
 describe("creating a sale", () => {
+  it("pauses new allocations and preserves published receipts and deposits", async () => {
+    const env = setup()
+    const first = await env.service.create(sale(A), ip)
+    const drain = usdtCheckoutService({ ...env.deps, allocationsPaused: true })
+    expect(await drain.supports(MERCHANT)).toBe(false)
+    await expect(drain.create(sale(B), ip)).rejects.toThrow("paused")
+    expect(await drain.create(sale(A), ip)).toEqual(first)
+    expect(await drain.status(first.id)).toEqual(first)
+    await credit(
+      { ...env, service: drain },
+      { tx: "paused-credit", receiveInfoId: receiveInfoOf(env, A), amount: 12.35 },
+    )
+    expect((await drain.status(first.id)).status).toBe("PAID")
+    expect(env.deps.newReceiveInfo).toHaveBeenCalledTimes(1)
+  })
   it("returns the same destination after a lost response, allocating once", async () => {
     const env = setup()
     const first = await env.service.create(sale(A), ip)
@@ -794,4 +809,69 @@ it("credits the merchant's USDT wallet when the register uses the same merchant'
   })
   await env.service.ingest(event({ ...signal, accountId: "owned-usdt-wallet" }))
   expect((await env.service.status(receipt.id)).status).toBe("PAID")
+})
+
+describe("an early sighting on Ethereum", () => {
+  function withChain(seen: { onChain: boolean | Error }) {
+    const env = setup()
+    const chain = {
+      watch: jest.fn(async () => undefined),
+      detected: jest.fn(async () => {
+        if (seen.onChain instanceof Error) throw seen.onChain
+        return seen.onChain
+      }),
+    }
+    return { env, chain, service: usdtCheckoutService({ ...env.deps, chain }) }
+  }
+
+  it("shows DETECTED on every entry point, and PAID only from IBEX", async () => {
+    const seen = { onChain: false as boolean | Error }
+    const { env, chain, service } = withChain(seen)
+    const first = await service.create(sale(A), ip)
+    // Publishing anchors the sale without asking the chain.
+    expect(chain.watch).toHaveBeenCalledWith(keyOf(A), first.address)
+    expect(chain.detected).not.toHaveBeenCalled()
+    expect(first.status).toBe("AWAITING_PAYMENT")
+    expect((await service.status(first.id)).status).toBe("AWAITING_PAYMENT")
+
+    seen.onChain = true
+    expect((await service.status(first.id)).status).toBe("DETECTED")
+    expect(await service.followedStatus(keyOf(A))).toBe("DETECTED")
+    expect((await service.create(sale(A), ip)).status).toBe("DETECTED")
+    expect(chain.detected).toHaveBeenCalledWith(
+      expect.objectContaining({ _id: keyOf(A), address: first.address }),
+    )
+    // The chain alone never credits anything.
+    expect(env.credits.size).toBe(0)
+
+    await credit(env, {
+      tx: "t-1",
+      receiveInfoId: receiveInfoOf(env, A),
+      amount: "12.35",
+    })
+    chain.detected.mockClear()
+    // Previously PAID: the chain is not asked, and a later reorg cannot undo it.
+    seen.onChain = false
+    expect((await service.status(first.id)).status).toBe("PAID")
+    expect(await service.followedStatus(keyOf(A))).toBe("PAID")
+    expect((await service.create(sale(A), ip)).status).toBe("PAID")
+    expect(chain.detected).not.toHaveBeenCalled()
+  })
+
+  it("goes back to awaiting when the sighting is withdrawn before IBEX credits", async () => {
+    const seen = { onChain: true as boolean | Error }
+    const { service } = withChain(seen)
+    const first = await service.create(sale(A), ip)
+    expect((await service.status(first.id)).status).toBe("DETECTED")
+    seen.onChain = false
+    expect((await service.status(first.id)).status).toBe("AWAITING_PAYMENT")
+  })
+
+  it("keeps IBEX's answer when the detector fails", async () => {
+    const seen = { onChain: new Error("down") as boolean | Error }
+    const { service } = withChain(seen)
+    const first = await service.create(sale(A), ip)
+    expect((await service.status(first.id)).status).toBe("AWAITING_PAYMENT")
+    expect(await service.followedStatus(keyOf(A))).toBe("AWAITING_PAYMENT")
+  })
 })

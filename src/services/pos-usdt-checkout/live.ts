@@ -1,3 +1,4 @@
+import type { ChainDetector } from "@app/pos-usdt-checkout/checkout"
 import {
   LiveUpdateError,
   liveUpdateService,
@@ -20,12 +21,14 @@ const logger = baseLogger.child({ module: "pos-usdt-live-updates" })
 
 // Read provider status through the same checked, throttled receipt path as the
 // foreground poller. A missing completion webhook must not strand a locked sale.
-export const readOnlyCheckout = {
+// `chain` undefined: the configured Ethereum detector (see ethereum.ts).
+export const checkoutReader = (chain?: ChainDetector | null) => ({
   async status(key: string) {
-    const service = flashUsdtCheckout()
+    const service = flashUsdtCheckout(chain)
     return service ? service.followedStatus(key) : null
   },
-}
+})
+export const readOnlyCheckout = checkoutReader()
 
 async function limit(config: (typeof RateLimitConfig)[string], key: string) {
   const result = await consumeLimiter({
@@ -48,7 +51,7 @@ const reasonOf = (err: unknown) => {
   return code ? `key file unreadable (${code})` : (err as Error)?.message || "invalid"
 }
 
-function build(env: NodeJS.ProcessEnv) {
+function build(env: NodeJS.ProcessEnv, chain?: ChainDetector | null) {
   if (!posUsdtCheckoutEnabled())
     return { ok: false as const, reason: "checkout disabled" }
   const settings = parseLiveSettings(env)
@@ -61,7 +64,7 @@ function build(env: NodeJS.ProcessEnv) {
   }
   const service = liveUpdateService({
     store: posUsdtLiveStore,
-    checkout: readOnlyCheckout,
+    checkout: chain === undefined ? readOnlyCheckout : checkoutReader(chain),
     scopes: settings.value.scopes,
     vault,
     limitIp: (ip) => limit(RateLimitConfig.posUsdtLiveConsentPerIp, ip),
@@ -70,7 +73,7 @@ function build(env: NodeJS.ProcessEnv) {
     followMs: settings.value.followMs,
     report,
   })
-  return { ok: true as const, service }
+  return { ok: true as const, service, environment: settings.value.environment }
 }
 
 let cached: ReturnType<typeof build> | undefined
@@ -89,9 +92,12 @@ export function flashLiveUpdates() {
   return cached.service
 }
 
-/** The service and its APNs sandbox transport, for the worker process. */
-export function flashLiveWorker(env: NodeJS.ProcessEnv = process.env) {
-  const built = build(env)
+/** The service and its environment-specific APNs transport, for the worker process. */
+export function flashLiveWorker(
+  env: NodeJS.ProcessEnv = process.env,
+  chain?: ChainDetector | null,
+) {
+  const built = build(env, chain)
   if (!built.ok) return built
   try {
     const credential = loadApnsCredential(
@@ -103,7 +109,7 @@ export function flashLiveWorker(env: NodeJS.ProcessEnv = process.env) {
     return {
       ok: true as const,
       service: built.service,
-      transport: apnsTransport({ credential, topic }),
+      transport: apnsTransport({ credential, topic, environment: built.environment }),
     }
   } catch (err) {
     return { ok: false as const, reason: reasonOf(err) }

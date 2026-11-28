@@ -11,16 +11,18 @@ import {
   Transport,
 } from "@app/pos-usdt-checkout/live-updates"
 
+import type { ApnsEnvironment } from "./live-config"
+
 /**
- * Token-based (ES256) ActivityKit pushes to the APNs *sandbox* only. There is
- * no production host in this module: sending to production devices needs a
- * reviewed code change, not a configuration flip.
+ * Token-based ActivityKit pushes to Apple's environment-specific endpoint.
  *
  * Logs and errors carry only APNs's reason word (e.g. "BadDeviceToken"),
  * never a device token, provider token, key or body.
  */
 
 export const APNS_SANDBOX = "https://api.sandbox.push.apple.com"
+const APNS_PRODUCTION = "https://api.push.apple.com"
+const STORE_TOPIC = "com.flash.pos.push-type.liveactivity"
 const TEAM_OR_KEY = /^[A-Z0-9]{10}$/
 // "<bundle id>.push-type.liveactivity"
 const TOPIC = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\.push-type\.liveactivity$/
@@ -131,12 +133,19 @@ export type StreamLike = {
 export type ApnsOptions = {
   credential: ApnsCredential
   topic: string
+  environment?: ApnsEnvironment
   connect?: (authority: string) => Http2Like
   nowSeconds?: () => number
 }
 
 export function apnsTransport(o: ApnsOptions): Transport & { close(): void } {
   const topic = checkTopic(o.topic)
+  const environment = o.environment ?? "sandbox"
+  if (environment !== "sandbox" && environment !== "production")
+    throw new ApnsConfigError("Unknown APNs environment.")
+  if ((environment === "production") !== (topic === STORE_TOPIC))
+    throw new ApnsConfigError("APNs topic does not match the Flash POS environment.")
+  const authority = environment === "production" ? APNS_PRODUCTION : APNS_SANDBOX
   const nowSeconds = o.nowSeconds ?? (() => Math.floor(Date.now() / 1000))
   const connect =
     o.connect ?? ((authority: string) => http2Connect(authority) as unknown as Http2Like)
@@ -152,7 +161,7 @@ export function apnsTransport(o: ApnsOptions): Transport & { close(): void } {
 
   const open = () => {
     if (session && !session.destroyed) return session
-    const s = connect(APNS_SANDBOX)
+    const s = connect(authority)
     const drop = () => {
       if (session === s) session = undefined
     }
