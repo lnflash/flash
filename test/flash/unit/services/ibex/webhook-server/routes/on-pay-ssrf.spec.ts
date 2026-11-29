@@ -150,15 +150,13 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
     })
     ;(hasEnabledSplits as jest.Mock).mockResolvedValue(false)
     ;(WalletsRepository as jest.Mock).mockReturnValue({
-      findById: jest
-        .fn()
-        .mockResolvedValue({
-          id: activeId,
-          accountId: "owner",
-          currency: "USDT",
-          type,
-          lnurlp: "lnurl1test",
-        }),
+      findById: jest.fn().mockResolvedValue({
+        id: activeId,
+        accountId: "owner",
+        currency: "USDT",
+        type,
+        lnurlp: "lnurl1test",
+      }),
     })
   }
 

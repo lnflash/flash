@@ -2,9 +2,7 @@ import express, { Request, Response } from "express"
 import cors, { CorsOptions } from "cors"
 import rateLimitMiddleware from "express-rate-limit"
 
-import { resolveCashWalletPresentationForAccount } from "@app/cash-wallet-cutover/presentation-for-account"
 import { DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES } from "@app/cash-wallet-cutover/client-capability"
-import { hasEnabledSplits } from "@app/payment-splits/receive-account"
 import { WalletsRepository } from "@services/mongoose/wallets"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
 import { LnurlInvoiceModel } from "@services/mongoose/lnurl-invoice"
@@ -217,6 +215,10 @@ router.get(
       if (scoped) {
         // The POS resolves the public cash wallet. The account's old default can point
         // elsewhere, and a split or cutover can separate the displayed and credited wallets.
+        const { resolveCashWalletPresentationForAccount } = await import(
+          "@app/cash-wallet-cutover/presentation-for-account"
+        )
+        const { hasEnabledSplits } = await import("@app/payment-splits/receive-account")
         const view = await resolveCashWalletPresentationForAccount({
           account,
           client: DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES,
