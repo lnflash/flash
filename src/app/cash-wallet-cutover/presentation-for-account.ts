@@ -55,11 +55,13 @@ export const resolveCashWalletPresentationForAccount = async ({
   client: CashWalletClientCapabilities
   migrationsRepo?: CashWalletPresentationMigrationsRepository
   walletsRepo?: CashWalletPresentationWalletsRepository
+  // false = read-only resolution: never create the missing USDT wallet (and
+  // never read the legacy balance for the heal gate). Public lookups pass false.
+  provisionMissingWallet?: boolean
   // Injected for the same reason the repos are — and defaulted to the real
   // IBEX-backed reader, whose 404/absent-balance cases already map to ZERO
   // (drained and never-funded accounts read as zero, which is the fleet this
   // heal exists for).
-  provisionMissingWallet?: boolean
   legacyUsdBalance?: typeof getBalanceForWallet
 }): Promise<CashWalletPresentationResult | ApplicationError> => {
   const cutover = await migrationsRepo.getConfig()

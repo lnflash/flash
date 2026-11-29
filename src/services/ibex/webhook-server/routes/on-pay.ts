@@ -11,7 +11,9 @@ import { AccountsRepository } from "@services/mongoose"
 import Ibex from "@services/ibex/client"
 import { ibexWebhookPaths, ibexWebhookEndpoints } from "@services/ibex/webhook-config"
 import { recordExceptionInCurrentSpan } from "@services/tracing"
+import { AccountStatus } from "@domain/accounts/primitives"
 import { ErrorLevel } from "@domain/shared"
+import { WalletType } from "@domain/wallets"
 import { extractPaymentHashFromBolt11 } from "@utils"
 import { isSsrfBlockedError, ssrfFetch, validatePublicHttpUrl } from "@utils/ssrf-guard"
 
@@ -55,6 +57,7 @@ const webhookRateLimit = rateLimitMiddleware({
 const paths = ibexWebhookPaths.onPay
 
 const PAYMENT_HASH_RE = /^[0-9a-f]{64}$/i
+const MAX_LNURL_METADATA_BYTES = 8192
 
 // Every URL the SSRF guard refuses on this route, on the span as well as in
 // the log. The https-only policy is a cutover on a live payments path — a
@@ -213,6 +216,13 @@ router.get(
       let recipient = account.defaultWalletId
       let presentedWalletId = recipient
       if (scoped) {
+        // A locked or closed merchant cannot use what it receives; refuse
+        // before resolving anything, like the other POS receive paths.
+        if (account.status !== AccountStatus.Active) {
+          return resp
+            .status(409)
+            .json({ error: "Cannot verify a single receiving wallet" })
+        }
         // The POS resolves the public cash wallet. The account's old default can point
         // elsewhere, and a split or cutover can separate the displayed and credited wallets.
         const { resolveCashWalletPresentationForAccount } = await import(
@@ -246,9 +256,8 @@ router.get(
       if (
         (expectedWalletId !== undefined && wallet.id !== expectedWalletId) ||
         (scoped &&
-          (wallet.id !== recipient ||
-            wallet.accountId !== account.id ||
-            wallet.type !== "checking" ||
+          (wallet.accountId !== account.id ||
+            wallet.type !== WalletType.Checking ||
             !wallet.lnurlp))
       ) {
         return resp.status(409).json({ error: "Recipient wallet changed" })
@@ -300,7 +309,8 @@ router.get(
       const receiveMetadata = lnurlResponse.data.metadata
       if (
         scoped &&
-        (typeof receiveMetadata !== "string" || Buffer.byteLength(receiveMetadata) > 8192)
+        (typeof receiveMetadata !== "string" ||
+          Buffer.byteLength(receiveMetadata) > MAX_LNURL_METADATA_BYTES)
       ) {
         return resp.status(502).json({ error: "Invalid recipient invoice metadata" })
       }

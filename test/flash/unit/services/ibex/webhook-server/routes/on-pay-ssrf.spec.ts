@@ -52,6 +52,7 @@ import Ibex from "@services/ibex/client"
 import { router } from "@services/ibex/webhook-server/routes/on-pay"
 import { recordExceptionInCurrentSpan } from "@services/tracing"
 import { resolveCashWalletPresentationForAccount } from "@app/cash-wallet-cutover/presentation-for-account"
+import { DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES } from "@app/cash-wallet-cutover/client-capability"
 import { hasEnabledSplits } from "@app/payment-splits/receive-account"
 import { MAX_REDIRECT_HOPS } from "@utils/ssrf-guard"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
@@ -114,6 +115,9 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
 
   beforeEach(() => {
     jest.clearAllMocks()
+    // clearAllMocks keeps queued mockResolvedValueOnce answers; a test that
+    // stops before its last hop must not hand that answer to the next test.
+    axiosGet.mockReset()
     // A deployed environment: mainnet AND no unsafe-dev-mode opt-in. The repo's
     // .env (which `make unit-in-ci` sources) sets FLASH_DEV_UNSAFE_MODE, and
     // that flag is half the SSRF guard's dev-context predicate — leaving it
@@ -138,26 +142,43 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
     restoreDevUnsafeModeFlags()
   })
 
-  const boundWallet = (type = "checking", activeId = "w1") => {
+  const boundWallet = (
+    type = "checking",
+    activeId = "w1",
+    overrides: Record<string, unknown> = {},
+    status = "active",
+  ) => {
     ;(AccountsRepository as jest.Mock).mockReturnValue({
       findByUsername: jest
         .fn()
-        .mockResolvedValue({ id: "owner", defaultWalletId: "old-default" }),
+        .mockResolvedValue({ id: "owner", defaultWalletId: "old-default", status }),
     })
     ;(resolveCashWalletPresentationForAccount as jest.Mock).mockResolvedValue({
       defaultWalletId: "w1",
       activeSettlementWallet: { id: activeId },
     })
     ;(hasEnabledSplits as jest.Mock).mockResolvedValue(false)
-    ;(WalletsRepository as jest.Mock).mockReturnValue({
-      findById: jest.fn().mockResolvedValue({
-        id: activeId,
-        accountId: "owner",
-        currency: "USDT",
-        type,
-        lnurlp: "lnurl1test",
-      }),
-    })
+    // The repo answers with the wallet it was asked for.
+    const findById = jest.fn(async (id: string) => ({
+      id,
+      accountId: "owner",
+      currency: "USDT",
+      type,
+      lnurlp: "lnurl1test",
+      ...overrides,
+    }))
+    ;(WalletsRepository as jest.Mock).mockReturnValue({ findById })
+    return { findById }
+  }
+
+  const scopedFetch = (metadata: unknown) => {
+    decodeLnurl.mockResolvedValue({ decodedLnurl: "https://pay.example.com/lnurl" })
+    axiosGet
+      .mockResolvedValueOnce({
+        data: { callback: "https://pay.example.com/invoice", metadata },
+      })
+      .mockResolvedValueOnce({ data: { pr: "lnbc1invoice" } })
+    ;(extractPaymentHashFromBolt11 as jest.Mock).mockReturnValue("ab".repeat(32))
   }
 
   it("checks the same Flash wallet without issuing an invoice or contacting a provider", async () => {
@@ -173,6 +194,125 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
     })
     expect(decodeLnurl).not.toHaveBeenCalled()
     expect(axiosGet).not.toHaveBeenCalled()
+    // A public lookup must stay read-only: never provision a missing wallet.
+    expect(resolveCashWalletPresentationForAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provisionMissingWallet: false,
+        client: DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES,
+      }),
+    )
+  })
+
+  it.each([
+    ["checkRecipient other than 1", { checkRecipient: "true" }],
+    ["checkRecipient with an amount", { checkRecipient: "1", amount: "1000" }],
+    ["an array expectedWalletId", { expectedWalletId: ["w1", "w2"], amount: "1000" }],
+    [
+      "an expectedWalletId with other characters",
+      { expectedWalletId: "w1/../x", amount: "1000" },
+    ],
+    ["an empty expectedWalletId", { expectedWalletId: "", amount: "1000" }],
+    [
+      "an expectedWalletId over 96 characters",
+      { expectedWalletId: "a".repeat(97), amount: "1000" },
+    ],
+  ])("answers 400 for %s before any lookup", async (_case, query) => {
+    const req = makeReq()
+    req.query = query as Request["query"]
+    const res = makeRes()
+    await lnurlHandler()(req, res)
+    expect(res.status).toHaveBeenCalledWith(400)
+    expect(AccountsRepository).not.toHaveBeenCalled()
+  })
+
+  it.each(["locked", "closed", "pending"])(
+    "refuses a %s merchant account before resolving or issuing anything",
+    async (status) => {
+      boundWallet("checking", "w1", {}, status)
+      const req = makeReq()
+      req.query = { expectedWalletId: "w1", checkRecipient: "1" }
+      const res = makeRes()
+      await lnurlHandler()(req, res)
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(res.json).not.toHaveBeenCalledWith(
+        expect.objectContaining({ recipientWalletId: expect.anything() }),
+      )
+      expect(resolveCashWalletPresentationForAccount).not.toHaveBeenCalled()
+      expect(decodeLnurl).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    ["owned by another account", { accountId: "other" }],
+    ["without an lnurlp", { lnurlp: undefined }],
+  ])("refuses a settlement wallet %s", async (_case, overrides) => {
+    boundWallet("checking", "w1", overrides)
+    const req = makeReq()
+    req.query.expectedWalletId = "w1"
+    const res = makeRes()
+    await lnurlHandler()(req, res)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(decodeLnurl).not.toHaveBeenCalled()
+  })
+
+  it("refuses when the receiving wallet cannot be resolved", async () => {
+    const { findById } = boundWallet()
+    ;(resolveCashWalletPresentationForAccount as jest.Mock).mockResolvedValue(
+      new Error("cutover in progress"),
+    )
+    const req = makeReq()
+    req.query.expectedWalletId = "w1"
+    const res = makeRes()
+    await lnurlHandler()(req, res)
+    expect(res.status).toHaveBeenCalledWith(409)
+    expect(decodeLnurl).not.toHaveBeenCalled()
+    expect(findById).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["non-string", 123],
+    ["oversized", "x".repeat(8193)],
+  ])(
+    "answers 502 for %s recipient metadata before requesting an invoice",
+    async (_case, metadata) => {
+      boundWallet()
+      scopedFetch(metadata)
+      const req = makeReq()
+      req.query.expectedWalletId = "w1"
+      const res = makeRes()
+      await lnurlHandler()(req, res)
+      expect(res.status).toHaveBeenCalledWith(502)
+      expect(axiosGet).toHaveBeenCalledTimes(1)
+      expect(LnurlInvoiceModel.create).not.toHaveBeenCalled()
+    },
+  )
+
+  it("keeps an unscoped invoice request on the account default with no binding", async () => {
+    decodeLnurl.mockResolvedValue({ decodedLnurl: "https://pay.example.com/lnurl" })
+    axiosGet
+      .mockResolvedValueOnce({
+        data: { callback: "https://pay.example.com/invoice", metadata: 123 },
+      })
+      .mockResolvedValueOnce({ data: { pr: "lnbc1invoice" } })
+    ;(extractPaymentHashFromBolt11 as jest.Mock).mockReturnValue("ab".repeat(32))
+    const findById = jest.fn().mockResolvedValue({ lnurlp: "lnurl1usercontrolled" })
+    ;(WalletsRepository as jest.Mock).mockReturnValue({ findById })
+    const res = makeRes()
+    await lnurlHandler()(makeReq(), res)
+    expect(findById).toHaveBeenCalledWith("w1")
+    expect(resolveCashWalletPresentationForAccount).not.toHaveBeenCalled()
+    expect(hasEnabledSplits).not.toHaveBeenCalled()
+    expect(axiosGet).toHaveBeenCalledTimes(2)
+    const body = res.json.mock.calls[0][0]
+    expect(body.pr).toBe("lnbc1invoice")
+    for (const key of [
+      "recipientWalletId",
+      "presentedWalletId",
+      "settlementCurrency",
+      "receiveMetadata",
+    ]) {
+      expect(body).not.toHaveProperty(key)
+    }
   })
 
   it.each([
@@ -191,14 +331,17 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
     },
   )
 
-  it.each(["split", "cutover", "unavailable"])(
-    "refuses a %s receiving route before issuing an invoice",
+  it.each(["a split", "a stale expected wallet after a cutover", "an unavailable"])(
+    "refuses %s receiving route before issuing an invoice",
     async (scenario) => {
       boundWallet()
-      if (scenario === "split") (hasEnabledSplits as jest.Mock).mockResolvedValue(true)
-      if (scenario === "unavailable")
+      if (scenario === "a split") (hasEnabledSplits as jest.Mock).mockResolvedValue(true)
+      if (scenario === "an unavailable")
         (hasEnabledSplits as jest.Mock).mockResolvedValue(new Error())
-      if (scenario === "cutover")
+      // The presented wallet stays w1 but settlement moved to w2, so a till
+      // still expecting w1 is stale (a separate settlement wallet is
+      // supported: see the attestation test below).
+      if (scenario === "a stale expected wallet after a cutover")
         (resolveCashWalletPresentationForAccount as jest.Mock).mockResolvedValue({
           defaultWalletId: "w1",
           activeSettlementWallet: { id: "w2" },
