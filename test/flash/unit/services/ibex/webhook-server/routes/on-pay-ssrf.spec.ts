@@ -1,3 +1,7 @@
+jest.mock("@app/cash-wallet-cutover/presentation-for-account", () => ({
+  resolveCashWalletPresentationForAccount: jest.fn(),
+}))
+jest.mock("@app/payment-splits/receive-account", () => ({ hasEnabledSplits: jest.fn() }))
 jest.mock("dns", () => ({
   promises: { lookup: jest.fn() },
 }))
@@ -47,6 +51,8 @@ import { LnurlInvoiceModel } from "@services/mongoose/lnurl-invoice"
 import Ibex from "@services/ibex/client"
 import { router } from "@services/ibex/webhook-server/routes/on-pay"
 import { recordExceptionInCurrentSpan } from "@services/tracing"
+import { resolveCashWalletPresentationForAccount } from "@app/cash-wallet-cutover/presentation-for-account"
+import { hasEnabledSplits } from "@app/payment-splits/receive-account"
 import { MAX_REDIRECT_HOPS } from "@utils/ssrf-guard"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
 import { extractPaymentHashFromBolt11 } from "@utils"
@@ -130,6 +136,108 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
       process.env.NETWORK = savedNetwork
     }
     restoreDevUnsafeModeFlags()
+  })
+
+  const boundWallet = (type = "checking", activeId = "w1") => {
+    ;(AccountsRepository as jest.Mock).mockReturnValue({
+      findByUsername: jest
+        .fn()
+        .mockResolvedValue({ id: "owner", defaultWalletId: "old-default" }),
+    })
+    ;(resolveCashWalletPresentationForAccount as jest.Mock).mockResolvedValue({
+      defaultWalletId: "w1",
+      activeSettlementWallet: { id: activeId },
+    })
+    ;(hasEnabledSplits as jest.Mock).mockResolvedValue(false)
+    ;(WalletsRepository as jest.Mock).mockReturnValue({
+      findById: jest
+        .fn()
+        .mockResolvedValue({
+          id: activeId,
+          accountId: "owner",
+          currency: "USDT",
+          type,
+          lnurlp: "lnurl1test",
+        }),
+    })
+  }
+
+  it("checks the same Flash wallet without issuing an invoice or contacting a provider", async () => {
+    boundWallet()
+    const req = makeReq()
+    req.query = { expectedWalletId: "w1", checkRecipient: "1" }
+    const res = makeRes()
+    await lnurlHandler()(req, res)
+    expect(res.json).toHaveBeenCalledWith({
+      recipientWalletId: "w1",
+      presentedWalletId: "w1",
+      settlementCurrency: "USDT",
+    })
+    expect(decodeLnurl).not.toHaveBeenCalled()
+    expect(axiosGet).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["w2", "checking"],
+    ["w1", "external"],
+  ])(
+    "refuses a conflicting bound recipient %s / %s before invoice issuance",
+    async (id, type) => {
+      boundWallet(type)
+      const req = makeReq()
+      req.query.expectedWalletId = id
+      const res = makeRes()
+      await lnurlHandler()(req, res)
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(decodeLnurl).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(["split", "cutover", "unavailable"])(
+    "refuses a %s receiving route before issuing an invoice",
+    async (scenario) => {
+      boundWallet()
+      if (scenario === "split") (hasEnabledSplits as jest.Mock).mockResolvedValue(true)
+      if (scenario === "unavailable")
+        (hasEnabledSplits as jest.Mock).mockResolvedValue(new Error())
+      if (scenario === "cutover")
+        (resolveCashWalletPresentationForAccount as jest.Mock).mockResolvedValue({
+          defaultWalletId: "w1",
+          activeSettlementWallet: { id: "w2" },
+        })
+      const req = makeReq()
+      req.query.expectedWalletId = "w1"
+      const res = makeRes()
+      await lnurlHandler()(req, res)
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(decodeLnurl).not.toHaveBeenCalled()
+    },
+  )
+
+  it("attests to the wallet actually used for the returned invoice", async () => {
+    boundWallet("checking", "active")
+    decodeLnurl.mockResolvedValue({ decodedLnurl: "https://pay.example.com/lnurl" })
+    axiosGet
+      .mockResolvedValueOnce({
+        data: {
+          callback: "https://pay.example.com/invoice",
+          metadata: '[["text/plain","bound"]]',
+        },
+      })
+      .mockResolvedValueOnce({ data: { pr: "lnbc1invoice" } })
+    ;(extractPaymentHashFromBolt11 as jest.Mock).mockReturnValue("ab".repeat(32))
+    const req = makeReq()
+    req.query.expectedWalletId = "active"
+    const res = makeRes()
+    await lnurlHandler()(req, res)
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pr: "lnbc1invoice",
+        recipientWalletId: "active",
+        presentedWalletId: "w1",
+        receiveMetadata: '[["text/plain","bound"]]',
+      }),
+    )
   })
 
   it("blocks a user-supplied lnurlp that decodes to cloud metadata — axios is never called", async () => {

@@ -49,6 +49,7 @@ export const resolveCashWalletPresentationForAccount = async ({
   migrationsRepo = CashWalletCutoverRepository(),
   walletsRepo = WalletsRepository(),
   legacyUsdBalance = defaultLegacyUsdBalance,
+  provisionMissingWallet = true,
 }: {
   account: Account
   client: CashWalletClientCapabilities
@@ -58,6 +59,7 @@ export const resolveCashWalletPresentationForAccount = async ({
   // IBEX-backed reader, whose 404/absent-balance cases already map to ZERO
   // (drained and never-funded accounts read as zero, which is the fleet this
   // heal exists for).
+  provisionMissingWallet?: boolean
   legacyUsdBalance?: typeof getBalanceForWallet
 }): Promise<CashWalletPresentationResult | ApplicationError> => {
   const cutover = await migrationsRepo.getConfig()
@@ -97,7 +99,10 @@ export const resolveCashWalletPresentationForAccount = async ({
   // against the healed wallet list. On creation failure this falls through to
   // the original error: the account is no better off, but never worse, and the
   // next resolution retries.
-  if (presentation instanceof CashWalletMissingUsdtWalletError) {
+  if (
+    provisionMissingWallet &&
+    presentation instanceof CashWalletMissingUsdtWalletError
+  ) {
     // BALANCE GATE, and it is the load-bearing safety of this heal. The
     // "usdt" presentation HIDES the legacy USD wallet: its balance resolver
     // redirects legacy-wallet queries to the settlement wallet (usd-wallet.ts)
