@@ -2,6 +2,7 @@ import express, { Request, Response } from "express"
 import cors, { CorsOptions } from "cors"
 import rateLimitMiddleware from "express-rate-limit"
 
+import { DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES } from "@app/cash-wallet-cutover/client-capability"
 import { WalletsRepository } from "@services/mongoose/wallets"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
 import { LnurlInvoiceModel } from "@services/mongoose/lnurl-invoice"
@@ -10,7 +11,9 @@ import { AccountsRepository } from "@services/mongoose"
 import Ibex from "@services/ibex/client"
 import { ibexWebhookPaths, ibexWebhookEndpoints } from "@services/ibex/webhook-config"
 import { recordExceptionInCurrentSpan } from "@services/tracing"
+import { AccountStatus } from "@domain/accounts/primitives"
 import { ErrorLevel } from "@domain/shared"
+import { WalletType } from "@domain/wallets"
 import { extractPaymentHashFromBolt11 } from "@utils"
 import { isSsrfBlockedError, ssrfFetch, validatePublicHttpUrl } from "@utils/ssrf-guard"
 
@@ -54,6 +57,7 @@ const webhookRateLimit = rateLimitMiddleware({
 const paths = ibexWebhookPaths.onPay
 
 const PAYMENT_HASH_RE = /^[0-9a-f]{64}$/i
+const MAX_LNURL_METADATA_BYTES = 8192
 
 // Every URL the SSRF guard refuses on this route, on the span as well as in
 // the log. The https-only policy is a cutover on a live payments path — a
@@ -176,9 +180,23 @@ router.get(
   async (req: Request, resp: Response) => {
     try {
       const { username } = req.params
-      const { amount, nostr, comment } = req.query
+      const { amount, nostr, comment, expectedWalletId, checkRecipient } = req.query
       if (!username) return resp.status(400).json({ error: "username is required" })
-      if (!amount) return resp.status(400).json({ error: "amount is required" })
+      if (
+        expectedWalletId !== undefined &&
+        (typeof expectedWalletId !== "string" ||
+          !/^[a-zA-Z0-9_-]{1,96}$/.test(expectedWalletId))
+      ) {
+        return resp.status(400).json({ error: "Invalid expected wallet" })
+      }
+      if (
+        checkRecipient !== undefined &&
+        (checkRecipient !== "1" || amount !== undefined)
+      ) {
+        return resp.status(400).json({ error: "Invalid recipient check" })
+      }
+      if (!amount && !checkRecipient)
+        return resp.status(400).json({ error: "amount is required" })
 
       let requestEvent: unknown = null
       if (nostr) {
@@ -194,10 +212,62 @@ router.get(
       if (account instanceof Error) {
         return resp.status(404).json({ error: "User not found" })
       }
-      const wallet = await WalletsRepository().findById(account.defaultWalletId)
+      const scoped = expectedWalletId !== undefined || checkRecipient === "1"
+      let recipient = account.defaultWalletId
+      let presentedWalletId = recipient
+      if (scoped) {
+        // A locked or closed merchant cannot use what it receives; refuse
+        // before resolving anything, like the other POS receive paths.
+        if (account.status !== AccountStatus.Active) {
+          return resp
+            .status(409)
+            .json({ error: "Cannot verify a single receiving wallet" })
+        }
+        // The POS resolves the public cash wallet. The account's old default can point
+        // elsewhere, and a split or cutover can separate the displayed and credited wallets.
+        const { resolveCashWalletPresentationForAccount } = await import(
+          "@app/cash-wallet-cutover/presentation-for-account"
+        )
+        const { hasEnabledSplits } = await import("@app/payment-splits/receive-account")
+        const view = await resolveCashWalletPresentationForAccount({
+          account,
+          client: DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES,
+          provisionMissingWallet: false,
+        })
+        if (
+          view instanceof Error ||
+          (await hasEnabledSplits(view.defaultWalletId)) !== false ||
+          (view.activeSettlementWallet.id !== view.defaultWalletId &&
+            (await hasEnabledSplits(view.activeSettlementWallet.id)) !== false)
+        ) {
+          return resp
+            .status(409)
+            .json({ error: "Cannot verify a single receiving wallet" })
+        }
+        presentedWalletId = view.defaultWalletId
+        recipient = view.activeSettlementWallet.id
+      }
+      const wallet = await WalletsRepository().findById(recipient)
       if (!wallet || wallet instanceof Error) {
         return resp.status(404).json({ error: "No wallet found for this user" })
       }
+      // Sweep clients must bind the issued invoice to the same checking wallet
+      // this request actually resolved. An older server omits the attestation.
+      if (
+        (expectedWalletId !== undefined && wallet.id !== expectedWalletId) ||
+        (scoped &&
+          (wallet.accountId !== account.id ||
+            wallet.type !== WalletType.Checking ||
+            !wallet.lnurlp))
+      ) {
+        return resp.status(409).json({ error: "Recipient wallet changed" })
+      }
+      const binding = {
+        recipientWalletId: wallet.id,
+        presentedWalletId,
+        settlementCurrency: wallet.currency,
+      }
+      if (checkRecipient) return resp.json(binding)
       const lnurlp = wallet.lnurlp
       if (!lnurlp)
         return resp.status(404).json({ error: "No lnurlp found for this wallet" })
@@ -236,6 +306,14 @@ router.get(
         return resp.status(502).json({ error: "Invalid lnurl callback URL" })
       }
       const lnurlResponse = await ssrfFetch(checkedCallbackUrl)
+      const receiveMetadata = lnurlResponse.data.metadata
+      if (
+        scoped &&
+        (typeof receiveMetadata !== "string" ||
+          Buffer.byteLength(receiveMetadata) > MAX_LNURL_METADATA_BYTES)
+      ) {
+        return resp.status(502).json({ error: "Invalid recipient invoice metadata" })
+      }
       const invoiceAddress = lnurlResponse.data.callback
       const checkedInvoiceAddress = await validatePublicHttpUrl(invoiceAddress)
       if (checkedInvoiceAddress instanceof Error) {
@@ -296,6 +374,7 @@ router.get(
       // 5. Return LNURL-pay JSON (verify per LUD-21)
       return resp.json({
         pr: bolt11,
+        ...(expectedWalletId !== undefined && { ...binding, receiveMetadata }),
         successAction: successAction || null,
         routes: [],
         verify: buildVerifyUrl(invoiceHash),

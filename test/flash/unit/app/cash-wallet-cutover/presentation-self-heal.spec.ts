@@ -190,4 +190,34 @@ describe("presentation self-heal (ENG-544)", () => {
     expect(balanceReader).not.toHaveBeenCalled()
     expect(mockEnsureUsdtWallet).toHaveBeenCalled()
   })
+
+  // Public, unauthenticated lookups (the till's recipient check) pass
+  // provisionMissingWallet: false. They must stay pure reads: no wallet write,
+  // no IBEX account or lnurl creation, and no legacy balance read.
+  it.each([
+    [
+      "legacy_usd_compat",
+      { cashWalletPresentation: "legacy_compat", hasUsdtCashWalletSupport: false },
+    ],
+    ["usdt", client],
+  ] as [string, CashWalletClientCapabilities][])(
+    "never heals or reads the legacy balance under the %s presentation when provisioning is off",
+    async (_presentation, lookupClient) => {
+      mockEnsureUsdtWallet.mockResolvedValue(usdtWallet)
+      const balanceReader = jest.fn(zeroBalance)
+
+      const result = await resolveCashWalletPresentationForAccount({
+        account: ACCOUNT,
+        client: lookupClient,
+        migrationsRepo,
+        walletsRepo: walletsRepoWith([btcWallet, usdWallet]),
+        legacyUsdBalance: balanceReader,
+        provisionMissingWallet: false,
+      })
+
+      expect(result).toBeInstanceOf(CashWalletMissingUsdtWalletError)
+      expect(mockEnsureUsdtWallet).not.toHaveBeenCalled()
+      expect(balanceReader).not.toHaveBeenCalled()
+    },
+  )
 })
