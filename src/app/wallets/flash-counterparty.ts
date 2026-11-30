@@ -35,6 +35,13 @@ import {
  *   IBEX history holds a SUCCEEDED send row whose payment hash is H. Time and
  *   currency only choose which of S's rows to open (at most MAX_PAIR_CANDIDATES out of
  *   one PAIR_SCAN_LIMIT page); the hash decides.
+ * - RECEIVE row paid by a Flash user's bolt11 payment (ln-send): the payer
+ *   marks the hash before paying (origin "ln-send", sender S, no recipient).
+ *   Marked whether or not the payee is a Flash wallet, so it is again only
+ *   intent. S is accepted only when that marker is the ONLY marker for H and
+ *   S's own history holds a SUCCEEDED send row whose payment hash is H, the
+ *   same proof as above. LNURL markers are written after the fact from IBEX's
+ *   reply and are not used to name a payer.
  * - A proven pair is stored in VerifiedFlashTransfer (no TTL), as is every
  *   successful intraledger send, so the link survives the marker's 30-day TTL.
  *
@@ -55,6 +62,9 @@ export const MAX_CONCURRENT_PROVIDER_CALLS = 4
 const VERDICT_TTL_SECS = (30 * 24 * 60 * 60) as Seconds
 const UNPAIRED_TTL_SECS = (24 * 60 * 60) as Seconds
 const CACHE_PREFIX = "flash-counterparty:v1"
+// Receive verdicts moved to v2 when the ln-send rule was added: a v1 "nobody"
+// was decided without it and is re-resolved; a v1 name is still proven.
+const RECEIVE_CACHE_PREFIX = "flash-counterparty:v2"
 
 const IBEX_LIGHTNING_RECEIVE = 1
 const IBEX_LIGHTNING_SEND = 2
@@ -357,15 +367,8 @@ const resolveCounterpartyWalletId = async ({
     return definitive(mine.recipientWalletId)
   }
 
-  const toMe = intraledger.filter(
-    (m) => m.recipientWalletId === lookup.walletId && m.senderWalletId,
-  )
-  if (toMe.length === 0) return definitive(null)
-  // Every marker for the hash, whatever its origin, must name one payer: a
-  // second Flash wallet that also tried to pay it makes the payer ambiguous.
-  const claimants = new Set(markers.map((m) => m.senderWalletId ?? ""))
-  if (claimants.size !== 1) return definitive(null)
-  const payerWalletId = toMe[0].senderWalletId as string
+  const payerWalletId = claimedPayer(markers, intraledger, lookup.walletId)
+  if (!payerWalletId) return definitive(null)
 
   const paired = await payerSendRowHasHash({
     deps,
@@ -385,6 +388,35 @@ const resolveCounterpartyWalletId = async ({
     source: "history-pair",
   })
   return definitive(payerWalletId)
+}
+
+/**
+ * The one Flash wallet the markers say tried to pay this receive, or
+ * undefined. Only a candidate: the caller still needs S's settled debit.
+ */
+const claimedPayer = (
+  markers: InternalTransferInvoiceRecord[],
+  intraledger: InternalTransferInvoiceRecord[],
+  walletId: string,
+): string | undefined => {
+  const toMe = intraledger.filter(
+    (m) => m.recipientWalletId === walletId && m.senderWalletId,
+  )
+  if (toMe.length > 0) {
+    // Every marker for the hash, whatever its origin, must name one payer: a
+    // second Flash wallet that also tried to pay it makes the payer ambiguous.
+    const claimants = new Set(markers.map((m) => m.senderWalletId ?? ""))
+    return claimants.size === 1 ? toMe[0].senderWalletId : undefined
+  }
+  // A scanned bolt11: exactly one marker, an ln-send naming its payer and no
+  // payee. Any other marker (a second payer, an LNURL or split mark, a
+  // Flash-minted invoice for some wallet) leaves the payer unproven.
+  if (markers.length !== 1) return undefined
+  const [only] = markers
+  if (only.origin !== InternalTransferOrigin.LnSend) return undefined
+  if (only.recipientWalletId || !only.senderWalletId) return undefined
+  if (only.senderWalletId === walletId) return undefined
+  return only.senderWalletId
 }
 
 const recordQuietly = async (
@@ -490,9 +522,16 @@ const lookupUsername = async ({
   const own = await state.ownWalletIds
   if (own instanceof Error || !own.has(lookup.walletId)) return null
 
-  const cacheKey = `${CACHE_PREFIX}:${lookup.walletId}:${lookup.ibexTransactionId}`
+  const rowKey = `${lookup.walletId}:${lookup.ibexTransactionId}`
+  const isReceive = lookup.direction === "receive"
+  const cacheKey = `${isReceive ? RECEIVE_CACHE_PREFIX : CACHE_PREFIX}:${rowKey}`
   let counterpartyWalletId: string | null
-  const cached = await deps.cacheGet(cacheKey).catch(() => undefined)
+  let cached = await deps.cacheGet(cacheKey).catch(() => undefined)
+  if (!cached && isReceive) {
+    // A name cached before v2 was proven and stays; "nobody" is re-decided.
+    const legacy = await deps.cacheGet(`${CACHE_PREFIX}:${rowKey}`).catch(() => undefined)
+    if (legacy?.counterpartyWalletId) cached = legacy
+  }
   if (cached) {
     counterpartyWalletId = cached.counterpartyWalletId
     if (counterpartyWalletId === null && cached.paymentHash) {

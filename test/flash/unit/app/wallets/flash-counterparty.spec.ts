@@ -391,6 +391,179 @@ describe("getFlashCounterpartyUsername", () => {
     })
   })
 
+  describe("scanned bolt11 (ln-send marker, no payee on it)", () => {
+    const lnSendMarker: Marker = {
+      paymentHash: HASH,
+      senderWalletId: ALICE_USD,
+      origin: "ln-send",
+    }
+    const lnSendWorld = () => {
+      const w = world()
+      w.state.markers = [lnSendMarker]
+      return w
+    }
+
+    it("names the payer once its own settled debit carries the invoice's hash", async () => {
+      const w = lnSendWorld()
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      // Bob's row, Alice's list page, Alice's matching send row.
+      expect(w.state.providerCalls).toBe(3)
+      expect(w.state.verified.get(HASH)).toMatchObject({
+        senderWalletId: ALICE_USD,
+        recipientWalletId: BOB_USD,
+        source: "history-pair",
+      })
+      expect([...w.state.cache.values()]).toEqual([
+        { value: { counterpartyWalletId: ALICE_USD }, ttl: 30 * 24 * 60 * 60 },
+      ])
+    })
+
+    it("names nobody while the payer's debit is in flight, failed or unconfirmed", async () => {
+      for (const patch of [{ statusId: 1 }, { statusId: 3 }, { failureId: 2 }]) {
+        const w = lnSendWorld()
+        const row = sendDetails()
+        w.state.details.set(SEND_ID, { ...row, payment: { ...row.payment, ...patch } })
+
+        await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+        expect(w.state.verified.size).toBe(0)
+        expect(w.state.cache.size).toBe(0) // re-checked on the next view
+      }
+    })
+
+    it("names nobody when the payer's history holds no send for the hash", async () => {
+      const w = lnSendWorld()
+      w.state.details.set(SEND_ID, sendDetails({ hash: OTHER_HASH }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+      expect([...w.state.cache.values()][0]?.ttl).toBe(24 * 60 * 60)
+    })
+
+    it("names nobody on an unsettled receive", async () => {
+      const w = lnSendWorld()
+      w.state.details.set(RECEIVE_ID, receiveDetails({ stateId: 2 }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(1)
+    })
+
+    it.each([
+      ["a second Flash payer", { ...lnSendMarker, senderWalletId: MALLORY_USD }],
+      [
+        "an LNURL mark by another wallet",
+        { ...lnSendMarker, senderWalletId: MALLORY_USD, origin: "lnurl-send" },
+      ],
+      ["an LNURL mark by the same wallet", { ...lnSendMarker, origin: "lnurl-send" }],
+      [
+        "a Flash-minted invoice for another wallet",
+        { ...intraledgerMarker, recipientWalletId: MALLORY_USD },
+      ],
+      [
+        "a split payout to this wallet",
+        { paymentHash: HASH, recipientWalletId: BOB_USD, origin: "split" },
+      ],
+    ])("names nobody when the hash also carries %s", async (_label, extra) => {
+      const w = lnSendWorld()
+      w.state.markers.push(extra as Marker)
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(1) // no payer history opened
+      expect(w.state.verified.size).toBe(0)
+    })
+
+    it.each([
+      ["an LNURL mark alone", { ...lnSendMarker, origin: "lnurl-send" }],
+      [
+        "an ln-send mark that also names a payee",
+        { ...lnSendMarker, recipientWalletId: MALLORY_USD },
+      ],
+      ["an ln-send mark without a payer", { paymentHash: HASH, origin: "ln-send" }],
+      [
+        "an ln-send mark by the receiving wallet",
+        { ...lnSendMarker, senderWalletId: BOB_USD },
+      ],
+    ])("does not treat %s as a payer", async (_label, marker) => {
+      const w = world()
+      w.state.markers = [marker as Marker]
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(1)
+      expect(w.state.verified.size).toBe(0)
+    })
+
+    it("never names anyone from the memo", async () => {
+      const w = world()
+      w.state.markers = []
+      const row = receiveDetails()
+      w.state.details.set(RECEIVE_ID, {
+        ...row,
+        invoice: { ...row.invoice, memo: "from @alice alice-usd-wallet" },
+      })
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+    })
+
+    it("does not name the viewer's own other wallet", async () => {
+      const w = lnSendWorld()
+      w.state.wallets.set(ALICE_USD, BOB)
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+    })
+
+    it.each([
+      ["a system account", { role: "dealer" }],
+      ["a staff account", { role: "editor" }],
+      ["an account hidden from contacts", { contactEnabled: false }],
+      ["a locked account", { status: AccountStatus.Locked }],
+      ["an account without a username", { username: undefined }],
+    ])("does not reveal %s as the payer", async (_label, extra) => {
+      const w = lnSendWorld()
+      w.state.accounts.set(ALICE, account(ALICE, "alice", extra as Partial<Account>))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+    })
+
+    it("re-decides a receive cached as unnamed before this rule", async () => {
+      const w = lnSendWorld()
+      w.state.cache.set(`flash-counterparty:v1:${BOB_USD}:${RECEIVE_ID}`, {
+        value: { counterpartyWalletId: null },
+        ttl: 30 * 24 * 60 * 60,
+      })
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.cache.get(`flash-counterparty:v2:${BOB_USD}:${RECEIVE_ID}`)).toEqual(
+        {
+          value: { counterpartyWalletId: ALICE_USD },
+          ttl: 30 * 24 * 60 * 60,
+        },
+      )
+    })
+
+    it("keeps an older cached name without calling IBEX", async () => {
+      const w = world()
+      w.state.markers = []
+      w.state.cache.set(`flash-counterparty:v1:${BOB_USD}:${RECEIVE_ID}`, {
+        value: { counterpartyWalletId: ALICE_USD },
+        ttl: 30 * 24 * 60 * 60,
+      })
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.providerCalls).toBe(0)
+    })
+
+    it("keeps an older cached unnamed send row as it was", async () => {
+      const w = world()
+      w.state.cache.set(`flash-counterparty:v1:${ALICE_USD}:${SEND_ID}`, {
+        value: { counterpartyWalletId: null },
+        ttl: 30 * 24 * 60 * 60,
+      })
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(0)
+    })
+  })
+
   describe("persisted mapping", () => {
     it("still names both sides after the marker TTL and the cache expired", async () => {
       const w = world()
