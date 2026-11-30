@@ -7,6 +7,10 @@ const action = GT.Enum({
   name: "PosUsdtLiveUpdateAction",
   values: { ENROLL: {}, WITHDRAW: {} },
 })
+const client = GT.Enum({
+  name: "PosUsdtLiveUpdateClient",
+  values: { FLASH_POS: {}, FLASH_MOBILE: {} },
+})
 const issue = GT.Object({
   name: "PosUsdtLiveUpdateError",
   fields: () => ({ message: { type: string } }),
@@ -25,6 +29,7 @@ const input = GT.Input({
   name: "PosUsdtLiveUpdateConsentInput",
   fields: () => ({
     action: { type: GT.NonNull(action) },
+    client: { type: client },
     // The receipt id posUsdtCheckoutStatus takes.
     receiptId: { type: string },
     // SHA-256("flash.pos.usdt-flight.v1\n" + endpoint + "\n" + receiptId), hex.

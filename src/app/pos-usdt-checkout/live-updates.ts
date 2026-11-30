@@ -88,7 +88,10 @@ const sameHex = (a: string, b: string) =>
 
 export type SlotState = "ACTIVE" | "DONE" | "REVOKED" | "FAILED" | "WITHDRAWN"
 
+export type LiveClient = "FLASH_POS" | "FLASH_MOBILE"
+
 export type Slot = {
+  client?: LiveClient
   // Digest of the receipt's checkout key and the activity id.
   id: string
   // Highest client sequence applied (enroll, rotation or withdrawal).
@@ -159,10 +162,11 @@ export type PushResult =
 
 export type Transport = {
   // Must not throw; a throw is treated as a retry.
-  send(token: string, push: LivePush): Promise<PushResult>
+  send(token: string, push: LivePush, client?: LiveClient): Promise<PushResult>
 }
 
 export type Dependencies = {
+  mobileEnabled?: boolean
   store: LiveStore
   // The checkout's real status, null when there is no published checkout for
   // this key. Owned by the checkout service; this module only reads it.
@@ -183,6 +187,7 @@ const unknownCheckout = () => new LiveUpdateError("Unknown checkout.")
 const invalid = () => new LiveUpdateError("Invalid live update request.")
 
 export type ConsentInput = {
+  client?: LiveClient | null
   action: "ENROLL" | "WITHDRAW"
   receiptId: string
   saleKey: string
@@ -192,12 +197,7 @@ export type ConsentInput = {
 }
 
 export type ConsentResult =
-  | "enrolled"
-  | "rotated"
-  | "duplicate"
-  | "stale"
-  | "withdrawn"
-  | "finished"
+  "enrolled" | "rotated" | "duplicate" | "stale" | "withdrawn" | "finished"
 
 type Refusal = "full" | "paid" | "ended" | "conflict"
 const refusals: Record<Refusal, string> = {
@@ -322,6 +322,10 @@ export function liveUpdateService(d: Dependencies) {
     await d.limitIp(ip)
     const input = (raw ?? {}) as Partial<ConsentInput>
     const { action, receiptId, saleKey, activityId, pushToken } = input
+    const client = input.client ?? "FLASH_POS"
+    if (client !== "FLASH_POS" && client !== "FLASH_MOBILE") throw invalid()
+    if (client === "FLASH_MOBILE" && action === "ENROLL" && !d.mobileEnabled)
+      throw new LiveUpdateError("Mobile live updates are unavailable.")
     const tokenSequence = input.tokenSequence as number
     if (
       typeof receiptId !== "string" ||
@@ -354,7 +358,9 @@ export function liveUpdateService(d: Dependencies) {
       throw unknownCheckout()
     await d.limitReceipt(key)
 
-    const slotId = slotIdFor(key, activityId)
+    // Preserve all existing POS slot IDs and vault bindings. Bind mobile enrollments to
+    // a distinct slot even if the device supplies the same ActivityKit identifier.
+    const slotId = slotIdFor(client === "FLASH_POS" ? key : "mobile/" + key, activityId)
     const aad = tokenAad(key, slotId)
     const digest = action === "ENROLL" ? tokenDigest(key, pushToken as string) : undefined
     const now = d.now()
@@ -373,6 +379,7 @@ export function liveUpdateService(d: Dependencies) {
           if (doc.slots.length >= MAX_SLOTS) return { value: "withdrawn" }
           doc.slots.push({
             id: slotId,
+            client,
             seq: tokenSequence,
             state: "WITHDRAWN",
             sentRank: -1,
@@ -398,6 +405,7 @@ export function liveUpdateService(d: Dependencies) {
           return { value: "full" }
         doc.slots.push({
           id: slotId,
+          client,
           seq: tokenSequence,
           state: "ACTIVE",
           sealed: d.vault.seal(token, aad),
@@ -446,6 +454,7 @@ export function liveUpdateService(d: Dependencies) {
   }
 
   type Reservation = {
+    client?: LiveClient
     slotId: string
     seq: number
     rank: number
@@ -466,7 +475,14 @@ export function liveUpdateService(d: Dependencies) {
       slot.lastTimestamp = timestamp
       return {
         doc,
-        value: { slotId, seq: slot.seq, rank, timestamp, sealed: slot.sealed },
+        value: {
+          slotId,
+          client: slot.client,
+          seq: slot.seq,
+          rank,
+          timestamp,
+          sealed: slot.sealed,
+        },
       }
     })
   }
@@ -603,7 +619,11 @@ export function liveUpdateService(d: Dependencies) {
       }
       let result: PushResult
       try {
-        result = await transport.send(token, pushFor(r.rank, r.timestamp))
+        result = await transport.send(
+          token,
+          pushFor(r.rank, r.timestamp),
+          r.client ?? "FLASH_POS",
+        )
       } catch {
         result = { kind: "retry", reason: "transport" }
       }

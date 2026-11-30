@@ -23,6 +23,7 @@ const slotSchema = new mongoose.Schema<SlotDoc>(
     id: { type: String, required: true },
     seq: { type: Number, required: true },
     state: { type: String, required: true },
+    client: { type: String, enum: ["FLASH_POS", "FLASH_MOBILE"] },
     sealed: String,
     tokenDigest: String,
     sentRank: { type: Number, required: true },

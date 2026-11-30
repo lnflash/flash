@@ -164,6 +164,44 @@ const ranks = (sent: Sent[]) =>
   sent.map((s) => s.push.stage * 2 + (s.push.folded ? 0 : 1))
 const slot = (env: Env, n = 0) => env.docs.get(KEY)!.slots[n]
 
+describe("application-specific delivery", () => {
+  it("requires an enabled mobile sender before checking a receipt", async () => {
+    const env = setup()
+    await expect(env.consent({ client: "FLASH_MOBILE" })).rejects.toThrow("unavailable")
+    expect(env.deps.checkout.status).not.toHaveBeenCalled()
+  })
+
+  it("isolates the mobile and legacy POS devices on the same sale and activity", async () => {
+    const env = setup()
+    env.deps.mobileEnabled = true
+    await env.enroll(1, 1)
+    delete slot(env).client
+    const mobile = { client: "FLASH_MOBILE" as const, pushToken: token(2) }
+    expect(await env.consent(mobile)).toBe("enrolled")
+    expect(await env.consent(mobile)).toBe("duplicate")
+    await env.tick()
+    expect(env.transport.send).toHaveBeenCalledWith(
+      token(1),
+      expect.anything(),
+      "FLASH_POS",
+    )
+    expect(env.transport.send).toHaveBeenCalledWith(
+      token(2),
+      expect.anything(),
+      "FLASH_MOBILE",
+    )
+    expect(slot(env).id).not.toBe(slot(env, 1).id)
+    await env.consent({
+      ...mobile,
+      action: "WITHDRAW",
+      pushToken: undefined,
+      tokenSequence: 2,
+    })
+    expect(slot(env, 1).state).toBe("WITHDRAWN")
+    expect(slot(env).state).toBe("ACTIVE")
+  })
+})
+
 describe("the sale key", () => {
   it("is the native app's and the private observer's formula", () => {
     expect(saleKeyFor(SCOPE, RECEIPT)).toBe(saleKey())

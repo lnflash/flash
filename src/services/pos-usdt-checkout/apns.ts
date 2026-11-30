@@ -22,6 +22,7 @@ import type { ApnsEnvironment } from "./live-config"
 
 export const APNS_SANDBOX = "https://api.sandbox.push.apple.com"
 const APNS_PRODUCTION = "https://api.push.apple.com"
+export const MOBILE_TOPIC = "com.lnflash.push-type.liveactivity"
 const STORE_TOPIC = "com.flash.pos.push-type.liveactivity"
 const TEAM_OR_KEY = /^[A-Z0-9]{10}$/
 // "<bundle id>.push-type.liveactivity"
@@ -133,6 +134,7 @@ export type StreamLike = {
 export type ApnsOptions = {
   credential: ApnsCredential
   topic: string
+  mobile?: boolean
   environment?: ApnsEnvironment
   connect?: (authority: string) => Http2Like
   nowSeconds?: () => number
@@ -143,7 +145,12 @@ export function apnsTransport(o: ApnsOptions): Transport & { close(): void } {
   const environment = o.environment ?? "sandbox"
   if (environment !== "sandbox" && environment !== "production")
     throw new ApnsConfigError("Unknown APNs environment.")
-  if ((environment === "production") !== (topic === STORE_TOPIC))
+  if (
+    o.mobile
+      ? topic !== MOBILE_TOPIC
+      : topic === MOBILE_TOPIC ||
+        (environment === "production") !== (topic === STORE_TOPIC)
+  )
     throw new ApnsConfigError("APNs topic does not match the Flash POS environment.")
   const authority = environment === "production" ? APNS_PRODUCTION : APNS_SANDBOX
   const nowSeconds = o.nowSeconds ?? (() => Math.floor(Date.now() / 1000))

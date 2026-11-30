@@ -1,6 +1,8 @@
 import type { ChainDetector } from "@app/pos-usdt-checkout/checkout"
 import {
   LiveUpdateError,
+  LiveClient,
+  LivePush,
   liveUpdateService,
   Vault,
 } from "@app/pos-usdt-checkout/live-updates"
@@ -9,7 +11,7 @@ import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import { baseLogger } from "@services/logger"
 import { consumeLimiter } from "@services/rate-limit"
 
-import { apnsTransport, checkTopic, loadApnsCredential } from "./apns"
+import { apnsTransport, checkTopic, loadApnsCredential, MOBILE_TOPIC } from "./apns"
 import { flashUsdtCheckout, posUsdtCheckoutEnabled } from "./flash"
 import { parseLiveSettings } from "./live-config"
 import { posUsdtLiveStore } from "./live-store"
@@ -67,6 +69,7 @@ function build(env: NodeJS.ProcessEnv, chain?: ChainDetector | null) {
     checkout: chain === undefined ? readOnlyCheckout : checkoutReader(chain),
     scopes: settings.value.scopes,
     vault,
+    mobileEnabled: env.FLASH_MOBILE_USDT_LIVE_ENABLED === "true",
     limitIp: (ip) => limit(RateLimitConfig.posUsdtLiveConsentPerIp, ip),
     limitReceipt: (key) => limit(RateLimitConfig.posUsdtLiveConsentPerReceipt, key),
     now: () => Date.now(),
@@ -106,10 +109,41 @@ export function flashLiveWorker(
       (env.POS_USDT_LIVE_APNS_KEY_FILE || "").trim(),
     )
     const topic = checkTopic((env.POS_USDT_LIVE_APNS_TOPIC || "").trim())
+    const pos = apnsTransport({ credential, topic, environment: built.environment })
+    let mobile: ReturnType<typeof apnsTransport> | undefined
+    if (env.FLASH_MOBILE_USDT_LIVE_ENABLED === "true") {
+      try {
+        mobile = apnsTransport({
+          credential: loadApnsCredential(
+            (env.FLASH_MOBILE_USDT_LIVE_APNS_TEAM_ID || "").trim(),
+            (env.FLASH_MOBILE_USDT_LIVE_APNS_KEY_ID || "").trim(),
+            (env.FLASH_MOBILE_USDT_LIVE_APNS_KEY_FILE || "").trim(),
+          ),
+          topic: MOBILE_TOPIC,
+          mobile: true,
+          environment: built.environment,
+        })
+      } catch (err) {
+        logger.warn({ reason: reasonOf(err) }, "Mobile USDT live updates are unavailable")
+      }
+    }
     return {
       ok: true as const,
       service: built.service,
-      transport: apnsTransport({ credential, topic, environment: built.environment }),
+      transport: {
+        send(token: string, push: LivePush, client: LiveClient = "FLASH_POS") {
+          if (client === "FLASH_POS") return pos.send(token, push)
+          if (client === "FLASH_MOBILE" && mobile) return mobile.send(token, push)
+          return Promise.resolve({
+            kind: "auth" as const,
+            reason: "MobileRouteUnavailable",
+          })
+        },
+        close() {
+          pos.close()
+          mobile?.close()
+        },
+      },
     }
   } catch (err) {
     return { ok: false as const, reason: reasonOf(err) }
