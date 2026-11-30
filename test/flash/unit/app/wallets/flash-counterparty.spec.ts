@@ -24,6 +24,7 @@ import {
   FlashCounterpartyDeps,
   MAX_CONCURRENT_PROVIDER_CALLS,
   MAX_PROVIDER_CALLS_PER_REQUEST,
+  PAIR_WINDOW_MS,
   getFlashCounterpartyUsername,
 } from "@app/wallets/flash-counterparty"
 import { toWalletTransactions } from "@app/wallets/get-transactions-for-wallet"
@@ -46,6 +47,10 @@ const RECEIVE_ID = "receive-trx-1"
 const SENT_AT = "2026-11-02T14:59:32.930083Z"
 const RECEIVED_AT = "2026-11-02T14:59:33.214069Z"
 const USD_CURRENCY_ID = 3
+const BTC_CURRENCY_ID = 1
+// Sanitized, BOLT11-shaped; IBEX reports the same string on both legs.
+const BOLT11 = "lnbc11900n1pjsanitizedfixtureinvoicestring"
+const OTHER_BOLT11 = "lnbc11900n1pjsanitizedfixtureotherinvoice"
 
 // --- real-shaped IBEX replies -------------------------------------------------
 
@@ -78,7 +83,14 @@ const sendDetails = ({
   accountId = ALICE_USD,
   hash = HASH,
   statusId = 2,
-}: { id?: string; accountId?: string; hash?: string; statusId?: number } = {}) => ({
+  bolt11 = BOLT11 as unknown,
+}: {
+  id?: string
+  accountId?: string
+  hash?: string
+  statusId?: number
+  bolt11?: unknown
+} = {}) => ({
   ...listRow({ id, accountId, typeId: 2, createdAt: SENT_AT }),
   account: { id: accountId, name: "Flash" },
   currency: { id: USD_CURRENCY_ID, name: "USD" },
@@ -86,7 +98,7 @@ const sendDetails = ({
   invoice: null,
   payment: {
     amountMsat: 1190000,
-    bolt11: "lnbc1sanitized",
+    bolt11,
     creationDateUtc: SENT_AT,
     failureId: statusId === 3 ? 1 : 0,
     feeMsat: 0,
@@ -108,7 +120,14 @@ const receiveDetails = ({
   accountId = BOB_USD,
   hash = HASH,
   stateId = 1,
-}: { id?: string; accountId?: string; hash?: string; stateId?: number } = {}) => ({
+  bolt11 = BOLT11 as unknown,
+}: {
+  id?: string
+  accountId?: string
+  hash?: string
+  stateId?: number
+  bolt11?: unknown
+} = {}) => ({
   ...listRow({ id, accountId, typeId: 1, createdAt: RECEIVED_AT }),
   account: { id: accountId, name: "Flash" },
   currency: { id: USD_CURRENCY_ID, name: "USD" },
@@ -116,7 +135,7 @@ const receiveDetails = ({
   payment: null,
   invoice: {
     amountMsat: 1190000,
-    bolt11: "lnbc1sanitized",
+    bolt11,
     creationDateUtc: SENT_AT,
     expiryDateUtc: SENT_AT,
     hash,
@@ -409,11 +428,8 @@ describe("getFlashCounterpartyUsername", () => {
       await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
       // Bob's row, Alice's list page, Alice's matching send row.
       expect(w.state.providerCalls).toBe(3)
-      expect(w.state.verified.get(HASH)).toMatchObject({
-        senderWalletId: ALICE_USD,
-        recipientWalletId: BOB_USD,
-        source: "history-pair",
-      })
+      // Cached only: an ln-send pair is never stored as a verified transfer.
+      expect(w.state.verified.size).toBe(0)
       expect([...w.state.cache.values()]).toEqual([
         { value: { counterpartyWalletId: ALICE_USD }, ttl: 30 * 24 * 60 * 60 },
       ])
@@ -438,6 +454,89 @@ describe("getFlashCounterpartyUsername", () => {
       await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
       expect(w.state.verified.size).toBe(0)
       expect([...w.state.cache.values()][0]?.ttl).toBe(24 * 60 * 60)
+    })
+
+    it.each([
+      ["a different invoice string", BOLT11, OTHER_BOLT11],
+      ["no invoice string on the payer's debit", BOLT11, null],
+      ["an empty invoice string on the payer's debit", BOLT11, ""],
+      ["no invoice string on the receive", null, BOLT11],
+      ["an empty invoice string on the receive", "", BOLT11],
+      ["a non-BOLT11 string on both legs", "sanitized", "sanitized"],
+    ])(
+      "names nobody when the legs share the hash but carry %s",
+      async (_label, receiveBolt11, sendBolt11) => {
+        const w = lnSendWorld()
+        w.state.details.set(RECEIVE_ID, receiveDetails({ bolt11: receiveBolt11 }))
+        w.state.details.set(SEND_ID, sendDetails({ bolt11: sendBolt11 }))
+
+        await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+        expect(w.state.verified.size).toBe(0)
+        expect([...w.state.cache.values()]).toEqual([
+          { value: { counterpartyWalletId: null }, ttl: 30 * 24 * 60 * 60 },
+        ])
+      },
+    )
+
+    it("keeps the intraledger pair independent of the invoice strings", async () => {
+      const w = world()
+      w.state.details.set(RECEIVE_ID, receiveDetails({ bolt11: null }))
+      w.state.details.set(SEND_ID, sendDetails({ bolt11: OTHER_BOLT11 }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.verified.get(HASH)).toMatchObject({ source: "history-pair" })
+    })
+
+    it("names nobody when the payer's matching send is in another currency", async () => {
+      const w = lnSendWorld()
+      w.state.lists.set(ALICE_USD, [
+        {
+          ...listRow({
+            id: SEND_ID,
+            accountId: ALICE_USD,
+            typeId: 2,
+            createdAt: SENT_AT,
+          }),
+          currencyId: BTC_CURRENCY_ID,
+        },
+      ])
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+      expect(w.state.providerCalls).toBe(2) // no payer row opened
+    })
+
+    it("names nobody when the matching send belongs to another account", async () => {
+      // The payer's list points at a row IBEX reports on Mallory's wallet.
+      const w = lnSendWorld()
+      w.state.details.set(SEND_ID, sendDetails({ accountId: MALLORY_USD }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+
+      // A list row on another account is never opened.
+      const v = lnSendWorld()
+      v.state.lists.set(ALICE_USD, [
+        listRow({ id: SEND_ID, accountId: MALLORY_USD, typeId: 2, createdAt: SENT_AT }),
+      ])
+
+      await expect(v.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(v.state.verified.size).toBe(0)
+      expect(v.state.providerCalls).toBe(2)
+    })
+
+    it("names nobody when the payer's matching send is outside the time window", async () => {
+      const w = lnSendWorld()
+      const late = new Date(
+        new Date(RECEIVED_AT).getTime() + PAIR_WINDOW_MS + 1_000,
+      ).toISOString()
+      w.state.lists.set(ALICE_USD, [
+        listRow({ id: SEND_ID, accountId: ALICE_USD, typeId: 2, createdAt: late }),
+      ])
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+      expect(w.state.providerCalls).toBe(2)
     })
 
     it("names nobody on an unsettled receive", async () => {
