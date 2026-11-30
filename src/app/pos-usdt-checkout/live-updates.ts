@@ -197,7 +197,12 @@ export type ConsentInput = {
 }
 
 export type ConsentResult =
-  "enrolled" | "rotated" | "duplicate" | "stale" | "withdrawn" | "finished"
+  | "enrolled"
+  | "rotated"
+  | "duplicate"
+  | "stale"
+  | "withdrawn"
+  | "finished"
 
 type Refusal = "full" | "paid" | "ended" | "conflict"
 const refusals: Record<Refusal, string> = {
