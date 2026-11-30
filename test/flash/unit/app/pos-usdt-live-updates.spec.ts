@@ -11,6 +11,7 @@ import {
   liveUpdateService,
   LEASE_MS,
   MAX_ATTEMPTS,
+  MIN_GAP_MS,
   pushFor,
   PushResult,
   saleKeyFor,
@@ -169,6 +170,36 @@ describe("application-specific delivery", () => {
     const env = setup()
     await expect(env.consent({ client: "FLASH_MOBILE" })).rejects.toThrow("unavailable")
     expect(env.deps.checkout.status).not.toHaveBeenCalled()
+  })
+
+  it("keeps POS deliveries and mobile withdrawals working during a mobile sender outage", async () => {
+    const env = setup()
+    env.deps.mobileEnabled = true
+    await env.enroll(1, 1)
+    await env.consent({ client: "FLASH_MOBILE", pushToken: token(2) })
+    env.statuses.set(KEY, "DETECTED")
+    const failingMobile: Transport = {
+      async send(_token, _push, client) {
+        return client === "FLASH_MOBILE"
+          ? { kind: "auth", reason: "MobileRouteUnavailable" }
+          : { kind: "ok" }
+      },
+    }
+    await env.service.runDue(failingMobile)
+    expect(slot(env, 0)).toMatchObject({ sentRank: 0, attempts: 0 })
+    expect(slot(env, 1)).toMatchObject({ attempts: 1, state: "ACTIVE" })
+    env.deps.mobileEnabled = false
+    await env.consent({
+      client: "FLASH_MOBILE",
+      action: "WITHDRAW",
+      pushToken: undefined,
+      tokenSequence: 2,
+    })
+    expect(slot(env, 1)).toMatchObject({ state: "WITHDRAWN" })
+    expect(slot(env, 1).sealed).toBeUndefined()
+    env.advance(MIN_GAP_MS)
+    await env.service.runDue(failingMobile)
+    expect(slot(env, 0)).toMatchObject({ sentRank: 1, attempts: 0 })
   })
 
   it("isolates the mobile and legacy POS devices on the same sale and activity", async () => {

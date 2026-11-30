@@ -38,6 +38,16 @@ The service is off by default. Select the APNs environment that issued the activ
   failure in the store, vault, APNs or worker can delay a lock-screen update.
   It can never change a payment.
 
+## Flash Mobile delivery
+
+Flash Mobile sets the optional consent field `client` to `FLASH_MOBILE`. An omitted field selects Flash POS. The service chooses each app’s Apple topic. The Mobile worker uses `com.lnflash.push-type.liveactivity` and its own scoped Apple credential.
+
+1. Enable `FLASH_MOBILE_USDT_LIVE_ENABLED` on the worker first. Mount the Mobile signing key read-only and set `FLASH_MOBILE_USDT_LIVE_APNS_KEY_FILE`, `FLASH_MOBILE_USDT_LIVE_APNS_TEAM_ID` and `FLASH_MOBILE_USDT_LIVE_APNS_KEY_ID` there.
+2. Verify a delivery to the correct app in the worker’s Apple push environment. Then set `FLASH_MOBILE_USDT_LIVE_ENABLED` on the API to admit new Mobile subscriptions.
+3. To roll back, turn off new Mobile subscriptions on the API first. Keep the worker running through the existing follow window so active subscriptions can finish. Devices can withdraw after enrollment is switched off.
+
+A paid receipt is terminal. A fresh subscription cannot be opened for it.
+
 ## Native contract (iOS app)
 
 ### Opting in
