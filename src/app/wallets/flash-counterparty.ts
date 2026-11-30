@@ -60,11 +60,9 @@ const IBEX_LIGHTNING_RECEIVE = 1
 const IBEX_LIGHTNING_SEND = 2
 const PaymentHashRegex = /^[0-9a-f]{64}$/i
 
-// Roles whose username may be shown to another user. Dealer, bankowner,
-// funder and rewards are system accounts (treasury top-ups, referral payouts,
-// earn rewards all pay through the intraledger path).
-
-type CachedVerdict = { counterpartyWalletId: string | null }
+// An "unpaired" receive also carries its hash, so a later view can pick up a
+// VerifiedFlashTransfer the send path wrote after the verdict was cached.
+type CachedVerdict = { counterpartyWalletId: string | null; paymentHash?: string }
 
 type IbexStatus = { id?: number | null; name?: string | null } | null
 
@@ -289,7 +287,11 @@ const payerSendRowHasHash = async ({
   return "unpaired"
 }
 
-type Verdict = { counterpartyWalletId: string | null; cacheTtl?: Seconds }
+type Verdict = {
+  counterpartyWalletId: string | null
+  paymentHash?: string
+  cacheTtl?: Seconds
+}
 
 const definitive = (counterpartyWalletId: string | null): Verdict => ({
   counterpartyWalletId,
@@ -374,7 +376,7 @@ const resolveCounterpartyWalletId = async ({
   })
   if (paired instanceof Indeterminate) return paired
   if (paired === "unpaired")
-    return { counterpartyWalletId: null, cacheTtl: UNPAIRED_TTL_SECS }
+    return { counterpartyWalletId: null, paymentHash: hash, cacheTtl: UNPAIRED_TTL_SECS }
 
   await recordQuietly(deps, {
     paymentHash: hash,
@@ -413,6 +415,9 @@ const shareableUsername = async ({
   if (wallet.accountId === viewerAccountId) return null
   const account = await deps.findAccount(wallet.accountId)
   if (account instanceof Error) return null
+  // Only ordinary users are named. Dealer, bankowner, funder and rewards are
+  // system accounts (treasury top-ups, referral payouts, earn rewards pay
+  // through the intraledger path); editor is staff.
   if (account.role !== "user") return null
   if (account.contactEnabled !== true) return null
   if (account.status !== AccountStatus.Active) return null
@@ -433,6 +438,38 @@ const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
       },
     )
   })
+
+/**
+ * A cached "unpaired" receive was decided before the payer's send row could be
+ * matched (in flight, or not yet near the top of the payer's history). The send
+ * path may have written the durable record since, so check it (Mongo only, no
+ * IBEX) and, when it names this wallet as the payee, replace the cached verdict
+ * with the definitive one.
+ */
+const payerFromLaterRecord = async ({
+  deps,
+  lookup,
+  cacheKey,
+  paymentHash,
+}: {
+  deps: FlashCounterpartyDeps
+  lookup: FlashCounterpartyLookup
+  cacheKey: string
+  paymentHash: string
+}): Promise<string | null> => {
+  if (lookup.direction !== "receive" || !PaymentHashRegex.test(paymentHash)) return null
+  const verified = await deps.findVerified(paymentHash)
+  if (verified instanceof Error || !verified) return null
+  if (verified.recipientWalletId !== lookup.walletId) return null
+  await deps
+    .cacheSet(
+      cacheKey,
+      { counterpartyWalletId: verified.senderWalletId },
+      VERDICT_TTL_SECS,
+    )
+    .catch(() => undefined)
+  return verified.senderWalletId
+}
 
 const lookupUsername = async ({
   deps,
@@ -458,6 +495,14 @@ const lookupUsername = async ({
   const cached = await deps.cacheGet(cacheKey).catch(() => undefined)
   if (cached) {
     counterpartyWalletId = cached.counterpartyWalletId
+    if (counterpartyWalletId === null && cached.paymentHash) {
+      counterpartyWalletId = await payerFromLaterRecord({
+        deps,
+        lookup,
+        cacheKey,
+        paymentHash: cached.paymentHash,
+      })
+    }
   } else {
     const verdict = await resolveCounterpartyWalletId({ deps, state, lookup })
     if (verdict instanceof Indeterminate) return null
@@ -465,7 +510,12 @@ const lookupUsername = async ({
       await deps
         .cacheSet(
           cacheKey,
-          { counterpartyWalletId: verdict.counterpartyWalletId },
+          verdict.paymentHash
+            ? {
+                counterpartyWalletId: verdict.counterpartyWalletId,
+                paymentHash: verdict.paymentHash,
+              }
+            : { counterpartyWalletId: verdict.counterpartyWalletId },
           verdict.cacheTtl,
         )
         .catch(() => undefined)

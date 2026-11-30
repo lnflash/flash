@@ -360,7 +360,10 @@ describe("getFlashCounterpartyUsername", () => {
       expect(w.state.verified.size).toBe(0)
       // Retried later, not remembered for 30 days.
       const [entry] = [...w.state.cache.values()]
-      expect(entry).toEqual({ value: { counterpartyWalletId: null }, ttl: 24 * 60 * 60 })
+      expect(entry).toEqual({
+        value: { counterpartyWalletId: null, paymentHash: HASH },
+        ttl: 24 * 60 * 60,
+      })
     })
 
     it("names nobody on the payer's own send row while it is in flight or failed", async () => {
@@ -412,6 +415,46 @@ describe("getFlashCounterpartyUsername", () => {
 
       await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
       expect(w.state.providerCalls).toBe(1) // only the viewer's own row
+    })
+
+    it("upgrades a cached unpaired receive once the send path records the transfer", async () => {
+      const w = world()
+      // Bob looks before Alice's send row is visible in her history.
+      w.state.lists.set(ALICE_USD, [])
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect([...w.state.cache.values()][0]?.ttl).toBe(24 * 60 * 60)
+
+      // The send path then writes the durable record.
+      w.state.verified.set(HASH, {
+        paymentHash: HASH,
+        senderWalletId: ALICE_USD,
+        recipientWalletId: BOB_USD,
+        source: "send",
+      })
+      const calls = w.state.providerCalls
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.providerCalls).toBe(calls)
+      expect([...w.state.cache.values()]).toEqual([
+        { value: { counterpartyWalletId: ALICE_USD }, ttl: 30 * 24 * 60 * 60 },
+      ])
+    })
+
+    it("keeps a cached unpaired receive unnamed when the later record is for another payee", async () => {
+      const w = world()
+      w.state.lists.set(ALICE_USD, [])
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      w.state.verified.set(HASH, {
+        paymentHash: HASH,
+        senderWalletId: ALICE_USD,
+        recipientWalletId: MALLORY_USD,
+        source: "send",
+      })
+      const calls = w.state.providerCalls
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(calls)
+      expect([...w.state.cache.values()][0]?.ttl).toBe(24 * 60 * 60)
     })
 
     it("answers from the verdict cache without calling IBEX again", async () => {

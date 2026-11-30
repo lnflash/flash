@@ -1,7 +1,7 @@
 import { parseRepositoryError } from "./utils"
 import { VerifiedFlashTransfer } from "./schema"
 
-export type VerifiedFlashTransferSource = "send" | "history-pair" | "history-send"
+export type VerifiedFlashTransferSource = "send" | "history-pair"
 
 export type VerifiedFlashTransferRecord = {
   paymentHash: string

@@ -1141,14 +1141,14 @@ export const InternalTransferInvoice = mongoose.model(
 // counterparty. Written only from evidence: the intraledger send path after
 // IBEX reports the payment succeeded ("send"), or the history reader after it
 // matched the payer's own IBEX send row to the payee's receive row by payment
-// hash ("history-pair" / "history-send"). Never from memo, amount or time.
+// hash ("history-pair"). Never from memo, amount or time.
 const VerifiedFlashTransferSchema = new Schema({
   paymentHash: { type: String, required: true },
   senderWalletId: { type: String, required: true },
   recipientWalletId: { type: String, required: true },
   source: {
     type: String,
-    enum: ["send", "history-pair", "history-send"],
+    enum: ["send", "history-pair"],
     required: true,
   },
   createdAt: { type: Date, required: true, default: Date.now },
