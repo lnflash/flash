@@ -7,6 +7,7 @@ import { join } from "path"
 import { pushFor } from "@app/pos-usdt-checkout/live-updates"
 import {
   APNS_SANDBOX,
+  MOBILE_TOPIC,
   apnsTransport,
   classifyApns,
   Http2Like,
@@ -75,6 +76,33 @@ const verifyJwt = (jwt: string, key: KeyObject) => {
     claims: JSON.parse(Buffer.from(claims, "base64url").toString()),
   }
 }
+
+describe("Flash Mobile APNs destination", () => {
+  it.each(["sandbox", "production"] as const)(
+    "uses the Mobile topic in %s",
+    async (environment) => {
+      const fake = fakeApns([{ status: 200 }])
+      const t = apnsTransport({
+        credential,
+        topic: MOBILE_TOPIC,
+        mobile: true,
+        environment,
+        connect: fake.connect,
+      })
+      expect(await t.send(TOKEN, pushFor(3, NOW))).toEqual({ kind: "ok" })
+      expect(fake.requests[0].headers["apns-topic"]).toBe(MOBILE_TOPIC)
+      expect(fake.requests[0].authority).toBe(
+        environment === "sandbox" ? APNS_SANDBOX : "https://api.push.apple.com",
+      )
+      t.close()
+    },
+  )
+
+  it("rejects cross-app topics before sending", () => {
+    expect(() => apnsTransport({ credential, topic: TOPIC, mobile: true })).toThrow()
+    expect(() => apnsTransport({ credential, topic: MOBILE_TOPIC })).toThrow()
+  })
+})
 
 describe("APNs sandbox transport", () => {
   it("posts a signed liveactivity push to the sandbox host only", async () => {

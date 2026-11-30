@@ -2608,11 +2608,19 @@ enum PosUsdtLiveUpdateAction
   WITHDRAW @join__enumValue(graph: PUBLIC)
 }
 
+enum PosUsdtLiveUpdateClient
+  @join__type(graph: PUBLIC)
+{
+  FLASH_MOBILE @join__enumValue(graph: PUBLIC)
+  FLASH_POS @join__enumValue(graph: PUBLIC)
+}
+
 input PosUsdtLiveUpdateConsentInput
   @join__type(graph: PUBLIC)
 {
   action: PosUsdtLiveUpdateAction!
   activityId: String!
+  client: PosUsdtLiveUpdateClient
   pushToken: String
   receiptId: String!
   saleKey: String!

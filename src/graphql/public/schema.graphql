@@ -2137,9 +2137,15 @@ enum PosUsdtLiveUpdateAction {
   WITHDRAW
 }
 
+enum PosUsdtLiveUpdateClient {
+  FLASH_MOBILE
+  FLASH_POS
+}
+
 input PosUsdtLiveUpdateConsentInput {
   action: PosUsdtLiveUpdateAction!
   activityId: String!
+  client: PosUsdtLiveUpdateClient
   pushToken: String
   receiptId: String!
   saleKey: String!
