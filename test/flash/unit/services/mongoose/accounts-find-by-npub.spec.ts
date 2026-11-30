@@ -32,6 +32,15 @@ describe("AccountsRepository.findByNpub", () => {
     findOne.mockReset()
   })
 
+  it.each(["user", "editor", "rewards"])(
+    "preserves the stored account role %s",
+    async (role) => {
+      findOne.mockResolvedValue({ ...accountRecord, role })
+      const result = await AccountsRepository().findByNpub(NPUB)
+      expect(result).toMatchObject({ role })
+    },
+  )
+
   it("queries npub with a plain $eq and no collation", async () => {
     // `findOne` here resolves directly — it exposes no `.collation()`. That is
     // the assertion: a non-simple collation cannot use the unique `{ npub: 1 }`

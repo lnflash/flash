@@ -1,5 +1,7 @@
 import dedent from "dedent"
 
+import { Wallets } from "@app"
+
 import { connectionDefinitions } from "@graphql/connections"
 import { mapError } from "@graphql/error-map"
 import { GT } from "@graphql/index"
@@ -17,6 +19,7 @@ import SignedDisplayMajorAmount from "../scalar/signed-display-amount"
 import Timestamp from "../scalar/timestamp"
 import TxDirection, { txDirectionValues } from "../scalar/tx-direction"
 import TxStatus from "../scalar/tx-status"
+import Username from "../scalar/username"
 import WalletCurrency from "../scalar/wallet-currency"
 
 import PriceOfOneSettlementMinorUnitInDisplayMinorUnit from "./price-of-one-settlement-minor-unit-in-display-minor-unit"
@@ -31,6 +34,32 @@ const Transaction = GT.Object<WalletTransaction>({
   fields: () => ({
     id: {
       type: GT.NonNullID,
+    },
+    flashCounterpartyUsername: {
+      type: Username,
+      description: dedent`The other Flash user on a Flash-to-Flash Lightning transfer:
+        the payer on a receive, the payee on a send. Only set when the link is
+        verified from Flash's own records for the signed-in account's wallet;
+        null otherwise (external payment, unverifiable or older row, or a
+        counterparty without a public username).`,
+      resolve: (
+        source: WalletTransaction,
+        _args: unknown,
+        context: { domainAccount?: Account } | undefined,
+      ) => {
+        const via = source.settlementVia
+        if (
+          !context?.domainAccount ||
+          via?.type !== "lightning" ||
+          !via.flashCounterpartyLookup
+        )
+          return null
+        return Wallets.getFlashCounterpartyUsername({
+          requestKey: context,
+          viewerAccountId: context.domainAccount.id,
+          lookup: via.flashCounterpartyLookup,
+        })
+      },
     },
     initiationVia: {
       type: GT.NonNull(InitiationVia),

@@ -1136,6 +1136,31 @@ export const InternalTransferInvoice = mongoose.model(
   InternalTransferInvoiceSchema,
 )
 
+// Flash-to-Flash Lightning transfers whose payer AND payee are proven, kept
+// past the InternalTransferInvoice TTL so history can keep naming the
+// counterparty. Written only from evidence: the intraledger send path after
+// IBEX reports the payment succeeded ("send"), or the history reader after it
+// matched the payer's own IBEX send row to the payee's receive row by payment
+// hash ("history-pair"). Never from memo, amount or time.
+const VerifiedFlashTransferSchema = new Schema({
+  paymentHash: { type: String, required: true },
+  senderWalletId: { type: String, required: true },
+  recipientWalletId: { type: String, required: true },
+  source: {
+    type: String,
+    enum: ["send", "history-pair"],
+    required: true,
+  },
+  createdAt: { type: Date, required: true, default: Date.now },
+})
+
+VerifiedFlashTransferSchema.index({ paymentHash: 1 }, { unique: true })
+
+export const VerifiedFlashTransfer = mongoose.model(
+  "VerifiedFlashTransfer",
+  VerifiedFlashTransferSchema,
+)
+
 const BridgeReplaySchema = new Schema({
   eventId: { type: String, required: true },
   eventType: { type: String, required: true },

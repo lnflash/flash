@@ -39,3 +39,4 @@ export const listWalletIds = async (
   if (wallets instanceof Error) return wallets
   return wallets.map((wallet) => wallet.id)
 }
+export * from "./flash-counterparty"
