@@ -508,6 +508,7 @@ const translateToAccount = (result: AccountRecord): Account => ({
     [],
   ),
   withdrawFee: result.withdrawFee as Satoshis,
+  role: result.role,
   isEditor: result.role === "editor",
   notificationSettings: {
     push: {

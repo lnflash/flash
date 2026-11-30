@@ -11,6 +11,8 @@ import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { addAttributesToCurrentSpan } from "@services/tracing"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 import { recordInternalTransferInvoice } from "@services/mongoose/internal-transfer-invoices"
+import { recordVerifiedFlashTransfer } from "@services/mongoose/verified-flash-transfers"
+import { baseLogger } from "@services/logger"
 
 import Ibex from "@services/ibex/client"
 import { UnexpectedIbexResponse } from "@services/ibex/errors"
@@ -134,6 +136,18 @@ const intraledgerPaymentSendWalletId = async ({
   // fail-open on that one case; the PR body states this and sequences the two.
   const paymentSendStatus = paymentSendStatusOrPending(payResp)
 
+  // History (flashCounterpartyUsername) needs proof that THIS sender paid
+  // THIS recipient's invoice; the marker above is written before payment and
+  // expires after 30 days. Recorded only on a reported success, and never
+  // allowed to change the payment result: money has already moved.
+  if (paymentSendStatus === PaymentSendStatus.Success) {
+    recordVerifiedTransferQuietly({
+      paymentHash: marked,
+      senderWalletId: senderWallet.id,
+      recipientWalletId,
+    }).catch(() => undefined)
+  }
+
   // flash fork: no longer adding contact on payments
   // if (senderAccount.id !== recipientAccount.id) {
   //   const addContactResult = await addContactsAfterSend({
@@ -160,7 +174,7 @@ const markInternalTransferInvoice = async ({
   ibexHash: string | undefined
   senderWalletId: WalletId
   recipientWalletId: WalletId
-}): Promise<true | ApplicationError> => {
+}): Promise<string | ApplicationError> => {
   // The hash of the bolt11 we are about to pay is authoritative; IBEX's own
   // `invoice.hash` is the fallback when the bolt11 cannot be decoded locally.
   const decoded = decodeInvoice(bolt11)
@@ -176,7 +190,23 @@ const markInternalTransferInvoice = async ({
     origin: "intraledger",
   })
   if (recorded instanceof Error) return new InternalTransferMarkerError(recorded)
-  return true
+  return paymentHash.toLowerCase()
+}
+
+const recordVerifiedTransferQuietly = async (record: {
+  paymentHash: string
+  senderWalletId: WalletId
+  recipientWalletId: WalletId
+}): Promise<void> => {
+  try {
+    const recorded = await recordVerifiedFlashTransfer({ ...record, source: "send" })
+    if (recorded instanceof Error) throw recorded
+  } catch (error) {
+    baseLogger.warn(
+      { paymentHash: record.paymentHash, error },
+      "intraledger send: could not record verified Flash transfer",
+    )
+  }
 }
 
 export const intraledgerPaymentSendWalletIdForBtcWallet = async (

@@ -43,6 +43,24 @@ const currencyFromIbexCurrencyId = (
   return undefined
 }
 
+// Only a row with a real IBEX id, wallet and timestamp can be looked up; the
+// resolver re-reads the row from IBEX and checks ownership before trusting it.
+const flashCounterpartyLookupFor = (
+  trx: GResponse200[number],
+): FlashCounterpartyLookup | undefined => {
+  if (!trx.id || !trx.accountId || !trx.createdAt) return undefined
+  if (trx.transactionTypeId !== 1 && trx.transactionTypeId !== 2) return undefined
+  const createdAt = new Date(trx.createdAt)
+  if (Number.isNaN(createdAt.getTime())) return undefined
+  return {
+    walletId: trx.accountId as WalletId,
+    ibexTransactionId: trx.id,
+    direction: trx.transactionTypeId === 1 ? "receive" : "send",
+    createdAt,
+    currencyId: trx.currencyId ?? -1,
+  }
+}
+
 export const toWalletTransactions = (ibexResp: GResponse200): IbexTransaction[] => {
   return ibexResp.flatMap((trx) => {
     const currency = currencyFromIbexCurrencyId(trx.currencyId)
@@ -95,7 +113,11 @@ export const toWalletTransactions = (ibexResp: GResponse200): IbexTransaction[] 
           // Ibex does not provide paymentHash, pubkey and preimage in transactions endpoint. To get these fields,
           // we need to query the transaction details for each trx individually.
           initiationVia: { type: "lightning", paymentHash: "", pubkey: "" },
-          settlementVia: { type: "lightning", revealedPreImage: undefined },
+          settlementVia: {
+            type: "lightning",
+            revealedPreImage: undefined,
+            flashCounterpartyLookup: flashCounterpartyLookupFor(trx),
+          },
         } as WalletLnSettledTransaction
       // IBEX type ids per GET /v2/transaction-types/all: 1/2 Lightning
       // receive/send, 3/4 On-Chain receive/send, 5 Fund, 6 Defund, 7 Bank

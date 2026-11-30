@@ -83,6 +83,42 @@ export const deleteInternalTransferInvoice = async ({
   }
 }
 
+export type InternalTransferInvoiceRecord = {
+  paymentHash: string
+  senderWalletId?: string
+  recipientWalletId?: string
+  origin: InternalTransferOrigin
+}
+
+// Markers are one row per (hash, sender, origin); a hash legitimately has a
+// handful at most. The cap only bounds a pathological read.
+const MAX_MARKERS_PER_HASH = 10
+
+/**
+ * Every live marker for the hash (any sender, any origin), for readers that
+ * must see who else claimed it. Returns [] once the TTL has expired them.
+ */
+export const listInternalTransferInvoices = async (
+  paymentHash: string,
+): Promise<InternalTransferInvoiceRecord[] | RepositoryError> => {
+  try {
+    const rows = await InternalTransferInvoice.find(
+      { paymentHash: { $eq: paymentHash.toLowerCase() } },
+      { _id: 0, paymentHash: 1, senderWalletId: 1, recipientWalletId: 1, origin: 1 },
+    )
+      .limit(MAX_MARKERS_PER_HASH)
+      .lean()
+    return rows.map((row) => ({
+      paymentHash: row.paymentHash,
+      senderWalletId: row.senderWalletId ?? undefined,
+      recipientWalletId: row.recipientWalletId ?? undefined,
+      origin: row.origin as InternalTransferOrigin,
+    }))
+  } catch (error) {
+    return toError(error)
+  }
+}
+
 /**
  * True while ANY marker exists for the hash, whoever wrote it and whatever its
  * origin: one Flash payer is enough to make the receive Flash-to-Flash.

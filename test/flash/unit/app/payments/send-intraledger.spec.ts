@@ -3,6 +3,7 @@ const mockPayInvoice = jest.fn()
 const mockFindWalletById = jest.fn()
 const mockFindAccountById = jest.fn()
 const mockRecordInternalTransferInvoice = jest.fn()
+const mockRecordVerifiedFlashTransfer = jest.fn()
 
 // In-memory backing stores for the ENG-530 idempotency helper (see the
 // "intraledger idempotency" describe block below). Keyed on the scoped cache/lock
@@ -75,6 +76,12 @@ jest.mock("@services/mongoose", () => ({
 jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
   recordInternalTransferInvoice: (...args: unknown[]) =>
     mockRecordInternalTransferInvoice(...args),
+}))
+
+// flashCounterpartyUsername: the durable proof written after a reported success.
+jest.mock("@services/mongoose/verified-flash-transfers", () => ({
+  recordVerifiedFlashTransfer: (...args: unknown[]) =>
+    mockRecordVerifiedFlashTransfer(...args),
 }))
 
 jest.mock("@services/dealer-price", () => ({
@@ -926,6 +933,62 @@ describe("internal-transfer marker (ENG-653)", () => {
         paymentHash: "8862fa7f4dcea0533952783bda143ff7fb7242a9573ac74f1ff944a601f02319",
       }),
     )
+  })
+
+  describe("verified Flash transfer record (flashCounterpartyUsername)", () => {
+    beforeEach(() => {
+      mockRecordVerifiedFlashTransfer.mockResolvedValue(true)
+    })
+
+    it("records sender and recipient for the paid hash once IBEX reports success", async () => {
+      const result = await intraledgerPaymentSendWalletIdForUsdWallet(sendArgs)
+
+      expect(result).toEqual({ value: "success" })
+      expect(mockRecordVerifiedFlashTransfer).toHaveBeenCalledTimes(1)
+      expect(mockRecordVerifiedFlashTransfer).toHaveBeenCalledWith({
+        paymentHash: RECIPIENT_HASH.toLowerCase(),
+        senderWalletId: senderUsdWalletId,
+        recipientWalletId: recipientUsdWalletId,
+        source: "send",
+      })
+    })
+
+    it.each([
+      ["failed", 3],
+      ["in flight", 1],
+    ])("records nothing when the payment is %s", async (_label, statusId) => {
+      mockPayInvoice.mockResolvedValue(ibexPayResponse(statusId))
+
+      await intraledgerPaymentSendWalletIdForUsdWallet(sendArgs)
+
+      expect(mockRecordVerifiedFlashTransfer).not.toHaveBeenCalled()
+    })
+
+    it("records nothing when the payment errors or is never attempted", async () => {
+      mockPayInvoice.mockResolvedValue(new Error("ibex down"))
+      await intraledgerPaymentSendWalletIdForUsdWallet(sendArgs)
+      mockRecordInternalTransferInvoice.mockResolvedValue(new Error("mongo down"))
+      await intraledgerPaymentSendWalletIdForUsdWallet(sendArgs)
+
+      expect(mockRecordVerifiedFlashTransfer).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["returns an error", async () => new Error("mongo down")],
+      [
+        "throws",
+        async () => {
+          throw new Error("mongo down")
+        },
+      ],
+    ])("keeps the success result when the record write %s", async (_label, impl) => {
+      mockRecordVerifiedFlashTransfer.mockImplementation(impl)
+
+      const result = await intraledgerPaymentSendWalletIdForUsdWallet(sendArgs)
+
+      expect(result).toEqual({ value: "success" })
+      expect(mockPayInvoice).toHaveBeenCalledTimes(1)
+    })
   })
 
   it("refuses to pay when no payment hash can be read for the invoice", async () => {

@@ -1,0 +1,622 @@
+// flashCounterpartyUsername: the server-side proof behind "sent to @x" /
+// "received from @x". Every fixture below follows the shape of real IBEX
+// replies (../proof/real-existing.json, sanitized): list rows carry no hash,
+// the debit's detail carries it in payment.hash, the credit's in invoice.hash.
+
+jest.mock("@services/ibex/client", () => ({
+  __esModule: true,
+  default: { getTransactionDetails: jest.fn(), getAccountTransactions: jest.fn() },
+}))
+jest.mock("@services/cache", () => ({ RedisCacheService: jest.fn() }))
+jest.mock("@services/mongoose", () => ({
+  AccountsRepository: jest.fn(),
+  WalletsRepository: jest.fn(),
+}))
+jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
+  listInternalTransferInvoices: jest.fn(),
+}))
+jest.mock("@services/mongoose/verified-flash-transfers", () => ({
+  findVerifiedFlashTransfer: jest.fn(),
+  recordVerifiedFlashTransfer: jest.fn(),
+}))
+
+import {
+  FlashCounterpartyDeps,
+  MAX_CONCURRENT_PROVIDER_CALLS,
+  MAX_PROVIDER_CALLS_PER_REQUEST,
+  getFlashCounterpartyUsername,
+} from "@app/wallets/flash-counterparty"
+import { toWalletTransactions } from "@app/wallets/get-transactions-for-wallet"
+import { AccountStatus } from "@domain/accounts"
+import { GResponse200 } from "ibex-client"
+
+const HASH = "7f297b580a9370368b68bef978337e526661efe236eb8ad5a5e5c665a2ad73da"
+const OTHER_HASH = "402a1d7ac438cedeff9ce8e4cc29f117c2f8bfa21051ae999c316ddc5a5c7259"
+
+const ALICE = "alice-account" as AccountId
+const BOB = "bob-account" as AccountId
+const MALLORY = "mallory-account" as AccountId
+const ALICE_USD = "alice-usd-wallet"
+const BOB_USD = "bob-usd-wallet"
+const MALLORY_USD = "mallory-usd-wallet"
+const DEALER_USD = "dealer-usd-wallet"
+
+const SEND_ID = "send-trx-1"
+const RECEIVE_ID = "receive-trx-1"
+const SENT_AT = "2026-11-02T14:59:32.930083Z"
+const RECEIVED_AT = "2026-11-02T14:59:33.214069Z"
+const USD_CURRENCY_ID = 3
+
+// --- real-shaped IBEX replies -------------------------------------------------
+
+const listRow = ({
+  id,
+  accountId,
+  typeId,
+  createdAt,
+}: {
+  id: string
+  accountId: string
+  typeId: number
+  createdAt: string
+}) => ({
+  accountId,
+  amount: 1.25,
+  createdAt,
+  currencyId: USD_CURRENCY_ID,
+  exchangeRateCurrencySats: 1050.5,
+  id,
+  networkFee: 0,
+  onChainSendFee: 0,
+  settledAt: createdAt,
+  status: "SETTLED",
+  transactionTypeId: typeId,
+})
+
+const sendDetails = ({
+  id = SEND_ID,
+  accountId = ALICE_USD,
+  hash = HASH,
+  statusId = 2,
+}: { id?: string; accountId?: string; hash?: string; statusId?: number } = {}) => ({
+  ...listRow({ id, accountId, typeId: 2, createdAt: SENT_AT }),
+  account: { id: accountId, name: "Flash" },
+  currency: { id: USD_CURRENCY_ID, name: "USD" },
+  transactionType: { id: 2, name: "SEND" },
+  invoice: null,
+  payment: {
+    amountMsat: 1190000,
+    bolt11: "lnbc1sanitized",
+    creationDateUtc: SENT_AT,
+    failureId: statusId === 3 ? 1 : 0,
+    feeMsat: 0,
+    hash,
+    memo: "flash-to-flash",
+    paidMsat: 1190000,
+    preImage: "sanitized",
+    settleDateUtc: statusId === 2 ? SENT_AT : null,
+    status: {
+      id: statusId,
+      name: { 1: "IN_FLIGHT", 2: "SUCCEEDED", 3: "FAILED" }[statusId],
+    },
+    statusId,
+  },
+})
+
+const receiveDetails = ({
+  id = RECEIVE_ID,
+  accountId = BOB_USD,
+  hash = HASH,
+  stateId = 1,
+}: { id?: string; accountId?: string; hash?: string; stateId?: number } = {}) => ({
+  ...listRow({ id, accountId, typeId: 1, createdAt: RECEIVED_AT }),
+  account: { id: accountId, name: "Flash" },
+  currency: { id: USD_CURRENCY_ID, name: "USD" },
+  transactionType: { id: 1, name: "RECEIVE" },
+  payment: null,
+  invoice: {
+    amountMsat: 1190000,
+    bolt11: "lnbc1sanitized",
+    creationDateUtc: SENT_AT,
+    expiryDateUtc: SENT_AT,
+    hash,
+    memo: "flash-to-flash",
+    preImage: "sanitized",
+    receiveMsat: 1190000,
+    settleDateUtc: stateId === 1 ? RECEIVED_AT : null,
+    state: { id: stateId, name: { 0: "OPEN", 1: "SETTLED", 2: "CANCELED" }[stateId] },
+    stateId,
+  },
+})
+
+const lookupFrom = (row: ReturnType<typeof listRow>): FlashCounterpartyLookup => {
+  const [trx] = toWalletTransactions([row] as unknown as GResponse200)
+  const via = trx.settlementVia
+  if (via.type !== "lightning" || !via.flashCounterpartyLookup)
+    throw new Error("no lookup on row")
+  return via.flashCounterpartyLookup
+}
+
+const aliceSendLookup = () =>
+  lookupFrom(
+    listRow({ id: SEND_ID, accountId: ALICE_USD, typeId: 2, createdAt: SENT_AT }),
+  )
+const bobReceiveLookup = () =>
+  lookupFrom(
+    listRow({ id: RECEIVE_ID, accountId: BOB_USD, typeId: 1, createdAt: RECEIVED_AT }),
+  )
+
+// --- a small world of Flash records ---------------------------------------------
+
+type Marker = {
+  paymentHash: string
+  senderWalletId?: string
+  recipientWalletId?: string
+  origin: "intraledger" | "cutover" | "ln-send" | "lnurl-send" | "split"
+}
+
+const intraledgerMarker: Marker = {
+  paymentHash: HASH,
+  senderWalletId: ALICE_USD,
+  recipientWalletId: BOB_USD,
+  origin: "intraledger",
+}
+
+const account = (id: AccountId, username: string, extra: Partial<Account> = {}) =>
+  ({
+    id,
+    username,
+    role: "user",
+    contactEnabled: true,
+    status: AccountStatus.Active,
+    ...extra,
+  }) as unknown as Account
+
+const world = () => {
+  const details = new Map<string, unknown>([
+    [SEND_ID, sendDetails()],
+    [RECEIVE_ID, receiveDetails()],
+  ])
+  const lists = new Map<string, unknown>([
+    [
+      ALICE_USD,
+      [
+        listRow({
+          id: "alice-older",
+          accountId: ALICE_USD,
+          typeId: 1,
+          createdAt: SENT_AT,
+        }),
+        listRow({ id: SEND_ID, accountId: ALICE_USD, typeId: 2, createdAt: SENT_AT }),
+      ],
+    ],
+  ])
+  const wallets = new Map<string, AccountId>([
+    [ALICE_USD, ALICE],
+    [BOB_USD, BOB],
+    [MALLORY_USD, MALLORY],
+    [DEALER_USD, "dealer-account" as AccountId],
+  ])
+  const accounts = new Map<AccountId, Account>([
+    [ALICE, account(ALICE, "alice")],
+    [BOB, account(BOB, "bob")],
+    [MALLORY, account(MALLORY, "mallory")],
+    [
+      "dealer-account" as AccountId,
+      account("dealer-account" as AccountId, "dealer", { role: "dealer" }),
+    ],
+  ])
+  const state = {
+    markers: [intraledgerMarker] as Marker[],
+    verified: new Map<
+      string,
+      {
+        paymentHash: string
+        senderWalletId: string
+        recipientWalletId: string
+        source: string
+      }
+    >(),
+    cache: new Map<string, { value: unknown; ttl: number }>(),
+    details,
+    lists,
+    wallets,
+    accounts,
+    providerCalls: 0,
+    maxActive: 0,
+    active: 0,
+    providerDelayMs: 0,
+    failProvider: false,
+  }
+
+  const provider = async <T>(fn: () => T): Promise<T | Error> => {
+    state.providerCalls += 1
+    state.active += 1
+    state.maxActive = Math.max(state.maxActive, state.active)
+    try {
+      if (state.providerDelayMs)
+        await new Promise((r) => setTimeout(r, state.providerDelayMs))
+      if (state.failProvider) return new Error("IBEX 503")
+      return fn()
+    } finally {
+      state.active -= 1
+    }
+  }
+
+  const deps: FlashCounterpartyDeps = {
+    getTransactionDetails: (id) =>
+      provider(() => (state.details.get(id) ?? new Error("404")) as never),
+    getAccountTransactions: ({ account_id }) =>
+      provider(() => (state.lists.get(account_id) ?? []) as never),
+    listMarkers: async (hash) =>
+      state.markers.filter((m) => m.paymentHash === hash) as never,
+    findVerified: async (hash) => state.verified.get(hash),
+    recordVerified: async (record) => {
+      if (!state.verified.has(record.paymentHash))
+        state.verified.set(record.paymentHash, record)
+      return true
+    },
+    listWalletIdsForAccount: async (accountId) =>
+      [...state.wallets].filter(([, a]) => a === accountId).map(([w]) => w),
+    findWallet: async (walletId) => {
+      const accountId = state.wallets.get(walletId)
+      return accountId ? ({ id: walletId, accountId } as Wallet) : new Error("no wallet")
+    },
+    findAccount: async (accountId) => state.accounts.get(accountId) ?? new Error("none"),
+    cacheGet: async (key) => state.cache.get(key)?.value as never,
+    cacheSet: async (key, value, ttl) => {
+      state.cache.set(key, { value, ttl })
+    },
+  }
+
+  const ask = (viewer: AccountId, lookup: FlashCounterpartyLookup, requestKey = {}) =>
+    getFlashCounterpartyUsername({ requestKey, viewerAccountId: viewer, lookup, deps })
+
+  return { state, deps, ask }
+}
+
+describe("toWalletTransactions: real IBEX list rows", () => {
+  it("attaches a lookup handle (never a hash or username) to Lightning rows only", () => {
+    const rows = [
+      listRow({ id: SEND_ID, accountId: ALICE_USD, typeId: 2, createdAt: SENT_AT }),
+      listRow({ id: RECEIVE_ID, accountId: BOB_USD, typeId: 1, createdAt: RECEIVED_AT }),
+      listRow({ id: "onchain", accountId: BOB_USD, typeId: 3, createdAt: RECEIVED_AT }),
+      { ...listRow({ id: "", accountId: BOB_USD, typeId: 1, createdAt: RECEIVED_AT }) },
+    ]
+    const [send, receive, onchain, noId] = toWalletTransactions(
+      rows as unknown as GResponse200,
+    )
+
+    expect(send.settlementVia).toEqual({
+      type: "lightning",
+      revealedPreImage: undefined,
+      flashCounterpartyLookup: {
+        walletId: ALICE_USD,
+        ibexTransactionId: SEND_ID,
+        direction: "send",
+        createdAt: new Date(SENT_AT),
+        currencyId: USD_CURRENCY_ID,
+      },
+    })
+    expect(receive.settlementVia).toMatchObject({
+      flashCounterpartyLookup: { walletId: BOB_USD, direction: "receive" },
+    })
+    expect(onchain.settlementVia).not.toHaveProperty("flashCounterpartyLookup")
+    expect(noId.settlementVia).toMatchObject({ flashCounterpartyLookup: undefined })
+    // Financial fields are exactly what they were without the lookup.
+    const sendVia = { ...send.settlementVia, flashCounterpartyLookup: undefined }
+    expect(sendVia).toEqual({ type: "lightning", revealedPreImage: undefined })
+    expect(send.memo).toBeNull()
+  })
+})
+
+describe("getFlashCounterpartyUsername", () => {
+  describe("legacy transfer (marker only, written before this release)", () => {
+    it("names the payee without persisting a single legacy leg", async () => {
+      const w = world()
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      expect(w.state.verified.size).toBe(0)
+    })
+
+    it("never treats a date, conflicting status, or a failure code as a settled debit", async () => {
+      for (const patch of [
+        { statusId: 0, status: { id: 0, name: "SUCCEEDED" } },
+        { statusId: 3 },
+        { failureId: 2 },
+      ]) {
+        const w = world()
+        const row = sendDetails()
+        w.state.details.set(SEND_ID, { ...row, payment: { ...row.payment, ...patch } })
+        await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+        await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+        expect(w.state.verified.size).toBe(0)
+      }
+    })
+
+    it("names the payer on the payee's receive row only after finding the payer's paid send", async () => {
+      const w = world()
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.verified.get(HASH)).toMatchObject({
+        senderWalletId: ALICE_USD,
+        recipientWalletId: BOB_USD,
+        source: "history-pair",
+      })
+    })
+
+    it("refuses the payer when the marker is only intent: the send failed", async () => {
+      const w = world()
+      w.state.details.set(SEND_ID, sendDetails({ statusId: 3 }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+    })
+
+    it("refuses the payer when the payer's history holds no send for the hash", async () => {
+      const w = world()
+      w.state.details.set(SEND_ID, sendDetails({ hash: OTHER_HASH }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+      // Retried later, not remembered for 30 days.
+      const [entry] = [...w.state.cache.values()]
+      expect(entry).toEqual({ value: { counterpartyWalletId: null }, ttl: 24 * 60 * 60 })
+    })
+
+    it("names nobody on the payer's own send row while it is in flight or failed", async () => {
+      for (const statusId of [1, 3]) {
+        const w = world()
+        w.state.details.set(SEND_ID, sendDetails({ statusId }))
+
+        await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+        expect(w.state.verified.size).toBe(0)
+      }
+    })
+
+    it("names nobody on an unsettled receive", async () => {
+      const w = world()
+      w.state.details.set(RECEIVE_ID, receiveDetails({ stateId: 0 }))
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+    })
+
+    it("names nobody when two Flash wallets claimed the same hash", async () => {
+      const w = world()
+      w.state.markers.push({ ...intraledgerMarker, senderWalletId: MALLORY_USD })
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+    })
+  })
+
+  describe("persisted mapping", () => {
+    it("still names both sides after the marker TTL and the cache expired", async () => {
+      const w = world()
+      await w.ask(BOB, bobReceiveLookup())
+      w.state.markers = [] // InternalTransferInvoice TTL
+      w.state.cache.clear() // Redis TTL
+      w.state.lists.clear() // the payer's send has scrolled out of reach
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+    })
+
+    it("uses a record written by the send path", async () => {
+      const w = world()
+      w.state.markers = []
+      w.state.verified.set(HASH, {
+        paymentHash: HASH,
+        senderWalletId: ALICE_USD,
+        recipientWalletId: BOB_USD,
+        source: "send",
+      })
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBe("alice")
+      expect(w.state.providerCalls).toBe(1) // only the viewer's own row
+    })
+
+    it("answers from the verdict cache without calling IBEX again", async () => {
+      const w = world()
+      await w.ask(ALICE, aliceSendLookup())
+      const calls = w.state.providerCalls
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      expect(w.state.providerCalls).toBe(calls)
+    })
+  })
+
+  describe("privacy", () => {
+    it("returns null for a row on a wallet the viewer does not own, without calling IBEX", async () => {
+      const w = world()
+
+      await expect(w.ask(MALLORY, bobReceiveLookup())).resolves.toBeNull()
+      await expect(w.ask(MALLORY, aliceSendLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(0)
+    })
+
+    it("returns null when IBEX says the row belongs to another wallet", async () => {
+      const w = world()
+      // A forged handle on Mallory's own wallet pointing at Alice's IBEX row.
+      const forged = { ...aliceSendLookup(), walletId: MALLORY_USD as WalletId }
+
+      await expect(w.ask(MALLORY, forged)).resolves.toBeNull()
+      expect(w.state.verified.size).toBe(0)
+    })
+
+    it("does not let a verified record name a counterparty to a wallet outside the transfer", async () => {
+      const w = world()
+      w.state.markers = []
+      w.state.verified.set(HASH, {
+        paymentHash: HASH,
+        senderWalletId: ALICE_USD,
+        recipientWalletId: BOB_USD,
+        source: "send",
+      })
+      w.state.details.set(
+        "mallory-receive",
+        receiveDetails({ id: "mallory-receive", accountId: MALLORY_USD }),
+      )
+      const lookup = lookupFrom(
+        listRow({
+          id: "mallory-receive",
+          accountId: MALLORY_USD,
+          typeId: 1,
+          createdAt: RECEIVED_AT,
+        }),
+      )
+
+      await expect(w.ask(MALLORY, lookup)).resolves.toBeNull()
+    })
+
+    it("returns null for an external payment (no Flash marker)", async () => {
+      const w = world()
+      w.state.markers = []
+
+      await expect(w.ask(BOB, bobReceiveLookup())).resolves.toBeNull()
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+    })
+
+    it("returns null for a Flash user's payment to an external invoice (ln-send marker)", async () => {
+      const w = world()
+      w.state.markers = [
+        { paymentHash: HASH, senderWalletId: ALICE_USD, origin: "ln-send" },
+      ]
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+    })
+
+    it.each([
+      ["a system account", { role: "dealer" }],
+      ["a staff account", { role: "editor" }],
+      ["an account hidden from contacts", { contactEnabled: false }],
+      ["a locked account", { status: AccountStatus.Locked }],
+      ["an account without a username", { username: undefined }],
+    ])("does not reveal %s", async (_label, extra) => {
+      const w = world()
+      w.state.accounts.set(BOB, account(BOB, "bob", extra as Partial<Account>))
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+    })
+
+    it("does not name the viewer's own account on a transfer between its wallets", async () => {
+      const w = world()
+      w.state.wallets.set(BOB_USD, ALICE)
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+    })
+
+    it("returns null for a signed-out caller", async () => {
+      const w = world()
+      await expect(
+        getFlashCounterpartyUsername({
+          requestKey: {},
+          viewerAccountId: undefined,
+          lookup: aliceSendLookup(),
+          deps: w.deps,
+        }),
+      ).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(0)
+    })
+  })
+
+  describe("provider failures and limits", () => {
+    it("fails soft on a transient IBEX error and recovers on the next request", async () => {
+      const w = world()
+      w.state.failProvider = true
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      expect(w.state.cache.size).toBe(0)
+
+      w.state.failProvider = false
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+    })
+
+    it("fails soft on a marker read error", async () => {
+      const w = world()
+      w.deps.listMarkers = async () => new Error("mongo down") as never
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      expect(w.state.cache.size).toBe(0)
+    })
+
+    it("remembers a send with no marker as unnamed", async () => {
+      const w = world()
+      w.state.markers = []
+
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      const [entry] = [...w.state.cache.values()]
+      expect(entry.value).toEqual({ counterpartyWalletId: null })
+    })
+
+    it("caps IBEX calls and concurrency per request", async () => {
+      const w = world()
+      w.state.providerDelayMs = 5
+      const rows = Array.from({ length: 40 }, (_, i) => {
+        const id = `bob-receive-${i}`
+        w.state.details.set(id, receiveDetails({ id, hash: `${i}`.padStart(64, "0") }))
+        return lookupFrom(
+          listRow({ id, accountId: BOB_USD, typeId: 1, createdAt: RECEIVED_AT }),
+        )
+      })
+      const requestKey = {}
+
+      const results = await Promise.all(
+        rows.map((lookup) =>
+          getFlashCounterpartyUsername({
+            requestKey,
+            viewerAccountId: BOB,
+            lookup,
+            deps: w.deps,
+          }),
+        ),
+      )
+
+      expect(results.every((r) => r === null)).toBe(true)
+      expect(w.state.providerCalls).toBe(MAX_PROVIDER_CALLS_PER_REQUEST)
+      expect(w.state.maxActive).toBeLessThanOrEqual(MAX_CONCURRENT_PROVIDER_CALLS)
+    })
+
+    it("dedupes the same row within one request", async () => {
+      const w = world()
+      const requestKey = {}
+      const lookup = aliceSendLookup()
+
+      const [a, b] = await Promise.all([
+        getFlashCounterpartyUsername({
+          requestKey,
+          viewerAccountId: ALICE,
+          lookup,
+          deps: w.deps,
+        }),
+        getFlashCounterpartyUsername({
+          requestKey,
+          viewerAccountId: ALICE,
+          lookup,
+          deps: w.deps,
+        }),
+      ])
+
+      expect([a, b]).toEqual(["bob", "bob"])
+      expect(w.state.providerCalls).toBe(1)
+    })
+
+    it("returns null at the time limit and warms the cache in the background", async () => {
+      const w = world()
+      w.state.providerDelayMs = 50
+
+      await expect(
+        getFlashCounterpartyUsername({
+          requestKey: {},
+          viewerAccountId: ALICE,
+          lookup: aliceSendLookup(),
+          deps: w.deps,
+          timeoutMs: 5,
+        }),
+      ).resolves.toBeNull()
+
+      await new Promise((r) => setTimeout(r, 120))
+      expect([...w.state.cache.values()][0]?.value).toEqual({
+        counterpartyWalletId: BOB_USD,
+      })
+    })
+  })
+})

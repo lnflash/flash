@@ -39,6 +39,17 @@ type SettlementViaIntraledger = {
 type SettlementViaLn = {
   readonly type: "lightning"
   readonly revealedPreImage: undefined // is added by dataloader in resolver
+  // Server-only handle for resolving flashCounterpartyUsername. Set only on
+  // rows read from IBEX for a wallet; never exposed over GraphQL directly.
+  readonly flashCounterpartyLookup?: FlashCounterpartyLookup
+}
+
+type FlashCounterpartyLookup = {
+  readonly walletId: WalletId
+  readonly ibexTransactionId: string
+  readonly direction: "receive" | "send"
+  readonly createdAt: Date
+  readonly currencyId: number
 }
 
 type SettlementViaOnChainIncoming = {
