@@ -3,6 +3,7 @@ import { InternalTransferOrigin } from "@domain/payment-splits"
 
 import { RedisCacheService } from "@services/cache"
 import Ibex from "@services/ibex/client"
+import { IbexError } from "@services/ibex/errors"
 import { baseLogger } from "@services/logger"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 import {
@@ -28,6 +29,9 @@ import {
  *   (origin "intraledger", sender W) for H names the wallet Flash minted H's
  *   invoice on. W's own IBEX send row, reported SUCCEEDED, proves W paid it,
  *   so the payee is known. A row that has not completed names nobody.
+ * - Other SEND rows: IBEX's invoice-by-hash reply links to the credit's
+ *   transaction id. Check the exact signed invoice and hash on the payer's
+ *   settled debit, the invoice and the settled credit before using its wallet.
  * - RECEIVE row (type 1) on wallet W, invoice hash H: the intraledger marker
  *   (recipient W) names the intended payer S, but it is written BEFORE the
  *   payment, so it alone does not prove S paid. The payer is accepted only
@@ -63,11 +67,10 @@ export const LOOKUP_TIMEOUT_MS = 2_500
 export const MAX_CONCURRENT_PROVIDER_CALLS = 4
 
 const VERDICT_TTL_SECS = (30 * 24 * 60 * 60) as Seconds
+const MISSING_ISSUED_INVOICE_TTL_SECS = (5 * 60) as Seconds
 const UNPAIRED_TTL_SECS = (24 * 60 * 60) as Seconds
-const CACHE_PREFIX = "flash-counterparty:v1"
-// Receive verdicts moved to v2 when the ln-send rule was added: a v1 "nobody"
-// was decided without it and is re-resolved; a v1 name is still proven.
-const RECEIVE_CACHE_PREFIX = "flash-counterparty:v2"
+const LEGACY_CACHE_PREFIX = "flash-counterparty:v1"
+const CACHE_PREFIX = "flash-counterparty:v2"
 
 const IBEX_LIGHTNING_RECEIVE = 1
 const IBEX_LIGHTNING_SEND = 2
@@ -82,6 +85,7 @@ type CachedVerdict = { counterpartyWalletId: string | null; paymentHash?: string
 type IbexStatus = { id?: number | null; name?: string | null } | null
 
 type IbexDetails = {
+  id?: string
   accountId?: string
   transactionTypeId?: number
   invoice?: {
@@ -109,7 +113,12 @@ type IbexListRow = {
   transactionTypeId?: number
 }
 
+// The deployed provider returns transactionId in addition to the invoice
+// fields in its generated client. Validate that field before following it.
+type IssuedInvoice = NonNullable<IbexDetails["invoice"]> & { transactionId?: unknown }
+
 export type FlashCounterpartyDeps = {
+  invoiceFromHash: (hash: PaymentHash) => Promise<IssuedInvoice | null | Error>
   getTransactionDetails: (id: string) => Promise<IbexDetails | Error>
   getAccountTransactions: (args: {
     account_id: string
@@ -130,6 +139,10 @@ export type FlashCounterpartyDeps = {
 }
 
 const defaultDeps = (): FlashCounterpartyDeps => ({
+  invoiceFromHash: async (hash) => {
+    const invoice = await Ibex.invoiceFromHash(hash)
+    return invoice instanceof IbexError && invoice.httpCode === 404 ? null : invoice
+  },
   getTransactionDetails: (id) =>
     Ibex.getTransactionDetails(id as IbexTransactionId) as Promise<IbexDetails | Error>,
   getAccountTransactions: (args) =>
@@ -157,7 +170,7 @@ const defaultDeps = (): FlashCounterpartyDeps => ({
 type RequestState = {
   ownWalletIds?: Promise<Set<string> | Error>
   providerCallsLeft: number
-  providerCallsActive: number
+  activeLookups: number
   waiting: Array<() => void>
   results: Map<string, Promise<string | null>>
 }
@@ -170,7 +183,7 @@ const stateFor = (requestKey: object): RequestState => {
   if (!state) {
     state = {
       providerCallsLeft: MAX_PROVIDER_CALLS_PER_REQUEST,
-      providerCallsActive: 0,
+      activeLookups: 0,
       waiting: [],
       results: new Map(),
     }
@@ -183,8 +196,8 @@ class Indeterminate extends Error {}
 
 /**
  * One IBEX call against the request's budget, at most
- * MAX_CONCURRENT_PROVIDER_CALLS at a time per request so a history page does
- * not burst the provider. Budget spent or provider error: Indeterminate.
+ * Budget spent or provider error: Indeterminate. Each active lookup makes
+ * its calls sequentially under the shared request budget.
  */
 const providerCall = async <T>(
   state: RequestState,
@@ -192,18 +205,11 @@ const providerCall = async <T>(
 ): Promise<T | Indeterminate> => {
   if (state.providerCallsLeft <= 0) return new Indeterminate("budget")
   state.providerCallsLeft -= 1
-  while (state.providerCallsActive >= MAX_CONCURRENT_PROVIDER_CALLS) {
-    await new Promise<void>((resolve) => state.waiting.push(resolve))
-  }
-  state.providerCallsActive += 1
   try {
     const result = await call()
     return result instanceof Error ? new Indeterminate("provider") : result
   } catch {
     return new Indeterminate("provider")
-  } finally {
-    state.providerCallsActive -= 1
-    state.waiting.shift()?.()
   }
 }
 
@@ -324,6 +330,51 @@ const definitive = (counterpartyWalletId: string | null): Verdict => ({
   cacheTtl: VERDICT_TTL_SECS,
 })
 
+const payeeFromIssuedInvoice = async (
+  deps: FlashCounterpartyDeps,
+  state: RequestState,
+  debit: IbexDetails,
+  debitId: string,
+  hash: string,
+): Promise<Verdict | Indeterminate> => {
+  const bolt11 = bolt11Of(debit.payment)
+  if (!bolt11 || debit.id !== debitId) return definitive(null)
+
+  const invoice = await providerCall(state, () =>
+    deps.invoiceFromHash(hash as PaymentHash),
+  )
+  if (invoice instanceof Indeterminate) return invoice
+  // An external invoice usually returns 404. A short negative cache also
+  // allows for a credit that's still becoming visible just after settlement.
+  if (!invoice)
+    return { counterpartyWalletId: null, cacheTtl: MISSING_ISSUED_INVOICE_TTL_SECS }
+  const creditId = invoice.transactionId
+  if (
+    typeof creditId !== "string" ||
+    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(creditId) ||
+    creditId === debitId ||
+    typeof invoice.hash !== "string" ||
+    invoice.hash.toLowerCase() !== hash ||
+    bolt11Of(invoice) !== bolt11
+  )
+    return definitive(null)
+  if (!invoiceSettled(invoice)) return new Indeterminate("unsettled invoice")
+
+  const credit = await providerCall(state, () => deps.getTransactionDetails(creditId))
+  if (credit instanceof Indeterminate) return credit
+  if (
+    credit.id !== creditId ||
+    credit.transactionTypeId !== IBEX_LIGHTNING_RECEIVE ||
+    typeof credit.accountId !== "string" ||
+    !credit.accountId ||
+    paidHashOf(credit, "receive") !== hash ||
+    bolt11Of(credit.invoice) !== bolt11
+  )
+    return definitive(null)
+  if (!invoiceSettled(credit.invoice)) return new Indeterminate("unsettled credit")
+  return definitive(credit.accountId)
+}
+
 const resolveCounterpartyWalletId = async ({
   deps,
   state,
@@ -377,7 +428,18 @@ const resolveCounterpartyWalletId = async ({
     const mine = intraledger.find(
       (m) => m.senderWalletId === lookup.walletId && m.recipientWalletId,
     )
-    if (!mine?.recipientWalletId) return definitive(null)
+    if (!mine?.recipientWalletId) {
+      // Special-purpose internal transfers have their own attribution rules.
+      if (
+        markers.some(
+          (m) =>
+            m.origin !== InternalTransferOrigin.LnSend &&
+            m.origin !== InternalTransferOrigin.LnurlSend,
+        )
+      )
+        return definitive(null)
+      return payeeFromIssuedInvoice(deps, state, details, lookup.ibexTransactionId, hash)
+    }
     // A completed debit establishes the payee of the invoice Flash minted.
     // A permanent legacy pair is written only after observing both settled legs.
     return definitive(mine.recipientWalletId)
@@ -416,6 +478,24 @@ const resolveCounterpartyWalletId = async ({
     source: "history-pair",
   })
   return definitive(payerWalletId)
+}
+
+// Give a row time to reach its credit before later rows consume all the
+// provider calls reading only debits. Cache hits bypass this queue entirely.
+const resolveUncached = async (
+  args: Parameters<typeof resolveCounterpartyWalletId>[0],
+) => {
+  const { state } = args
+  while (state.activeLookups >= MAX_CONCURRENT_PROVIDER_CALLS) {
+    await new Promise<void>((resolve) => state.waiting.push(resolve))
+  }
+  state.activeLookups += 1
+  try {
+    return await resolveCounterpartyWalletId(args)
+  } finally {
+    state.activeLookups -= 1
+    state.waiting.shift()?.()
+  }
 }
 
 /**
@@ -554,13 +634,14 @@ const lookupUsername = async ({
   if (own instanceof Error || !own.has(lookup.walletId)) return null
 
   const rowKey = `${lookup.walletId}:${lookup.ibexTransactionId}`
-  const isReceive = lookup.direction === "receive"
-  const cacheKey = `${isReceive ? RECEIVE_CACHE_PREFIX : CACHE_PREFIX}:${rowKey}`
+  const cacheKey = `${CACHE_PREFIX}:${rowKey}`
   let counterpartyWalletId: string | null
   let cached = await deps.cacheGet(cacheKey).catch(() => undefined)
-  if (!cached && isReceive) {
+  if (!cached) {
     // A name cached before v2 was proven and stays; "nobody" is re-decided.
-    const legacy = await deps.cacheGet(`${CACHE_PREFIX}:${rowKey}`).catch(() => undefined)
+    const legacy = await deps
+      .cacheGet(`${LEGACY_CACHE_PREFIX}:${rowKey}`)
+      .catch(() => undefined)
     if (legacy?.counterpartyWalletId) cached = legacy
   }
   if (cached) {
@@ -574,7 +655,7 @@ const lookupUsername = async ({
       })
     }
   } else {
-    const verdict = await resolveCounterpartyWalletId({ deps, state, lookup })
+    const verdict = await resolveUncached({ deps, state, lookup })
     if (verdict instanceof Indeterminate) return null
     if (verdict.cacheTtl) {
       await deps
