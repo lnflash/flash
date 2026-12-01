@@ -263,6 +263,7 @@ const world = () => {
   }
 
   const deps: FlashCounterpartyDeps = {
+    invoiceFromHash: () => provider(() => null),
     getTransactionDetails: (id) =>
       provider(() => (state.details.get(id) ?? new Error("404")) as never),
     getAccountTransactions: ({ account_id }) =>
@@ -651,15 +652,100 @@ describe("getFlashCounterpartyUsername", () => {
       expect(w.state.providerCalls).toBe(0)
     })
 
-    it("keeps an older cached unnamed send row as it was", async () => {
+    it("rechecks a legacy unnamed send and recovers its recipient", async () => {
       const w = world()
       w.state.cache.set(`flash-counterparty:v1:${ALICE_USD}:${SEND_ID}`, {
         value: { counterpartyWalletId: null },
         ttl: 30 * 24 * 60 * 60,
       })
 
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      expect(w.state.providerCalls).toBe(1)
+    })
+  })
+
+  describe("outgoing payment to a Flash-issued Lightning invoice", () => {
+    const creditId = "b7418b36-d93d-47b8-99cf-832d6de6fe55"
+    const issuedWorld = () => {
+      const w = world()
+      w.state.markers = []
+      const credit = receiveDetails({ id: creditId })
+      w.state.details.set(creditId, credit)
+      const invoice = { ...credit.invoice, transactionId: creditId }
+      w.deps.invoiceFromHash = jest.fn(async () => invoice)
+      return { ...w, credit, invoice }
+    }
+
+    it("resolves on the sender's first read, even after the marker expires; refresh uses the proven wallet", async () => {
+      const w = issuedWorld()
+      w.state.cache.set(`flash-counterparty:v1:${ALICE_USD}:${SEND_ID}`, {
+        value: { counterpartyWalletId: null },
+        ttl: 3600,
+      })
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
+      expect(w.deps.invoiceFromHash).toHaveBeenCalledTimes(1)
+      expect(w.deps.invoiceFromHash).toHaveBeenCalledWith(HASH)
+      w.state.accounts.set(BOB, account(BOB, "bob", { contactEnabled: false }))
       await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
-      expect(w.state.providerCalls).toBe(0)
+    })
+
+    it.each([
+      ["wrong hash", { hash: OTHER_HASH }],
+      ["different signed invoice", { bolt11: OTHER_BOLT11 }],
+      ["unsettled invoice", { stateId: 0, state: { id: 0 } }],
+      ["absent credit id", { transactionId: undefined }],
+      ["malformed credit id", { transactionId: "../../different-row" }],
+    ])("leaves the payee unnamed for an issuer reply with %s", async (_why, override) => {
+      const w = issuedWorld()
+      w.deps.invoiceFromHash = async () => ({ ...w.invoice, ...override })
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      expect(w.state.providerCalls).toBe(1) // only the viewer's debit
+    })
+
+    it.each([
+      ["id", { id: RECEIVE_ID }],
+      ["type", { transactionTypeId: 2 }],
+      ["hash", { invoice: receiveDetails({ hash: OTHER_HASH }).invoice }],
+      ["signed invoice", { invoice: receiveDetails({ bolt11: OTHER_BOLT11 }).invoice }],
+      ["settlement", { invoice: receiveDetails({ stateId: 2 }).invoice }],
+      ["wallet", { accountId: undefined }],
+      ["own wallet", { accountId: ALICE_USD }],
+    ])("does not name an unverified recipient (credit %s)", async (_why, override) => {
+      const w = issuedWorld()
+      w.state.details.set(creditId, { ...w.credit, ...override })
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+    })
+
+    it("finishes the first payee lookup even on a full cold history page", async () => {
+      const w = issuedWorld()
+      const request = {}
+      w.state.providerDelayMs = 1
+      const lookups = [aliceSendLookup()]
+      for (let i = 0; i < MAX_PROVIDER_CALLS_PER_REQUEST; i++) {
+        const id = `unrelated-send-${i}`
+        w.state.details.set(id, sendDetails({ id, hash: OTHER_HASH }))
+        lookups.push({ ...aliceSendLookup(), ibexTransactionId: id as IbexTransactionId })
+      }
+      const names = await Promise.all(
+        lookups.map((lookup) => w.ask(ALICE, lookup, request)),
+      )
+      expect(names[0]).toBe("bob")
+      expect(names.slice(1).every((name) => name === null)).toBe(true)
+      expect(w.state.maxActive).toBeLessThanOrEqual(MAX_CONCURRENT_PROVIDER_CALLS)
+      expect(
+        w.state.providerCalls + (w.deps.invoiceFromHash as jest.Mock).mock.calls.length,
+      ).toBeLessThanOrEqual(MAX_PROVIDER_CALLS_PER_REQUEST)
+    })
+
+    it("retries a failed provider read on refresh", async () => {
+      const w = issuedWorld()
+      w.deps.invoiceFromHash = jest
+        .fn()
+        .mockResolvedValueOnce(new Error("provider unavailable"))
+        .mockResolvedValue(w.invoice)
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBeNull()
+      await expect(w.ask(ALICE, aliceSendLookup())).resolves.toBe("bob")
     })
   })
 
