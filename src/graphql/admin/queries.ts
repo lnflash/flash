@@ -1,6 +1,8 @@
 import { GT } from "@graphql/index"
 import CashWalletCutoverQuery from "@graphql/shared/root/query/cash-wallet-cutover"
 
+import { usdtSupportChecking } from "./usdt-support"
+
 import AllLevelsQuery from "./root/query/all-levels"
 import LightningInvoiceQuery from "./root/query/lightning-invoice"
 import LightningPaymentQuery from "./root/query/lightning-payment"
@@ -25,6 +27,7 @@ import InviteByIdQuery from "./root/query/invite-by-id"
 export const queryFields = {
   unauthed: {},
   authed: {
+    usdtSupportChecking,
     allLevels: AllLevelsQuery,
     accountDetailsByUserPhone: AccountDetailsByUserPhoneQuery,
     accountDetailsByUsername: AccountDetailsByUsernameQuery,

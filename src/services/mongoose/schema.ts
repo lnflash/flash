@@ -1109,7 +1109,7 @@ const InternalTransferInvoiceSchema = new Schema({
   recipientWalletId: { type: String },
   origin: {
     type: String,
-    enum: ["intraledger", "cutover", "ln-send", "lnurl-send", "split"],
+    enum: ["intraledger", "cutover", "ln-send", "lnurl-send", "split", "usdt-send"],
     required: true,
   },
   createdAt: { type: Date, required: true, default: Date.now },

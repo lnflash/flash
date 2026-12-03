@@ -10,6 +10,8 @@ import BusinessUpdateMapInfoMutation from "@graphql/admin/root/mutation/business
 import CashWalletCutoverUpdateMutation from "@graphql/admin/root/mutation/cash-wallet-cutover-update"
 import CashWalletCutoverRollbackMutation from "@graphql/admin/root/mutation/cash-wallet-cutover-rollback"
 
+import { usdtSupportResolve } from "./usdt-support"
+
 import UserUpdatePhoneMutation from "./root/mutation/user-update-phone"
 import BusinessDeleteMapInfoMutation from "./root/mutation/delete-business-map"
 import SendNotificationMutation from "./root/mutation/send-notification"
@@ -22,6 +24,7 @@ import MerchantMapValidateMutation from "./root/mutation/merchant-map-validate"
 export const mutationFields = {
   unauthed: {},
   authed: {
+    usdtSupportResolve,
     userUpdatePhone: UserUpdatePhoneMutation,
     accountUpdateLevel: AccountUpdateLevelMutation,
     accountUpdateStatus: AccountUpdateStatusMutation,

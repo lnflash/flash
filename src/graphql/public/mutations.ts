@@ -90,6 +90,7 @@ import BankAccountDeleteMutation from "./root/mutation/bank-account-delete"
 import { posOnChain } from "./pos-on-chain"
 import { posUsdt } from "./pos-usdt"
 import { posUsdtLive } from "./pos-usdt/live"
+import { usdtSend } from "./usdt-send"
 
 // TODO: // const fields: { [key: string]: GraphQLFieldConfig<any, GraphQLPublicContext> }
 export const mutationFields = {
@@ -169,6 +170,8 @@ export const mutationFields = {
       bridgeRequestWithdrawal: BridgeRequestWithdrawalMutation,
       bridgeInitiateWithdrawal: BridgeInitiateWithdrawalMutation,
       bridgeCancelWithdrawalRequest: BridgeCancelWithdrawalRequestMutation,
+      usdtSendQuoteCreate: usdtSend.quoteCreate,
+      usdtSendSubmit: usdtSend.submit,
       apiKeyCreate: ApiKeyCreateMutation,
       apiKeyRevoke: ApiKeyRevokeMutation,
       apiKeyRotate: ApiKeyRotateMutation,

@@ -117,7 +117,9 @@ import {
  * maintainer skims for "what still sends unguarded".
  */
 
-export type SendKind = "intraledger" | "lightning" | "lnurl" | "onchain"
+// "usdt-send": the USDT Send live TEST pilot's total T, applied before its
+// collection leg. It leaves Flash, so it takes the withdrawal limit.
+export type SendKind = "intraledger" | "lightning" | "lnurl" | "onchain" | "usdt-send"
 
 export type SendAmountInput =
   // Cents may arrive as a string: the FractionalCentAmount scalar is typed as a

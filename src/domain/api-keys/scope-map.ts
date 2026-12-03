@@ -28,6 +28,10 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     bridgeExternalAccounts: "BLOCKED",
     bridgeWithdrawalRequest: "BLOCKED",
     bridgeWithdrawals: "BLOCKED",
+    usdtSendCapability: "BLOCKED",
+    usdtSend: "BLOCKED",
+    usdtSendByQuote: "BLOCKED",
+    usdtSends: "BLOCKED",
     apiKeys: "BLOCKED",
     onChainTxFee: "read:wallet",
     onChainUsdTxFee: "read:wallet",
@@ -70,6 +74,9 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     bridgeRequestWithdrawal: "BLOCKED",
     bridgeInitiateWithdrawal: "BLOCKED",
     bridgeCancelWithdrawalRequest: "BLOCKED",
+    // Outbound USDT moves money: interactive session only.
+    usdtSendQuoteCreate: "BLOCKED",
+    usdtSendSubmit: "BLOCKED",
     // Mints a payment link that charges a card. Interactive-session only, in
     // the same family as the cashout and Bridge money-movement mutations.
     fygaroCheckoutCreate: "BLOCKED",

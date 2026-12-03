@@ -66,7 +66,11 @@ function timeoutOf(raw: string | undefined) {
   return Number.isInteger(n) && n >= 250 && n <= 10_000 ? n : undefined
 }
 
-function build(env: NodeJS.ProcessEnv): ChainDetector | null {
+/**
+ * The configured Flash RPC under the same gates as detection, or null. Making
+ * it calls nothing; each use is one read-only JSON-RPC request.
+ */
+export function flashEthereumRpc(env: NodeJS.ProcessEnv = process.env): Rpc | null {
   if (env.POS_USDT_ETH_DETECTION_ENABLED !== "true") return null
   let url: URL
   try {
@@ -82,8 +86,14 @@ function build(env: NodeJS.ProcessEnv): ChainDetector | null {
     )
     return null
   }
+  return ethereumRpc(url.toString(), timeoutMs)
+}
+
+function build(env: NodeJS.ProcessEnv): ChainDetector | null {
+  const rpc = flashEthereumRpc(env)
+  if (!rpc) return null
   return ethereumUsdtDetector({
-    rpc: ethereumRpc(url.toString(), timeoutMs),
+    rpc,
     store: posUsdtObservationStore,
     now: () => Date.now(),
     report(event, detail) {
