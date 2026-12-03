@@ -147,3 +147,33 @@ describe("Ibex.getTransactionNetworkId", () => {
     )
   })
 })
+
+describe("Ibex.getCryptoSendTransaction", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockFetch.mockReset()
+    mockGetAccessToken.mockResolvedValue("synthetic-token")
+  })
+
+  it("reads the status resource by id using the unprefixed access token", async () => {
+    const transaction = { id: "tx", currencyId: 29, status: "completed" }
+    respondWith(transaction)
+    expect(await Ibex.getCryptoSendTransaction("tx/1")).toEqual(transaction)
+    expect(mockFetch).toHaveBeenCalledTimes(1)
+    expect(mockFetch).toHaveBeenCalledWith(
+      "https://api.sandbox.example/transactions/tx%2F1",
+      expect.objectContaining({
+        method: "GET",
+        headers: { Authorization: "synthetic-token" },
+        redirect: "error",
+      }),
+    )
+  })
+
+  it("distinguishes not-found from an unreadable status without returning response bodies", async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 404 })
+    mockFetch.mockResolvedValueOnce({ ok: false, status: 503 })
+    expect(await Ibex.getCryptoSendTransaction("tx")).toBeUndefined()
+    await expect(Ibex.getCryptoSendTransaction("tx")).rejects.toThrow("503")
+  })
+})

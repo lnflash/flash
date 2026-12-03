@@ -49,23 +49,42 @@ export const checkHubSignature = ({
     return { ok: false, reason: "stale_timestamp" }
   }
 
+  if (!signatureHeader.split(" ").some((part) => part.startsWith("v1a,")))
+    return { ok: false, reason: "no_signature" }
+  return verifyHubPayload({ webhookId, timestamp, signatureHeader, rawBody, publicKey })
+    ? { ok: true }
+    : { ok: false, reason: "bad_signature" }
+}
+
+export const verifyHubPayload = ({
+  webhookId,
+  timestamp,
+  signatureHeader,
+  rawBody,
+  publicKey,
+}: {
+  webhookId: string
+  timestamp: string
+  signatureHeader: string
+  rawBody: Buffer
+  publicKey: KeyObject
+}): boolean => {
   // Standard Webhooks allows several space-separated signatures (a key
   // rotation); any v1a one that verifies is enough.
   const signatures = signatureHeader
     .split(" ")
     .filter((part) => part.startsWith("v1a,"))
     .map((part) => Buffer.from(part.slice("v1a,".length), "base64"))
-  if (signatures.length === 0) return { ok: false, reason: "no_signature" }
+  if (signatures.length === 0) return false
 
   const signed = Buffer.concat([Buffer.from(`${webhookId}.${timestamp}.`), rawBody])
-  const valid = signatures.some((signature) => {
+  return signatures.some((signature) => {
     try {
       return verify(null, signed, publicKey, signature)
     } catch {
       return false
     }
   })
-  return valid ? { ok: true } : { ok: false, reason: "bad_signature" }
 }
 
 /**

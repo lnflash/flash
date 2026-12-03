@@ -1,3 +1,4 @@
+import { usdtSupportChecking } from "./usdt-support"
 import { GT } from "@graphql/index"
 import CashWalletCutoverQuery from "@graphql/shared/root/query/cash-wallet-cutover"
 
@@ -25,6 +26,7 @@ import InviteByIdQuery from "./root/query/invite-by-id"
 export const queryFields = {
   unauthed: {},
   authed: {
+    usdtSupportChecking,
     allLevels: AllLevelsQuery,
     accountDetailsByUserPhone: AccountDetailsByUserPhoneQuery,
     accountDetailsByUsername: AccountDetailsByUsernameQuery,

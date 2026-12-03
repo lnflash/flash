@@ -5,6 +5,8 @@ import {
   IBEX_CRYPTO_RECEIVE_TYPE_ID,
   recordIbexCreditSignal,
 } from "@app/bridge/match-ibex-deposits"
+import { IBEX_CRYPTO_SEND_TYPE_ID } from "@domain/usdt-send"
+import { readHubCryptoSendSignal } from "@domain/usdt-send/live"
 import { baseLogger } from "@services/logger"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
 // Type only: erased at runtime, so the Bridge path never loads the POS module.
@@ -71,6 +73,63 @@ const withinDeadline = <T>(work: Promise<T>, ms: number) =>
  * stored credit is read back after it, and the sale's status poll reads back
  * any credit still pending. Every other delivery is answered at once.
  */
+/**
+ * USDT Send live TEST pilot (USDT_SEND_MODE=test-pilot): a signed crypto send
+ * (type 10) names the transaction and the send-info Flash created for one
+ * quote. The delivery is stored on that send before the answer (503 if
+ * storing fails, so IBEX redelivers); the transaction is then read back from
+ * IBEX and must be the send's own dispatch before anything changes. Off the
+ * pilot, the event is answered 200 and dropped as before.
+ */
+const usdtSendHubHandler = async (
+  body: unknown,
+  webhookId: string | undefined,
+  res: Response,
+) => {
+  if ((process.env.USDT_SEND_MODE ?? "").trim().toLowerCase() !== "test-pilot") {
+    res.status(200).json({ status: "received" })
+    return
+  }
+  const signal = readHubCryptoSendSignal(body)
+  if (signal.kind !== "signal") {
+    res.status(200).json({ status: "received" })
+    if (signal.kind === "reject")
+      baseLogger.warn(
+        { webhookId, reason: signal.reason },
+        "IBEX Hub crypto send refused",
+      )
+    return
+  }
+  const input = { ...signal, webhookId }
+  let pilot: Awaited<ReturnType<typeof loadUsdtSendPilot>>
+  try {
+    pilot = await loadUsdtSendPilot()
+    if (pilot) await withinDeadline(pilot.recordHubSignal(input), POS_RECORD_DEADLINE_MS)
+  } catch (error) {
+    baseLogger.error(
+      { error, webhookId, sendInfoId: signal.sendInfoId },
+      "IBEX Hub USDT send could not record the delivery; asking IBEX to retry",
+    )
+    res.status(503).json({ status: "retry" })
+    return
+  }
+  res.status(200).json({ status: "received" })
+  pilot
+    ?.reconcileHubSignal(input, { recorded: true })
+    .then((result) =>
+      baseLogger.info(
+        { webhookId, sendInfoId: signal.sendInfoId, result },
+        "IBEX Hub USDT send reconciled",
+      ),
+    )
+    .catch((error) =>
+      baseLogger.error({ error, webhookId }, "IBEX Hub USDT send reconciliation threw"),
+    )
+}
+
+const loadUsdtSendPilot = () =>
+  import("@services/usdt-send").then(({ usdtSendLivePilot }) => usdtSendLivePilot())
+
 const hubTransactionsHandler = async (req: Request, res: Response) => {
   const body = req.body as {
     event?: string
@@ -89,6 +148,12 @@ const hubTransactionsHandler = async (req: Request, res: Response) => {
     },
     "IBEX Hub webhook delivery",
   )
+  if (
+    body?.event === "Transactions" &&
+    transaction?.transactionTypeId === IBEX_CRYPTO_SEND_TYPE_ID
+  )
+    return usdtSendHubHandler(body, webhookId, res)
+
   const cryptoReceive =
     body?.event === "Transactions" &&
     typeof transaction?.id === "string" &&

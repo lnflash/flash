@@ -1,3 +1,4 @@
+import { usdtSupportResolve } from "./usdt-support"
 import { GT } from "@graphql/index"
 
 import AccountUpdateLevelMutation from "@graphql/admin/root/mutation/account-update-level"
@@ -22,6 +23,7 @@ import MerchantMapValidateMutation from "./root/mutation/merchant-map-validate"
 export const mutationFields = {
   unauthed: {},
   authed: {
+    usdtSupportResolve,
     userUpdatePhone: UserUpdatePhoneMutation,
     accountUpdateLevel: AccountUpdateLevelMutation,
     accountUpdateStatus: AccountUpdateStatusMutation,

@@ -38,6 +38,7 @@ import SearchUsernamesQuery from "./root/query/search-usernames"
 
 import { posOnChain } from "./pos-on-chain"
 import { posUsdt } from "./pos-usdt"
+import { usdtSend } from "./usdt-send"
 
 export const queryFields = {
   unauthed: {
@@ -79,6 +80,10 @@ export const queryFields = {
       cashoutRate: CashoutRateQuery,
       myReferrals: MyReferralsQuery,
       searchUsernames: SearchUsernamesQuery,
+      usdtSendCapability: usdtSend.capability,
+      usdtSend: usdtSend.send,
+      usdtSendByQuote: usdtSend.byQuote,
+      usdtSends: usdtSend.sends,
     },
     atWalletLevel: {
       onChainTxFee: OnChainTxFeeQuery,

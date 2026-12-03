@@ -2248,6 +2248,8 @@ type Mutation
   """
   requestCashout(input: RequestCashoutInput!): RequestCashoutResponse!
   updateExternalWallet(input: UpdateExternalWalletInput!): UpdateExternalWalletPayload!
+  usdtSendQuoteCreate(input: UsdtSendQuoteCreateInput!): UsdtSendQuotePayload!
+  usdtSendSubmit(input: UsdtSendSubmitInput!): UsdtSendPayload!
   userContactUpdateAlias(input: UserContactUpdateAliasInput!): UserContactUpdateAliasPayload! @deprecated(reason: "will be moved to AccountContact")
   userEmailDelete: UserEmailDeletePayload!
   userEmailRegistrationInitiate(input: UserEmailRegistrationInitiateInput!): UserEmailRegistrationInitiatePayload!
@@ -2814,6 +2816,9 @@ type Query
   searchUsernames(query: String!): [Username!]!
   supportedBanks: [Bank!]!
   transactionDetails(input: TransactionDetailsInput!): TransactionDetailsPayload!
+  usdtSend(id: ID!): UsdtSendPayload
+  usdtSendCapability: UsdtSendCapability!
+  usdtSends(first: Int): [UsdtSend!]!
   userDefaultWalletId(username: Username!): WalletId! @deprecated(reason: "will be migrated to AccountDefaultWalletId")
   usernameAvailable(username: Username!): Boolean
 }
@@ -3233,6 +3238,127 @@ type UpgradePayload
 """Amount in USD cents"""
 scalar USDCents
   @join__type(graph: PUBLIC)
+
+type UsdtSend
+  @join__type(graph: PUBLIC)
+{
+  address: String!
+  amount: String!
+  asset: String!
+  createdAt: String!
+  failureReason: String
+  fee: String!
+  id: ID!
+  network: String!
+  providerTransactionId: String
+  quoteId: ID!
+  simulated: Boolean!
+  status: UsdtSendStatus!
+  total: String!
+  txHash: String
+  updatedAt: String!
+}
+
+type UsdtSendCapability
+  @join__type(graph: PUBLIC)
+{
+  asset: String!
+  maxAmount: String
+  minAmount: String
+  mode: UsdtSendMode!
+  network: String!
+  simulated: Boolean!
+  simulatedBalance: String
+  unavailableReason: String
+  walletId: String
+}
+
+enum UsdtSendErrorCode
+  @join__type(graph: PUBLIC)
+{
+  ABOVE_MAXIMUM @join__enumValue(graph: PUBLIC)
+  BELOW_MINIMUM @join__enumValue(graph: PUBLIC)
+  FEE_QUOTE_UNAVAILABLE @join__enumValue(graph: PUBLIC)
+  IDEMPOTENCY_KEY_REUSED @join__enumValue(graph: PUBLIC)
+  INSUFFICIENT_BALANCE @join__enumValue(graph: PUBLIC)
+  INVALID_ADDRESS @join__enumValue(graph: PUBLIC)
+  INVALID_AMOUNT @join__enumValue(graph: PUBLIC)
+  INVALID_IDEMPOTENCY_KEY @join__enumValue(graph: PUBLIC)
+  NOT_FOUND @join__enumValue(graph: PUBLIC)
+  NOT_YOUR_WALLET @join__enumValue(graph: PUBLIC)
+  QUOTE_EXPIRED @join__enumValue(graph: PUBLIC)
+  RATE_LIMITED @join__enumValue(graph: PUBLIC)
+  TEMPORARILY_UNAVAILABLE @join__enumValue(graph: PUBLIC)
+  UNAVAILABLE @join__enumValue(graph: PUBLIC)
+}
+
+type UsdtSendIssue
+  @join__type(graph: PUBLIC)
+{
+  code: UsdtSendErrorCode!
+  message: String!
+}
+
+enum UsdtSendMode
+  @join__type(graph: PUBLIC)
+{
+  LIVE @join__enumValue(graph: PUBLIC)
+  SIMULATED @join__enumValue(graph: PUBLIC)
+  UNAVAILABLE @join__enumValue(graph: PUBLIC)
+}
+
+type UsdtSendPayload
+  @join__type(graph: PUBLIC)
+{
+  errors: [UsdtSendIssue!]!
+  send: UsdtSend
+}
+
+type UsdtSendQuote
+  @join__type(graph: PUBLIC)
+{
+  address: String!
+  amount: String!
+  asset: String!
+  expiresAt: String!
+  fee: String!
+  id: ID!
+  network: String!
+  simulated: Boolean!
+  total: String!
+}
+
+input UsdtSendQuoteCreateInput
+  @join__type(graph: PUBLIC)
+{
+  address: String!
+  amount: String!
+  walletId: WalletId!
+}
+
+type UsdtSendQuotePayload
+  @join__type(graph: PUBLIC)
+{
+  errors: [UsdtSendIssue!]!
+  quote: UsdtSendQuote
+}
+
+enum UsdtSendStatus
+  @join__type(graph: PUBLIC)
+{
+  COMPLETED @join__enumValue(graph: PUBLIC)
+  FAILED @join__enumValue(graph: PUBLIC)
+  PENDING @join__enumValue(graph: PUBLIC)
+  SUBMITTING @join__enumValue(graph: PUBLIC)
+  UNCERTAIN @join__enumValue(graph: PUBLIC)
+}
+
+input UsdtSendSubmitInput
+  @join__type(graph: PUBLIC)
+{
+  idempotencyKey: String!
+  quoteId: ID!
+}
 
 """
 A wallet belonging to an account which contains a USDT balance and a list of transactions.
