@@ -79,14 +79,17 @@ const withinDeadline = <T>(work: Promise<T>, ms: number) =>
  * quote. The delivery is stored on that send before the answer (503 if
  * storing fails, so IBEX redelivers); the transaction is then read back from
  * IBEX and must be the send's own dispatch before anything changes. Off the
- * pilot, the event is answered 200 and dropped as before.
+ * pilot, the event is answered 200 and dropped as before. Production USDT
+ * Send (USDT_SEND_MODE=production) takes the same path, on the same signed and
+ * IP-checked route; its service only ever touches production rows.
  */
 const usdtSendHubHandler = async (
   body: unknown,
   webhookId: string | undefined,
   res: Response,
 ) => {
-  if ((process.env.USDT_SEND_MODE ?? "").trim().toLowerCase() !== "test-pilot") {
+  const mode = (process.env.USDT_SEND_MODE ?? "").trim().toLowerCase()
+  if (mode !== "test-pilot" && mode !== "production") {
     res.status(200).json({ status: "received" })
     return
   }

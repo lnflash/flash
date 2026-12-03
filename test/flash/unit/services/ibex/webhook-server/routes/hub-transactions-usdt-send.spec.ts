@@ -123,3 +123,38 @@ describe("IBEX Hub crypto send → USDT Send live TEST pilot", () => {
     expect(mockRecordHub).not.toHaveBeenCalled()
   })
 })
+
+describe("IBEX Hub crypto send → production USDT Send", () => {
+  it("takes the same signed path: stored before the answer, reconciled after", async () => {
+    process.env.USDT_SEND_MODE = "production"
+    const res = await call(send)
+    expect(res.order).toEqual(["status 200"])
+    expect(mockRecordHub).toHaveBeenCalledTimes(1)
+    expect(mockReconcileHub).toHaveBeenCalledTimes(1)
+    expect(mockRecordSignal).not.toHaveBeenCalled()
+  })
+
+  it("asks IBEX to redeliver when storing fails", async () => {
+    process.env.USDT_SEND_MODE = "production"
+    mockRecordHub.mockRejectedValueOnce(new Error("mongo down"))
+    expect((await call(send)).order).toEqual(["status 503"])
+    expect(mockReconcileHub).not.toHaveBeenCalled()
+  })
+
+  it("leaves the crypto receive (type 9) path exactly as before", async () => {
+    process.env.USDT_SEND_MODE = "production"
+    mockRecordSignal.mockResolvedValueOnce("recorded")
+    const receive = {
+      event: "Transactions",
+      transaction: { id: "rx-1", transactionTypeId: 9, status: "completed" },
+    }
+    const res = await call(receive)
+    expect(res.order).toEqual(["status 200"])
+    expect(mockRecordSignal).toHaveBeenCalledWith({
+      ibexTransactionId: "rx-1",
+      webhookId: "msg_1",
+    })
+    expect(mockPilot).not.toHaveBeenCalled()
+    expect(mockRecordHub).not.toHaveBeenCalled()
+  })
+})

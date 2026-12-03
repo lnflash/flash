@@ -1,6 +1,5 @@
 import { formatUsdtMicro, readIbexCryptoSend } from "@domain/usdt-send"
 import {
-  liveApprovalDigest,
   mergeRecipientFacts,
   openTransferLock,
   proveRecipient,
@@ -14,6 +13,7 @@ import {
 } from "@domain/usdt-send/live"
 
 import type { ChainVerifier } from "./chain-proof"
+import { storedApprovalMatches } from "./live-send"
 import type { HubSignalInput, LiveIbexPort } from "./live-send"
 import type { LiveEvidenceEntry, Send } from "./send"
 
@@ -88,8 +88,8 @@ export function usdtSupport(deps: SupportDeps) {
       !collect.creditTransactionId ||
       !collect.payStartedAt ||
       live.openLock !== openTransferLock(send) ||
-      live.approvalDigest !==
-        liveApprovalDigest({ ...send, clearingAccountId: clearing }) ||
+      // TEST: the owner's digest; production: recomputed from its own terms.
+      !storedApprovalMatches(send) ||
       BigInt(send.amountMicro) + BigInt(send.feeMicro) !== BigInt(send.totalMicro)
     )
       return result("The approved payment and its funding could not be matched.")

@@ -26,6 +26,9 @@ import {
   LiveIbexPort,
   LivePilotPolicy,
   LiveSendStore,
+  ProductionPilot,
+  productionMovesMoney,
+  storedApprovalMatches,
   usdtLiveSendService,
 } from "@app/usdt-send/live-send"
 import {
@@ -64,8 +67,11 @@ import {
   readInternalDebit,
   readInvoiceState,
   SINGLE_TEST_PERMIT_ASSUMPTIONS,
+  PRODUCTION_INVOICE_EXACTNESS_ACCEPTANCE,
+  productionPilotDigest,
 } from "@domain/usdt-send/live"
 import { resolveLivePilot } from "@services/usdt-send/live-config"
+import { resolveProductionUsdtSend } from "@services/usdt-send/production-config"
 
 jest.mock("@services/ibex/client", () => ({ __esModule: true, default: {} }))
 
@@ -139,6 +145,11 @@ function memoryLiveStore() {
       for (const o of sends.values())
         if (o.live?.sendInfoId === sendInfoId) return clone(o)
       return null
+    },
+    async hasSendToAddress(address) {
+      for (const o of sends.values())
+        if (!o.simulated && o.address === address.toLowerCase()) return true
+      return false
     },
     async getSend(accountId, id) {
       const s = sends.get(id)
@@ -505,7 +516,11 @@ const QUOTE_ONLY: Partial<LivePilotPolicy> = {
 
 function setup(
   over: Partial<LivePilotPolicy> = {},
-  opts: { contracts?: boolean; chain?: ChainVerifier | null } = {},
+  opts: {
+    contracts?: boolean
+    chain?: ChainVerifier | null
+    deps?: Partial<Parameters<typeof usdtLiveSendService>[0]>
+  } = {},
 ) {
   // Default: a chain that confirms the approved address only (the verifier
   // itself is covered against synthetic receipts below).
@@ -546,6 +561,7 @@ function setup(
           ? { feeEstimate: null, sendFee: null }
           : { feeEstimate: FEE_FIELD, sendFee: SEND_FEE },
       chain,
+      ...opts.deps,
     })
   const svc = make()
   const events = () => reports.map((r) => r.event)
@@ -3244,5 +3260,829 @@ describe("single-transfer permit: the one transfer", () => {
     const env = permitSetup({ killed: true })
     expect(await code(quoteOne(env))).toBe("UNAVAILABLE")
     expect(env.ibex.calls.sendInfo).toEqual([])
+  })
+})
+
+// ===========================================================================
+// Production (USDT_SEND_MODE=production; production-config.ts). Synthetic ids
+// and addresses only.
+
+const PROD_RUNTIME = Object.freeze({ ibexEnvironment: "production" })
+const PROD_TERMS = {
+  accountId: ACCOUNT,
+  walletId: WALLET,
+  address: ADDRESS,
+  amountMicro: "1000000",
+  maxTotalMicro: "1250000",
+  boundTotalMicro: "",
+  clearingAccountId: CLEARING,
+}
+const PROD_DIGEST = productionPilotDigest(PROD_TERMS)
+const BOUND_DIGEST = productionPilotDigest({ ...PROD_TERMS, boundTotalMicro: "1180000" })
+const ACCEPTED = PRODUCTION_INVOICE_EXACTNESS_ACCEPTANCE!
+const ADDRESS_2 = "0x" + "2".repeat(40)
+const ADDRESS_3 = "0x" + "3".repeat(40)
+
+function prodPilotOf(over: Partial<ProductionPilot> = {}): ProductionPilot {
+  return {
+    id: "prod-pilot-1",
+    ref: "owner-go-prod-unit",
+    accountId: ACCOUNT,
+    walletId: WALLET,
+    address: ADDRESS,
+    amountMicro: 1_000_000n,
+    maxTotalMicro: 1_250_000n,
+    clearingAccountId: CLEARING,
+    approvalDigest: PROD_DIGEST,
+    expiresAt: new Date(PERMIT_NOW.getTime() + 60 * 60_000),
+    ...over,
+  }
+}
+
+/** What resolveProductionUsdtSend gives for each stage. */
+function prodPolicy(
+  stage: "private-quote" | "pilot" | "general",
+  over: Partial<LivePilotPolicy> = {},
+  pilot: ProductionPilot = prodPilotOf(),
+): Partial<LivePilotPolicy> {
+  const common = {
+    evidence: LIVE_EVIDENCE,
+    fundedApproval: null,
+    marginMicro: 10_000n,
+    minMicro: 1_000_000n,
+    approvedDigests: new Set<string>(),
+    permit: undefined,
+  }
+  if (stage === "private-quote")
+    return {
+      ...common,
+      stage: "quote-only",
+      clearingAccountId: undefined,
+      clearingFloatMinMicro: undefined,
+      maxTotalMicro: 5_000_000n,
+      dailyMaxMicro: 5_000_000n,
+      accounts: new Set([ACCOUNT]),
+      wallets: new Set<string>(),
+      destinations: new Set([ADDRESS]),
+      production: { stage, acceptance: ACCEPTED, accountDailyCapMicro: 5_000_000n },
+      ...over,
+    }
+  if (stage === "general")
+    return {
+      ...common,
+      stage: "funded",
+      clearingAccountId: CLEARING,
+      clearingFloatMinMicro: 5_000_000n,
+      maxTotalMicro: 5_000_000n,
+      dailyMaxMicro: 5_000_000n,
+      accounts: new Set<string>(),
+      wallets: new Set<string>(),
+      destinations: new Set<string>(),
+      production: { stage, acceptance: ACCEPTED, accountDailyCapMicro: 5_000_000n },
+      ...over,
+    }
+  return {
+    ...common,
+    stage: "funded",
+    clearingAccountId: CLEARING,
+    clearingFloatMinMicro: 5_000_000n,
+    maxTotalMicro: pilot.maxTotalMicro,
+    dailyMaxMicro: pilot.maxTotalMicro,
+    accounts: new Set([pilot.accountId]),
+    wallets: new Set([pilot.walletId]),
+    destinations: new Set([pilot.address]),
+    production: {
+      stage,
+      acceptance: ACCEPTED,
+      pilot,
+      accountDailyCapMicro: pilot.maxTotalMicro,
+    },
+    ...over,
+  }
+}
+
+function prodSetup(
+  stage: "private-quote" | "pilot" | "general",
+  over: Partial<LivePilotPolicy> = {},
+  opts: {
+    pilot?: ProductionPilot
+    eligible?: (accountId: string, walletId: string) => Promise<boolean>
+    deps?: Partial<Parameters<typeof usdtLiveSendService>[0]>
+  } = {},
+) {
+  const eligible = jest.fn(opts.eligible ?? (async () => true))
+  const env = setup(prodPolicy(stage, over, opts.pilot), {
+    deps: { eligibleWallet: eligible, ...opts.deps },
+  })
+  // 0.167572 + 0.01 margin = 0.177572, rounded up once: F 0.18, T 1.18.
+  env.ibex.ctl.estimate = feeBody("0.167572")
+  return { ...env, eligible }
+}
+
+const prodPilotJson = {
+  kind: "flash-usdt-send-production-pilot:v1",
+  environment: "production",
+  ibexEnvironment: "production",
+  accountId: ACCOUNT,
+  walletId: WALLET,
+  address: ADDRESS,
+  amount: "1.00",
+  maxTotal: "1.25",
+  total: "",
+  clearingAccountId: CLEARING,
+  approvalDigest: PROD_DIGEST,
+  expiresAt: "2026-12-02T18:00:00Z",
+  ref: "owner-go-prod-unit",
+}
+const prodEnv = (
+  stage: string,
+  over: Record<string, string | undefined> = {},
+): Record<string, string | undefined> => ({
+  USDT_SEND_MODE: "production",
+  USDT_SEND_PRODUCTION_ENVIRONMENT: "production",
+  USDT_SEND_PRODUCTION_STAGE: stage,
+  ...(stage === "private-quote"
+    ? {
+        USDT_SEND_PRODUCTION_QUOTE_ACCOUNTS: ACCOUNT,
+        USDT_SEND_PRODUCTION_QUOTE_DESTINATIONS: ADDRESS,
+      }
+    : {
+        USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID: CLEARING,
+        USDT_SEND_PRODUCTION_CLEARING_RESERVE_MIN: "5",
+      }),
+  ...(stage === "pilot"
+    ? { USDT_SEND_PRODUCTION_PILOT: JSON.stringify(prodPilotJson) }
+    : {}),
+  ...over,
+})
+const resolveProd = (env: Record<string, string | undefined>, runtime = PROD_RUNTIME) =>
+  resolveProductionUsdtSend(env, runtime, PERMIT_NOW)
+
+describe("production: configuration is explicit and independent of TEST", () => {
+  it("resolves the pilot on production IBEX only, with no TEST gate opened", () => {
+    const p = resolveProd(prodEnv("pilot"))!
+    expect(p).not.toBeNull()
+    expect(p.production).toMatchObject({ stage: "pilot", acceptance: ACCEPTED })
+    expect(p.production!.pilot).toMatchObject({
+      accountId: ACCOUNT,
+      walletId: WALLET,
+      address: ADDRESS,
+      amountMicro: 1_000_000n,
+      maxTotalMicro: 1_250_000n,
+      clearingAccountId: CLEARING,
+      approvalDigest: PROD_DIGEST,
+    })
+    expect(p.production!.pilot!.boundTotalMicro).toBeUndefined()
+    expect([p.marginMicro, p.minMicro, p.maxTotalMicro, p.dailyMaxMicro]).toEqual([
+      10_000n,
+      1_000_000n,
+      1_250_000n,
+      1_250_000n,
+    ])
+    expect([...p.accounts, ...p.wallets, ...p.destinations]).toEqual([
+      ACCOUNT,
+      WALLET,
+      ADDRESS,
+    ])
+    expect(p.permit).toBeUndefined()
+    expect(liveFundedOpen(p)).toBe(false)
+    expect(productionMovesMoney(p)).toBe(true)
+    expect(livePilotMovesMoney(p)).toBe(true)
+    // TEST evidence and approval stay exactly as they were.
+    expect(p.evidence).toBe(LIVE_EVIDENCE)
+    expect(LIVE_EVIDENCE.E3).toBe(false)
+    expect(FUNDED_STAGE_APPROVAL).toBeNull()
+    expect(ACCEPTED.scope).toBe("same-org-internal-zero-fee-usdt-invoice")
+  })
+
+  it("resolves general with the fixed per-account gross cap and margin", () => {
+    const p = resolveProd(prodEnv("general"))!
+    expect(p.production).toMatchObject({
+      stage: "general",
+      accountDailyCapMicro: 5_000_000n,
+    })
+    expect([p.marginMicro, p.maxTotalMicro, p.clearingFloatMinMicro]).toEqual([
+      10_000n,
+      5_000_000n,
+      5_000_000n,
+    ])
+    expect(p.accounts.size + p.wallets.size + p.destinations.size).toBe(0)
+    expect(productionMovesMoney(p)).toBe(true)
+  })
+
+  it("private quotes resolve read-only: nothing can move money", () => {
+    const p = resolveProd(prodEnv("private-quote"))!
+    expect(p.stage).toBe("quote-only")
+    expect(p.clearingAccountId).toBeUndefined()
+    expect(productionMovesMoney(p)).toBe(false)
+    expect(livePilotMovesMoney(p)).toBe(false)
+  })
+
+  it("binds an exact total only with its own digest", () => {
+    const bound = { ...prodPilotJson, total: "1.18", approvalDigest: BOUND_DIGEST }
+    const p = resolveProd(prodEnv("pilot", { USDT_SEND_PRODUCTION_PILOT: JSON.stringify(bound) }))
+    expect(p!.production!.pilot!.boundTotalMicro).toBe(1_180_000n)
+    const wrong = { ...prodPilotJson, total: "1.18" } // digest of the unbound terms
+    expect(
+      resolveProd(prodEnv("pilot", { USDT_SEND_PRODUCTION_PILOT: JSON.stringify(wrong) })),
+    ).toBeNull()
+  })
+
+  it("either kill switch kills; without the executive acceptance nothing moves", () => {
+    expect(resolveProd(prodEnv("pilot", { USDT_SEND_PRODUCTION_KILL: "1" }))!.killed).toBe(true)
+    expect(resolveProd(prodEnv("general", { USDT_SEND_LIVE_KILL: "true" }))!.killed).toBe(true)
+    const locked = resolveProductionUsdtSend(prodEnv("pilot"), PROD_RUNTIME, PERMIT_NOW, null)
+    expect(locked).not.toBeNull()
+    expect(productionMovesMoney(locked!)).toBe(false)
+  })
+
+  it.each([
+    ["a sandbox runtime", prodEnv("pilot"), { ibexEnvironment: "sandbox" }],
+    ["an unknown runtime", prodEnv("pilot"), { ibexEnvironment: undefined }],
+    ["the TEST mode name", prodEnv("pilot", { USDT_SEND_MODE: "test-pilot" }), PROD_RUNTIME],
+    ["no explicit environment", prodEnv("pilot", { USDT_SEND_PRODUCTION_ENVIRONMENT: undefined }), PROD_RUNTIME],
+    ["an unknown stage", prodEnv("funded"), PROD_RUNTIME],
+    ["a TEST environment knob", prodEnv("pilot", { USDT_SEND_LIVE_ENVIRONMENT: "test" }), PROD_RUNTIME],
+    ["a TEST stage knob", prodEnv("general", { USDT_SEND_LIVE_STAGE: "funded" }), PROD_RUNTIME],
+    ["a TEST permit", prodEnv("pilot", { USDT_SEND_SINGLE_TEST_PERMIT: "{}" }), PROD_RUNTIME],
+    ["TEST approvals", prodEnv("general", { USDT_SEND_LIVE_APPROVED_DIGESTS: "a".repeat(64) }), PROD_RUNTIME],
+    ["simulation accounts", prodEnv("private-quote", { USDT_SEND_SIMULATION_ACCOUNTS: ACCOUNT }), PROD_RUNTIME],
+    ["a pilot in general", prodEnv("general", { USDT_SEND_PRODUCTION_PILOT: JSON.stringify(prodPilotJson) }), PROD_RUNTIME],
+    ["a pilot in private-quote", prodEnv("private-quote", { USDT_SEND_PRODUCTION_PILOT: JSON.stringify(prodPilotJson) }), PROD_RUNTIME],
+    ["allowlists in the pilot", prodEnv("pilot", { USDT_SEND_PRODUCTION_QUOTE_ACCOUNTS: ACCOUNT }), PROD_RUNTIME],
+    ["allowlists in general", prodEnv("general", { USDT_SEND_PRODUCTION_QUOTE_DESTINATIONS: ADDRESS }), PROD_RUNTIME],
+    ["no pilot", prodEnv("pilot", { USDT_SEND_PRODUCTION_PILOT: undefined }), PROD_RUNTIME],
+    ["a reserve below 1.00", prodEnv("general", { USDT_SEND_PRODUCTION_CLEARING_RESERVE_MIN: "0.99" }), PROD_RUNTIME],
+    ["a reserve not in cents", prodEnv("general", { USDT_SEND_PRODUCTION_CLEARING_RESERVE_MIN: "1.005" }), PROD_RUNTIME],
+    ["no clearing account", prodEnv("general", { USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID: "" }), PROD_RUNTIME],
+    ["another clearing account", prodEnv("pilot", { USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID: "clearing-2" }), PROD_RUNTIME],
+    ["private quotes without destinations", prodEnv("private-quote", { USDT_SEND_PRODUCTION_QUOTE_DESTINATIONS: "" }), PROD_RUNTIME],
+  ])("stays off with %s", (_n, env, runtime) => {
+    expect(resolveProductionUsdtSend(env, runtime, PERMIT_NOW)).toBeNull()
+  })
+
+  it.each([
+    ["not JSON", "{"],
+    ["two pilots", JSON.stringify([prodPilotJson, prodPilotJson])],
+    ["extra key", JSON.stringify({ ...prodPilotJson, second: "x" })],
+    ["missing key", JSON.stringify({ ...prodPilotJson, total: undefined })],
+    ["the TEST permit kind", JSON.stringify({ ...prodPilotJson, kind: "flash-usdt-send-single-test-permit:v1" })],
+    ["a TEST environment", JSON.stringify({ ...prodPilotJson, environment: "test" })],
+    ["a sandbox IBEX environment", JSON.stringify({ ...prodPilotJson, ibexEnvironment: "sandbox" })],
+    ["amount not 1.00", JSON.stringify({ ...prodPilotJson, amount: "1.01" })],
+    ["ceiling above 1.25", JSON.stringify({ ...prodPilotJson, maxTotal: "1.26" })],
+    ["bound total above the ceiling", JSON.stringify({ ...prodPilotJson, total: "1.26" })],
+    ["bound total not above amount", JSON.stringify({ ...prodPilotJson, total: "1.00" })],
+    ["long expiry", JSON.stringify({ ...prodPilotJson, expiresAt: "2026-12-03T12:00:01Z" })],
+    ["clearing is the wallet", JSON.stringify({ ...prodPilotJson, clearingAccountId: WALLET })],
+    ["digest of other terms", JSON.stringify({ ...prodPilotJson, address: ADDRESS_2 })],
+  ])("refuses a malformed pilot (%s)", (_n, raw) => {
+    expect(resolveProd(prodEnv("pilot", { USDT_SEND_PRODUCTION_PILOT: raw }))).toBeNull()
+  })
+
+  it("the TEST pilot never resolves on production IBEX, permit or not", () => {
+    const testEnv = {
+      USDT_SEND_MODE: "test-pilot",
+      USDT_SEND_LIVE_ENVIRONMENT: "test",
+      USDT_SEND_LIVE_STAGE: "quote-only",
+      USDT_SEND_LIVE_ACCOUNTS: ACCOUNT,
+      USDT_SEND_LIVE_WALLETS: WALLET,
+      USDT_SEND_LIVE_DESTINATIONS: ADDRESS,
+      USDT_SEND_LIVE_MARGIN: "0",
+      USDT_SEND_LIVE_MAX_TOTAL: "25",
+      USDT_SEND_LIVE_DAILY_MAX: "60",
+    }
+    expect(resolveLivePilot(testEnv, { ibexEnvironment: "sandbox" })).not.toBeNull()
+    expect(resolveLivePilot(testEnv, PROD_RUNTIME)).toBeNull()
+    expect(resolveProd(testEnv)).toBeNull()
+  })
+})
+
+describe("production pilot: one exact transfer", () => {
+  it("is quotable before any approval: exact terms delivered, nothing moved", async () => {
+    const env = prodSetup("pilot")
+    expect((await env.svc.capability(ACCOUNT)).unavailableReason).toBeNull()
+    const q = await quoteOne(env)
+    expect([q.amountMicro, q.feeMicro, q.totalMicro]).toEqual([
+      "1000000",
+      "180000",
+      "1180000",
+    ])
+    expect(q.live).toMatchObject({
+      environment: "production",
+      stage: "funded",
+      marginMicro: "10000",
+      approvalDigest: PROD_DIGEST,
+      permitId: "prod-pilot-1",
+      clearingAccountId: CLEARING,
+      production: {
+        stage: "pilot",
+        maxTotalMicro: "1250000",
+        acceptanceRef: ACCEPTED.ref,
+      },
+    })
+    expect(env.eligible).toHaveBeenCalledWith(ACCOUNT, WALLET)
+    expect([env.ibex.calls.mint, env.ibex.calls.pay, env.ibex.calls.sendCrypto]).toEqual([
+      [],
+      [],
+      [],
+    ])
+    expect(env.store.sends.size).toBe(0)
+  })
+
+  it("the customer's approval collects exactly T, verifies both legs, pays out exactly A once", async () => {
+    const env = prodSetup("pilot")
+    const q = await quoteOne(env)
+    const s = await env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })
+    expect(s.status).toBe("PENDING")
+    expect(env.authorize).toHaveBeenCalledWith(ACCOUNT, WALLET, 1_180_000n)
+    expect(env.ibex.calls.mint).toEqual([{ accountId: CLEARING, amountMicro: 1_180_000n }])
+    expect(env.ibex.calls.mark).toEqual([
+      { hash: s.live!.collect!.hash, senderWalletId: WALLET, recipientWalletId: CLEARING },
+    ])
+    expect(env.ibex.calls.pay).toEqual([
+      { fromAccountId: WALLET, bolt11: s.live!.collect!.bolt11 },
+    ])
+    expect(env.ibex.calls.sendCrypto).toEqual([
+      { fromAccountId: CLEARING, sendInfoId: q.live!.sendInfoId, amountMicro: 1_000_000n },
+    ])
+    expect(env.ibex.balances.get(WALLET)).toBe(100_000_000n - 1_180_000n)
+    expect(s.live!.collect).toMatchObject({
+      debitTransactionId: expect.any(String),
+      creditTransactionId: expect.any(String),
+    })
+    const approved = s.live!.evidence!.find((e) => e.kind === "approved")!
+    expect(approved).toMatchObject({ sha256: PROD_DIGEST, ref: "prod-pilot-1" })
+    expect(approved.detail).toContain("production_pilot owner-go-prod-unit")
+    expect(approved.detail).toContain(`customer_approved_quote ${q.id}`)
+    expect(approved.detail).toContain("same-org-internal-zero-fee-usdt-invoice")
+    // Replay of the same approval: the stored record, no money moves.
+    expect((await env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })).id).toBe(
+      s.id,
+    )
+    expect(env.ibex.calls.pay.length).toBe(1)
+    // COMPLETED only with the finalized on-chain credit of exactly A.
+    env.ibex.ctl.sendStatus = "completed"
+    env.advance(5_000)
+    const done = await env.svc.advance(ACCOUNT, s.id)
+    expect(done.status).toBe("COMPLETED")
+    expect(env.chainCalls).toEqual([
+      expect.objectContaining({ address: ADDRESS, amountMicro: 1_000_000n }),
+    ])
+    expect(storedApprovalMatches(done)).toBe(true)
+    expect(env.ibex.calls.sendCrypto.length).toBe(1)
+  })
+
+  it("concurrent approvals of two fresh quotes: one transfer", async () => {
+    const env = prodSetup("pilot")
+    const q1 = await quoteOne(env)
+    const q2 = await quoteOne(env)
+    const results = await Promise.allSettled([
+      env.svc.submit(ACCOUNT, { quoteId: q1.id, idempotencyKey: KEY }),
+      env.make().submit(ACCOUNT, { quoteId: q2.id, idempotencyKey: KEY2 }),
+    ])
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1)
+    expect(env.store.sends.size).toBe(1)
+    expect(env.ibex.calls.pay.length).toBe(1)
+    expect(env.ibex.calls.sendCrypto.length).toBe(1)
+  })
+
+  it("after completion and a re-deployment of the same terms, never a second transfer", async () => {
+    const env = prodSetup("pilot")
+    const q = await quoteOne(env)
+    const s = await env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })
+    env.ibex.ctl.sendStatus = "completed"
+    env.advance(5_000)
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe("COMPLETED")
+    env.pol.production = {
+      ...env.pol.production!,
+      pilot: prodPilotOf({ id: "prod-pilot-2" }),
+    }
+    const restarted = env.make()
+    expect(await code(quoteOne({ ...env, svc: restarted }))).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("pilot_destination_not_fresh")
+    expect(env.ibex.calls.pay.length).toBe(1)
+    expect(env.ibex.calls.sendCrypto.length).toBe(1)
+  })
+
+  it("the durable pilot digest alone refuses a second transfer", async () => {
+    const env = prodSetup("pilot")
+    // An earlier row under the same pilot terms (to another address record, so
+    // the freshness check passes and only the unique digest can refuse).
+    env.store.sends.set("prior", {
+      id: "prior",
+      accountId: ACCOUNT,
+      walletId: WALLET,
+      simulated: false,
+      quoteId: "prior-quote",
+      idempotencyKey: "prior-key-0000000000",
+      address: OTHER_ADDRESS,
+      amountMicro: "1000000",
+      feeMicro: "180000",
+      totalMicro: "1180000",
+      status: "FAILED",
+      createdAt: PERMIT_NOW,
+      updatedAt: PERMIT_NOW,
+      live: {
+        stage: "funded",
+        environment: "production",
+        sendInfoId: "si-prior",
+        estimateMicro: "167572",
+        estimateText: "0.167572",
+        estimateCurrencyId: 29,
+        estimateSha256: "0".repeat(64),
+        estimateBody: "",
+        marginMicro: "10000",
+        approvalDigest: PROD_DIGEST,
+      },
+    })
+    const q = await quoteOne(env)
+    expect(
+      await code(env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })),
+    ).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("approval_already_used")
+    expect([env.ibex.calls.mint, env.ibex.calls.pay]).toEqual([[], []])
+  })
+
+  it("above the 1.25 threshold: refused before anything is offered or debited", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.ctl.estimate = feeBody("0.25") // F 0.26, T 1.26
+    expect(await code(quoteOne(env))).toBe("ABOVE_MAXIMUM")
+    expect(env.events()).toContain("above_threshold_refused")
+    expect(await code(quoteOne(env, "2.00"))).toBe("ABOVE_MAXIMUM")
+    expect(await code(quoteOne(env, "1.01"))).toBe("UNAVAILABLE")
+    env.ibex.ctl.estimate = feeBody("0.24") // F 0.25, T exactly 1.25
+    expect((await quoteOne(env)).totalMicro).toBe("1250000")
+    expect(env.store.sends.size).toBe(0)
+    expect(env.ibex.calls.mint).toEqual([])
+  })
+
+  it("only its one account, wallet and fresh destination", async () => {
+    const env = prodSetup("pilot")
+    expect(
+      await code(
+        env.svc.createQuote(ACCOUNT, { walletId: WALLET, address: ADDRESS_2, amount: "1.00" }),
+      ),
+    ).toBe("UNAVAILABLE")
+    expect((await env.svc.capability("acct-other")).unavailableReason).toBe("DISABLED")
+    // A destination that already received a Flash send is not fresh.
+    env.store.sends.set("old", {
+      ...structuredClone([...env.store.sends.values()][0] ?? ({} as Send)),
+      id: "old",
+      simulated: false,
+      address: ADDRESS,
+    } as Send)
+    expect(await code(quoteOne(env))).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("pilot_destination_not_fresh")
+    // A store that cannot tell fails closed.
+    const blind = prodSetup("pilot")
+    delete (blind.store as Partial<LiveSendStore>).hasSendToAddress
+    expect(await code(quoteOne(blind))).toBe("UNAVAILABLE")
+  })
+
+  it("an exact total bound after a private quote: only a fresh quote on those terms", async () => {
+    const env = prodSetup("private-quote")
+    const preview = await quoteOne(env)
+    expect(preview.totalMicro).toBe("1180000")
+    expect(preview.live).toMatchObject({
+      environment: "production",
+      stage: "quote-only",
+      production: { stage: "private-quote" },
+    })
+    expect(preview.live!.approvalDigest).toBeUndefined()
+    expect(
+      await code(env.svc.submit(ACCOUNT, { quoteId: preview.id, idempotencyKey: KEY })),
+    ).toBe("UNAVAILABLE")
+    // The owner binds T = 1.18 and deploys the pilot.
+    const bound = prodPilotOf({ boundTotalMicro: 1_180_000n, approvalDigest: BOUND_DIGEST })
+    Object.assign(env.pol, prodPolicy("pilot", {}, bound))
+    const pilotSvc = env.make()
+    expect(
+      await code(pilotSvc.submit(ACCOUNT, { quoteId: preview.id, idempotencyKey: KEY })),
+    ).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("preview_quote_refused")
+    env.ibex.ctl.estimate = feeBody("0.20") // the fee moved: T would be 1.21
+    expect(await code(quoteOne({ ...env, svc: pilotSvc }))).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("pilot_terms_refused")
+    env.ibex.ctl.estimate = feeBody("0.167572")
+    const fresh = await quoteOne({ ...env, svc: pilotSvc })
+    expect([fresh.totalMicro, fresh.live!.approvalDigest]).toEqual(["1180000", BOUND_DIGEST])
+    const s = await pilotSvc.submit(ACCOUNT, { quoteId: fresh.id, idempotencyKey: KEY2 })
+    expect(s.status).toBe("PENDING")
+    expect(env.ibex.calls.pay.length).toBe(1)
+  })
+
+  it("never reuses a stale quote or one priced under another deployment", async () => {
+    const env = prodSetup("pilot")
+    const q = await quoteOne(env)
+    env.advance(121_000)
+    expect(
+      await code(env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })),
+    ).toBe("QUOTE_EXPIRED")
+    const q2 = await quoteOne(env)
+    env.pol.production = {
+      ...env.pol.production!,
+      pilot: prodPilotOf({ id: "prod-pilot-2" }),
+    }
+    expect(
+      await code(env.make().submit(ACCOUNT, { quoteId: q2.id, idempotencyKey: KEY2 })),
+    ).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("pilot_terms_refused")
+    expect(env.ibex.calls.mint).toEqual([])
+  })
+
+  it("on expiry stops new quotes; its approved send still reconciles", async () => {
+    const env = prodSetup("pilot", {}, {
+      pilot: prodPilotOf({ expiresAt: new Date(PERMIT_NOW.getTime() + 60_000) }),
+    })
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    expect(s.status).toBe("PENDING")
+    env.advance(10 * 60_000)
+    expect(await code(quoteOne(env))).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("production_closed")
+    env.ibex.ctl.sendStatus = "completed"
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe("COMPLETED")
+  })
+})
+
+describe("production: funding evidence, reserve, fees and the kill switch", () => {
+  it("a debit that is not exactly T stays Checking and never pays out", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.ctl.payMode = "drift"
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    expect(s.status).toBe("UNCERTAIN")
+    expect(s.live!.followUp).toBe("collect_evidence_mismatch")
+    env.advance(10 * 60_000)
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe("UNCERTAIN")
+    expect(env.ibex.calls.pay.length).toBe(1)
+    expect(env.ibex.calls.sendCrypto).toEqual([])
+  })
+
+  it("unknown funding evidence stays Checking; never paid twice, never paid out", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.ctl.payMode = "lost"
+    env.ibex.ctl.invoiceReadable = false
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    expect(s.status).toBe("COLLECTING")
+    env.advance(LIVE_STALE_MS + 1_000)
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe("UNCERTAIN")
+    env.advance(10 * 60_000)
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe("UNCERTAIN")
+    expect(env.ibex.calls.pay.length).toBe(1)
+    expect(env.ibex.calls.sendCrypto).toEqual([])
+  })
+
+  it("a lost payout reply stays Checking and is never resubmitted", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.ctl.sendMode = "lost"
+    env.ibex.ctl.recipient = "none" // IBEX does not name the send-info
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    expect(s.status).toBe("UNCERTAIN")
+    env.advance(RECOVERY_POLL_MS + 1_000)
+    const r = await env.svc.advance(ACCOUNT, s.id)
+    expect(r.status).toBe("UNCERTAIN")
+    expect(r.live!.followUp).toMatch(/^dispatch_unresolved:/)
+    expect(env.ibex.calls.sendCrypto.length).toBe(1)
+    expect(r.live!.refund).toBeUndefined()
+  })
+
+  it("verifies the clearing reserve before the customer is debited", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.balances.set(CLEARING, 5_500_000n) // below A + 5.00 reserve
+    const q = await quoteOne(env)
+    expect(
+      await code(env.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })),
+    ).toBe("TEMPORARILY_UNAVAILABLE")
+    expect(env.events()).toContain("clearing_reserve_low")
+    expect([env.ibex.calls.mint, env.ibex.calls.pay]).toEqual([[], []])
+    expect(env.store.sends.size).toBe(0)
+    // Nothing was reserved: replenished, a fresh quote proceeds.
+    env.ibex.balances.set(CLEARING, 50_000_000n)
+    const q2 = await quoteOne(env)
+    expect(
+      (await env.svc.submit(ACCOUNT, { quoteId: q2.id, idempotencyKey: KEY2 })).status,
+    ).toBe("PENDING")
+  })
+
+  it("Flash absorbs a fee overrun; the customer is debited exactly T", async () => {
+    const env = prodSetup("pilot")
+    env.ibex.ctl.networkFee = 0.5
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    env.ibex.ctl.sendStatus = "completed"
+    env.advance(5_000)
+    const done = await env.svc.advance(ACCOUNT, s.id)
+    expect(done.status).toBe("COMPLETED")
+    expect(done.live!.feeVarianceMicro).toBe("-320000")
+    expect(env.events()).toContain("fee_overrun")
+    expect(env.ibex.balances.get(WALLET)).toBe(100_000_000n - 1_180_000n)
+  })
+
+  it("kill switch: no quote and no payout; status and reconciliation continue", async () => {
+    const env = prodSetup("pilot")
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    // A collected row awaiting payout (same terms; synthetic copy).
+    const held = structuredClone(env.store.sends.get(s.id)!)
+    held.id = "held-1"
+    held.status = "COLLECTED"
+    held.providerTransactionId = undefined
+    held.live!.sendInfoId = "si-held"
+    held.live!.openLock = "d".repeat(64)
+    env.store.sends.set(held.id, held)
+    env.pol.killed = true
+    const killed = env.make()
+    expect(await code(quoteOne({ ...env, svc: killed }))).toBe("UNAVAILABLE")
+    expect((await killed.capability(ACCOUNT)).unavailableReason).toBe("DISABLED")
+    expect((await killed.get(ACCOUNT, s.id)).id).toBe(s.id)
+    env.advance(5_000)
+    expect((await killed.advance(ACCOUNT, held.id)).status).toBe("COLLECTED")
+    expect(env.events()).toContain("dispatch_held")
+    expect(env.ibex.calls.sendCrypto.length).toBe(1)
+    env.ibex.ctl.sendStatus = "completed"
+    expect((await killed.advance(ACCOUNT, s.id)).status).toBe("COMPLETED")
+  })
+})
+
+describe("production general: eligible wallets, per-account daily gross cap", () => {
+  const ACCOUNT2 = "acct-2"
+  const WALLET2 = "usdt-wallet-2"
+  const generalSetup = () => {
+    const env = prodSetup("general", {}, {
+      deps: {
+        usdtWalletOf: async (a: string) =>
+          a === ACCOUNT ? WALLET : a === ACCOUNT2 ? WALLET2 : undefined,
+      },
+    })
+    env.ibex.balances.set(WALLET2, 100_000_000n)
+    const send = async (account: string, wallet: string, address: string, amount: string, key: string) => {
+      const q = await env.svc.createQuote(account, { walletId: wallet, address, amount })
+      return env.svc.submit(account, { quoteId: q.id, idempotencyKey: key })
+    }
+    return { ...env, send }
+  }
+
+  it("caps each account's UTC day at 5.00 gross, fees included", async () => {
+    const env = generalSetup()
+    expect((await env.send(ACCOUNT, WALLET, ADDRESS, "2.00", KEY)).status).toBe("PENDING")
+    expect((await env.send(ACCOUNT, WALLET, OTHER_ADDRESS, "2.00", KEY2)).status).toBe(
+      "PENDING",
+    )
+    // 2.18 + 2.18 + 1.18 = 5.54 > 5.00 (the amounts alone would be 5.00).
+    expect(
+      await code(env.send(ACCOUNT, WALLET, ADDRESS_2, "1.00", "key-third-000000001")),
+    ).toBe("ABOVE_MAXIMUM")
+    expect(env.events()).toContain("cap_refused")
+    expect(env.ibex.calls.pay.length).toBe(2)
+    // Another account has its own cap.
+    expect(
+      (await env.send(ACCOUNT2, WALLET2, ADDRESS_3, "2.00", "key-other-000000001")).status,
+    ).toBe("PENDING")
+    // The next UTC day starts afresh.
+    env.advance(24 * 60 * 60_000)
+    expect(
+      (await env.send(ACCOUNT, WALLET, ADDRESS_2, "1.00", "key-next-0000000001")).status,
+    ).toBe("PENDING")
+  })
+
+  it("refuses a single send above the cap before anything is offered", async () => {
+    const env = generalSetup()
+    expect(
+      await code(env.svc.createQuote(ACCOUNT, { walletId: WALLET, address: ADDRESS, amount: "4.90" })),
+    ).toBe("ABOVE_MAXIMUM")
+    expect(env.store.sends.size).toBe(0)
+  })
+
+  it("each approval is its own quote's digest; margin 0.01 on the estimate", async () => {
+    const env = generalSetup()
+    const q1 = await env.svc.createQuote(ACCOUNT, { walletId: WALLET, address: ADDRESS, amount: "2.00" })
+    const q2 = await env.svc.createQuote(ACCOUNT, { walletId: WALLET, address: ADDRESS, amount: "2.00" })
+    expect([q1.feeMicro, q1.live!.marginMicro, q1.live!.production!.stage]).toEqual([
+      "180000",
+      "10000",
+      "general",
+    ])
+    expect(q1.live!.approvalDigest).not.toBe(q2.live!.approvalDigest)
+  })
+
+  it("only eligible wallets; never the clearing account; no eligibility check wired: nothing", async () => {
+    const ineligible = prodSetup("general", {}, { eligible: async () => false })
+    expect((await ineligible.svc.capability(ACCOUNT)).unavailableReason).toBe("DISABLED")
+    expect(await code(quoteOne(ineligible))).toBe("UNAVAILABLE")
+    expect(ineligible.ibex.calls.sendInfo).toEqual([])
+    const clearing = prodSetup("general", { clearingAccountId: WALLET })
+    expect(await code(quoteOne(clearing))).toBe("UNAVAILABLE")
+    const unwired = setup(prodPolicy("general"))
+    expect(await code(quoteOne(unwired))).toBe("UNAVAILABLE")
+    expect(unwired.ibex.calls.sendInfo).toEqual([])
+  })
+
+  it("no escalation: a stage approves only quotes priced in that stage", async () => {
+    const env = prodSetup("pilot")
+    const q = await quoteOne(env)
+    Object.assign(env.pol, prodPolicy("general"))
+    expect(
+      await code(env.make().submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })),
+    ).toBe("UNAVAILABLE")
+    expect(env.events()).toContain("pilot_terms_refused")
+    expect(env.ibex.calls.mint).toEqual([])
+  })
+
+  it("private quotes and a pilot without the acceptance never move money; no worker runs", async () => {
+    const pq = prodSetup("private-quote")
+    const w = usdtSendLiveWorker({ service: pq.svc, store: pq.store, policy: pq.pol })
+    expect(await w.runDue()).toEqual({ claimed: 0, advanced: 0, errors: 0 })
+    const locked = prodSetup("pilot", {
+      production: {
+        stage: "pilot",
+        acceptance: null,
+        pilot: prodPilotOf(),
+        accountDailyCapMicro: 1_250_000n,
+      },
+    })
+    expect(productionMovesMoney(locked.pol)).toBe(false)
+    const q = await quoteOne(locked)
+    expect(q.live!.stage).toBe("quote-only")
+    expect(
+      await code(locked.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })),
+    ).toBe("UNAVAILABLE")
+    expect(locked.ibex.calls.mint).toEqual([])
+  })
+})
+
+describe("production and TEST rows never cross", () => {
+  it("production holds a TEST row: no provider call, not readable, webhook ignored", async () => {
+    const testEnv = setup()
+    const { s } = await approvedSend(testEnv, "1.00")
+    const env = prodSetup("general")
+    env.store.sends.set(s.id, structuredClone(testEnv.store.sends.get(s.id)!))
+    env.advance(5_000)
+    expect((await env.svc.advance(ACCOUNT, s.id)).status).toBe(s.status)
+    expect(env.events()).toContain("environment_hold")
+    expect(env.ibex.calls.detail).toEqual([])
+    expect(await code(env.svc.get(ACCOUNT, s.id))).toBe("NOT_FOUND")
+    expect(await env.svc.list(ACCOUNT)).toEqual([])
+    expect(
+      await env.svc.recordHubSignal({
+        transactionId: s.providerTransactionId!,
+        sendInfoId: s.live!.sendInfoId,
+        webhookId: "w-1",
+      }),
+    ).toBe("ignored")
+  })
+
+  it("TEST (broad gates open) holds a production row and never approves a production quote", async () => {
+    const p = prodSetup("pilot")
+    const q = await quoteOne(p)
+    const ps = await p.svc.submit(ACCOUNT, { quoteId: q.id, idempotencyKey: KEY })
+    const t = setup()
+    t.store.sends.set(ps.id, structuredClone(p.store.sends.get(ps.id)!))
+    t.advance(5_000)
+    expect((await t.svc.advance(ACCOUNT, ps.id)).status).toBe("PENDING")
+    expect(t.events()).toContain("environment_hold")
+    expect(t.ibex.calls.detail).toEqual([])
+    const q2 = await quoteOne(p)
+    await t.store.insertQuote(q2)
+    t.pol.approvedDigests.add(q2.live!.approvalDigest!)
+    expect(
+      await code(t.svc.submit(ACCOUNT, { quoteId: q2.id, idempotencyKey: KEY2 })),
+    ).toBe("UNAVAILABLE")
+    expect(t.events()).toContain("environment_mismatch")
+    expect(t.ibex.calls.mint).toEqual([])
+  })
+
+  it("stored approvals verify from their own terms; tampering or relabelling refuses", async () => {
+    const env = prodSetup("pilot")
+    const s = await env.svc.submit(ACCOUNT, {
+      quoteId: (await quoteOne(env)).id,
+      idempotencyKey: KEY,
+    })
+    const row = env.store.sends.get(s.id)!
+    expect(storedApprovalMatches(row)).toBe(true)
+    expect(storedApprovalMatches({ ...row, totalMicro: "1190000" })).toBe(false)
+    expect(storedApprovalMatches({ ...row, address: OTHER_ADDRESS })).toBe(false)
+    expect(storedApprovalMatches({ ...row, totalMicro: "1260000" })).toBe(false)
+    const t = setup()
+    const { s: ts } = await approvedSend(t)
+    expect(storedApprovalMatches(ts)).toBe(true)
+    expect(
+      storedApprovalMatches({ ...ts, live: { ...ts.live!, environment: "production" } }),
+    ).toBe(false)
   })
 })

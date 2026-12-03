@@ -28,9 +28,11 @@ import { InvalidSendAmountError } from "@domain/payments/errors"
 import { RateLimitConfig } from "@domain/rate-limit"
 import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import { WalletCurrency } from "@domain/shared"
+import { USDTAmount } from "@domain/shared/MoneyAmount"
 import { missingEvidence } from "@domain/usdt-send/live"
 import { WalletType } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
+import { IbexError } from "@services/ibex/errors"
 import { baseLogger } from "@services/logger"
 import { flashEthereumRpc } from "@services/pos-usdt-checkout/ethereum"
 import { AccountsRepository } from "@services/mongoose"
@@ -40,6 +42,7 @@ import { consumeLimiter } from "@services/rate-limit"
 import { ibexLiveUsdtSendPort } from "./ibex-live-adapter"
 import { ibexUsdtSendProvider } from "./ibex-provider"
 import { LivePilotEnv, LivePilotRuntime, resolveLivePilot } from "./live-config"
+import { resolveProductionUsdtSend } from "./production-config"
 import { simulatedUsdtSendProvider } from "./simulated-provider"
 import {
   mongoLiveUsdtSendStore,
@@ -69,7 +72,10 @@ export type UsdtSendEnv = {
 
 export type ResolvedMode = "off" | "simulated" | "live"
 
-export function resolveUsdtSendMode(env: UsdtSendEnv): {
+export function resolveUsdtSendMode(
+  env: UsdtSendEnv,
+  runtime?: LivePilotRuntime,
+): {
   mode: ResolvedMode
   simulationAccounts: Set<string>
 } {
@@ -82,7 +88,9 @@ export function resolveUsdtSendMode(env: UsdtSendEnv): {
   )
   if (raw === "live") return { mode: "live", simulationAccounts: new Set() }
   if (raw === "simulated") {
+    // Simulated data never runs against a production IBEX environment.
     if (
+      runtime?.ibexEnvironment === "production" ||
       !["regtest", "testnet", "signet"].includes(env.NETWORK ?? "") ||
       simulationAccounts.size === 0
     )
@@ -170,11 +178,52 @@ async function authorizeLiveSend(
   if (authorized instanceof Error) throw guardError(authorized)
 }
 
+/**
+ * Production eligibility: an active account, and the wallet is its own USDT
+ * checking wallet, readable as a USDT account through Flash's own production
+ * IBEX organization credential (Flash creates every customer wallet in that
+ * organization; the clearing account is excluded by live-send.ts). Refusal is
+ * false; an infrastructure failure is TEMPORARILY_UNAVAILABLE.
+ */
+async function productionEligibleWallet(
+  accountId: string,
+  walletId: string,
+): Promise<boolean> {
+  const account = await AccountsRepository().findById(accountId as AccountId)
+  if (account instanceof Error) throw new UsdtSendError("TEMPORARILY_UNAVAILABLE")
+  if (account.status !== AccountStatus.Active) return false
+  const wallets = await WalletsRepository().listByAccountId(accountId as AccountId)
+  if (wallets instanceof Error) throw new UsdtSendError("TEMPORARILY_UNAVAILABLE")
+  const own = wallets.find((w) => w.id === walletId)
+  if (!own || own.currency !== WalletCurrency.Usdt || own.type !== WalletType.Checking)
+    return false
+  const details = await Ibex.getAccountDetails(
+    walletId as IbexAccountId,
+    WalletCurrency.Usdt,
+  )
+  if (details instanceof IbexError) throw new UsdtSendError("TEMPORARILY_UNAVAILABLE")
+  return details.id === walletId && details.balance instanceof USDTAmount
+}
+
 // The process's IBEX environment, read once from the loaded config. It is the
-// pilot's runtime identity: only "sandbox" (TEST) can resolve a pilot.
+// runtime identity: only "sandbox" (TEST) can resolve a TEST pilot, and only
+// "production" can resolve production USDT Send.
 const PILOT_RUNTIME: LivePilotRuntime = Object.freeze({
   ibexEnvironment: IbexConfig?.environment,
 })
+
+const modeOf = (env: LivePilotEnv) => (env.USDT_SEND_MODE ?? "").trim().toLowerCase()
+const isLiveMode = (env: LivePilotEnv) =>
+  modeOf(env) === "test-pilot" || modeOf(env) === "production"
+
+/** The policy for this environment's mode: the TEST pilot or production. */
+const resolveLive = (env: LivePilotEnv, runtime: LivePilotRuntime) =>
+  modeOf(env) === "production"
+    ? resolveProductionUsdtSend(env, runtime)
+    : resolveLivePilot(env, runtime)
+
+const reportPrefix = (policy: LivePilotPolicy) =>
+  policy.production ? "usdt_send_production" : "live_pilot"
 
 /**
  * The recipient check before COMPLETED, on the POS observer's configured RPC.
@@ -186,18 +235,21 @@ const liveChain = (policy: LivePilotPolicy) => {
   return rpc ? ethereumRecipientVerifier(rpc) : undefined
 }
 
-const buildPilot = (env: LivePilotEnv, runtime: LivePilotRuntime) => {
-  const policy = resolveLivePilot(env, runtime)
-  if (!policy) return null
-  return usdtLiveSendService({
+const liveService = (policy: LivePilotPolicy) =>
+  usdtLiveSendService({
     ...livePortsOnce(),
     chain: liveChain(policy),
     policy,
     usdtWalletOf,
     limit,
     authorize: authorizeLiveSend,
-    report: (event, data) => report(`live_pilot.${event}`, data),
+    ...(policy.production ? { eligibleWallet: productionEligibleWallet } : {}),
+    report: (event, data) => report(`${reportPrefix(policy)}.${event}`, data),
   })
+
+const buildPilot = (env: LivePilotEnv, runtime: LivePilotRuntime) => {
+  const policy = resolveLive(env, runtime)
+  return policy ? liveService(policy) : null
 }
 
 // Resolved once per process from its own environment. Startup is read-only
@@ -205,9 +257,28 @@ const buildPilot = (env: LivePilotEnv, runtime: LivePilotRuntime) => {
 let startupPilot: { service: UsdtLiveSendService | null } | undefined
 function processPilot(): UsdtLiveSendService | null {
   if (startupPilot) return startupPilot.service
-  const policy = resolveLivePilot(process.env, PILOT_RUNTIME)
-  startupPilot = { service: buildPilot(process.env, PILOT_RUNTIME) }
-  if (policy)
+  const policy = resolveLive(process.env, PILOT_RUNTIME)
+  startupPilot = { service: policy ? liveService(policy) : null }
+  if (policy?.production)
+    logger.warn(
+      {
+        event: "usdt_send_production.startup",
+        stage: policy.production.stage,
+        movesMoney: livePilotMovesMoney(policy),
+        killed: policy.killed,
+        acceptance: policy.production.acceptance,
+        pilot: policy.production.pilot
+          ? {
+              id: policy.production.pilot.id,
+              ref: policy.production.pilot.ref,
+              approvalDigest: policy.production.pilot.approvalDigest,
+              expiresAt: policy.production.pilot.expiresAt.toISOString(),
+            }
+          : null,
+      },
+      "usdt-send",
+    )
+  else if (policy)
     logger.warn(
       {
         event: "live_pilot.startup",
@@ -249,21 +320,15 @@ export function usdtSendLiveWorkerFor(
 ):
   | { ok: true; worker: UsdtSendLiveWorker }
   | { ok: false; reason: "off" | "quote_only" | "funded_locked" } {
-  const policy = resolveLivePilot(env, runtime)
+  // Production's worker exists only for its pilot or general stage (and
+  // keeps reconciling while killed); private quotes make no background call.
+  const policy = resolveLive(env, runtime)
   if (!policy) return { ok: false, reason: "off" }
   if (policy.stage === "quote-only") return { ok: false, reason: "quote_only" }
   if (!livePilotMovesMoney(policy)) return { ok: false, reason: "funded_locked" }
   const workerReport = (event: string, data: Record<string, unknown>) =>
-    report(`live_pilot.${event}`, data)
-  const service = usdtLiveSendService({
-    ...livePortsOnce(),
-    chain: liveChain(policy),
-    policy,
-    usdtWalletOf,
-    limit,
-    authorize: authorizeLiveSend,
-    report: workerReport,
-  })
+    report(`${reportPrefix(policy)}.${event}`, data)
+  const service = liveService(policy)
   return {
     ok: true,
     worker: usdtSendLiveWorker({
@@ -281,7 +346,8 @@ export function usdtSendFor(
   env: UsdtSendEnv & LivePilotEnv = process.env,
   runtime: LivePilotRuntime = PILOT_RUNTIME,
 ): UsdtSendPublicService {
-  if ((env.USDT_SEND_MODE ?? "").trim().toLowerCase() === "test-pilot") {
+  if (isLiveMode(env)) {
+    // test-pilot or production: its own resolver, else off (never another mode).
     const pilot =
       env === process.env && runtime === PILOT_RUNTIME
         ? processPilot()
@@ -296,7 +362,7 @@ export function usdtSendFor(
           report,
         })
   }
-  const { mode, simulationAccounts } = resolveUsdtSendMode(env)
+  const { mode, simulationAccounts } = resolveUsdtSendMode(env, runtime)
   const provider =
     mode === "simulated" && simulationAccounts.has(accountId)
       ? simulated

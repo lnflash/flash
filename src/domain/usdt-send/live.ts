@@ -430,6 +430,117 @@ export function singleTestPermitId(t: SingleTestPermitTerms): string {
 }
 
 // ---------------------------------------------------------------------------
+// Production (USDT_SEND_MODE=production; services/usdt-send/production-config.ts).
+//
+// Independent of the TEST gates above: LIVE_EVIDENCE, FUNDED_STAGE_APPROVAL
+// and the single TEST permit are never read for production, and nothing here
+// opens them. Production money movement rests on the executive's acceptance
+// below, scoped to what it covers, plus the verifications the state machine
+// already performs (exact debit and credit read back before any payout, the
+// finalized on-chain credit before COMPLETED, unknown or conflicting evidence
+// held in Checking, never a blind resubmit).
+
+/**
+ * The executive's acceptance, recorded in code (not configuration): a
+ * same-currency USDT invoice paid on IBEX's internal rail debits the payer
+ * exactly the invoice amount with no fee and credits the payee the same,
+ * ONLY where payer and payee are both accounts of this same production Flash
+ * IBEX organization and the collection is internal with an explicit zero fee.
+ * It is what lets the fixed invoice of T bound the customer's debit in
+ * production (the role E3/E6 play for TEST). It proves nothing else: the
+ * debit and credit are still read back exactly, and a non-zero fee or any
+ * other account refuses.
+ */
+export type ProductionAcceptance = Readonly<{
+  scope: "same-org-internal-zero-fee-usdt-invoice"
+  acceptedOn: string
+  ref: string
+}>
+export const PRODUCTION_INVOICE_EXACTNESS_ACCEPTANCE: ProductionAcceptance | null =
+  Object.freeze({
+    scope: "same-org-internal-zero-fee-usdt-invoice",
+    acceptedOn: "2026-12-02",
+    ref: "executive acceptance relayed in the production USDT send work order",
+  })
+
+/** Margin added to IBEX's estimate in production, before one upward cent rounding. */
+export const PRODUCTION_MARGIN_MICRO = 10_000n
+/** IBEX's documented minimum crypto send. */
+export const PRODUCTION_MIN_MICRO = 1_000_000n
+/** General mode: per-account, per-UTC-day gross cap on totals (fees included). */
+export const PRODUCTION_ACCOUNT_DAILY_CAP_MICRO = 5_000_000n
+/** Pilot: exactly 1.00 USDT net to the recipient. */
+export const PRODUCTION_PILOT_AMOUNT_MICRO = 1_000_000n
+/** Pilot: the customer's wallet is never debited more than 1.25 USDT. */
+export const PRODUCTION_PILOT_MAX_TOTAL_MICRO = 1_250_000n
+/** Pilot authorization life, from now to its expiry, at most this long. */
+export const PRODUCTION_PILOT_MAX_TTL_MS = 24 * 60 * 60_000
+/** Clearing reserve that must remain above A, so Flash can absorb a fee overrun. */
+export const PRODUCTION_MIN_CLEARING_RESERVE_MICRO = 1_000_000n
+export const PRODUCTION_MAX_CLEARING_RESERVE_MICRO = 1_000_000_000n
+export const PRODUCTION_PILOT_KIND = "flash-usdt-send-production-pilot:v1"
+
+export type ProductionPilotTerms = {
+  accountId: string
+  walletId: string
+  address: string
+  amountMicro: string
+  /** The pilot's debit ceiling. */
+  maxTotalMicro: string
+  /** An exact total bound at deployment, or "" when only the ceiling binds. */
+  boundTotalMicro: string
+  clearingAccountId: string
+}
+
+/**
+ * The pilot's identity and its one-use key: every term but the expiry and the
+ * reference. Stored as the send's approvalDigest (a unique index), so the
+ * pilot moves money once, across replays, restarts, re-deployments of the
+ * same terms and concurrent approvals.
+ */
+export function productionPilotDigest(t: ProductionPilotTerms): string {
+  return sha256Hex(
+    [
+      PRODUCTION_PILOT_KIND,
+      t.accountId,
+      t.walletId,
+      t.address.toLowerCase(),
+      t.amountMicro,
+      t.maxTotalMicro,
+      t.boundTotalMicro,
+      t.clearingAccountId,
+    ].join("|"),
+  )
+}
+
+/**
+ * General mode: the customer's approval of one exact quote. The quote id
+ * makes it unique per approval; the terms make any later change visible.
+ */
+export function productionQuoteDigest(
+  t: ApprovalTerms & { quoteId: string },
+): string {
+  return sha256Hex(
+    [
+      "flash-usdt-send-production-quote:v1",
+      t.quoteId,
+      t.accountId,
+      t.walletId,
+      t.address.toLowerCase(),
+      t.amountMicro,
+      t.totalMicro,
+      t.clearingAccountId,
+    ].join("|"),
+  )
+}
+
+/** Pilot reservation key: the pilot's lifetime total, not a calendar day. */
+export const productionPilotReserveKey = (digest: string) => `production-pilot:${digest}`
+/** General reservation key: one account, one UTC day. */
+export const productionAccountDayKey = (accountId: string, at: Date) =>
+  `production:${at.toISOString().slice(0, 10)}:${accountId}`
+
+// ---------------------------------------------------------------------------
 // Internal-rail evidence. Field names are the ones flash-counterparty.ts and
 // the PayInvoiceV2 / invoiceFromHash schemas already rely on.
 

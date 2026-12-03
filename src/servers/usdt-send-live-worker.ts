@@ -1,14 +1,16 @@
 /**
- * USDT send live TEST pilot worker. A long-running process of its own, apart
+ * USDT send settlement worker. A long-running process of its own, apart
  * from the API (same convention as pos-usdt-live-worker.ts): leases open live
  * sends and advances them (src/app/usdt-send/live-worker.ts).
  *
  * Does nothing, opens no connection and exits 0 unless the pilot resolves in
  * a stage that can move money (services/usdt-send usdtSendLiveWorkerFor):
- * off, quote-only, a locked funded stage and production stay idle.
+ * off, quote-only and unapproved funded stages stay idle.
  *
  * Run: node lib/servers/usdt-send-live-worker.js  (same config as the API)
  */
+
+import { rmSync, writeFileSync } from "fs"
 
 import { baseLogger } from "@services/logger"
 import { setupMongoConnection } from "@services/mongodb"
@@ -22,6 +24,8 @@ const IDLE_MS = 5_000
 const ERROR_MS = 15_000
 
 export async function runUsdtSendLiveWorker(signal: { stopped: boolean }) {
+  const readyFile = process.env.USDT_SEND_WORKER_READY_FILE
+  if (readyFile) rmSync(readyFile, { force: true })
   const found = usdtSendLiveWorkerFor()
   if (!found.ok) {
     logger.info({ reason: found.reason }, "USDT send live worker is off; idle")
@@ -29,6 +33,7 @@ export async function runUsdtSendLiveWorker(signal: { stopped: boolean }) {
   }
   const mongoose = await setupMongoConnection()
   try {
+    if (readyFile) writeFileSync(readyFile, "ready", { mode: 0o600 })
     logger.info("USDT send live worker started")
     while (!signal.stopped) {
       try {
@@ -42,6 +47,7 @@ export async function runUsdtSendLiveWorker(signal: { stopped: boolean }) {
       }
     }
   } finally {
+    if (readyFile) rmSync(readyFile, { force: true })
     await mongoose.connection.close()
   }
   return 0

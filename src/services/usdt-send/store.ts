@@ -84,6 +84,8 @@ sendSchema.index({ quoteId: 1 }, { unique: true })
 sendSchema.index({ accountId: 1, simulated: 1, createdAt: -1 })
 // Worker: open live sends, least recently checked first.
 sendSchema.index({ simulated: 1, status: 1, checkedAt: 1 })
+// Production pilot: whether a destination already received a live send.
+sendSchema.index({ address: 1, simulated: 1 })
 // One writer can reserve each next simulated debit. Legacy sends lack a
 // sequence but still count in simulatedDebitedMicro.
 sendSchema.index(
@@ -264,6 +266,17 @@ export const mongoLiveUsdtSendStore = (
     async findOpenTransfer(lock) {
       const doc = await UsdtSendRecord.findOne({ "live.openLock": { $eq: lock } }).lean()
       return doc ? toSend(doc as WithId<Send>) : null
+    },
+    // Production pilot: a fresh destination has no live send of any status.
+    async hasSendToAddress(address) {
+      await ensureIndexes()
+      const doc = await UsdtSendRecord.findOne({
+        simulated: false,
+        address: { $eq: address.toLowerCase() },
+      })
+        .select("_id")
+        .lean()
+      return !!doc
     },
     async findSendBySendInfo(sendInfoId) {
       const doc = await UsdtSendRecord.findOne({

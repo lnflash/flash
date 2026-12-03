@@ -165,6 +165,23 @@ export type LiveQuoteTerms = {
   approvalDigest?: string
   /** The single-transfer TEST permit this funded quote was priced under. */
   permitId?: string
+  /**
+   * Set on every quote priced by a production policy, and only there. TEST
+   * policies never move a row that has it; production never moves one that
+   * lacks it.
+   */
+  environment?: "production"
+  /**
+   * Production terms the approval digest was computed from, so the row
+   * verifies itself after the configuration changes.
+   */
+  production?: {
+    stage: "private-quote" | "pilot" | "general"
+    /** Pilot only (productionPilotDigest). */
+    maxTotalMicro?: string
+    boundTotalMicro?: string
+    acceptanceRef?: string
+  }
 }
 
 /** One internal-rail invoice pay: collection or refund. */

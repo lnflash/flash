@@ -1,6 +1,10 @@
 import { generateKeyPairSync, sign } from "crypto"
 
-import { authenticateSupportDelivery } from "@services/usdt-send/support"
+import {
+  authenticateSupportDelivery,
+  productionUsdtSupport,
+  supportStore,
+} from "@services/usdt-send/support"
 import { checkHubSignature } from "@services/ibex/webhook-server/middleware/verify-hub-signature"
 import { roleMayAccess } from "@servers/authorization/admin-permissions"
 
@@ -89,5 +93,57 @@ describe("support settlement evidence", () => {
       expect(roleMayAccess({ kind, field, roles: ["Flash Admin"] })).toBe(false)
       expect(roleMayAccess({ kind, field, roles: [] })).toBe(false)
     }
+  })
+})
+
+describe("production staff desk", () => {
+  const PROD_ENV = {
+    USDT_SEND_MODE: "production",
+    USDT_SEND_PRODUCTION_ENVIRONMENT: "production",
+  }
+  const fakeModel = () => {
+    const queries: Record<string, unknown>[] = []
+    const model = {
+      find: (q: Record<string, unknown>) => {
+        queries.push(q)
+        return { sort: () => ({ limit: () => ({ lean: async () => [] }) }) }
+      },
+      findOne: (q: Record<string, unknown>) => {
+        queries.push(q)
+        return { lean: async () => null }
+      },
+    }
+    return { model: model as never, queries }
+  }
+
+  it("opens only on a production deployment with a production IBEX environment", () => {
+    const { model } = fakeModel()
+    const store = supportStore(model, "production")
+    expect(productionUsdtSupport(PROD_ENV, "production", store)).toMatchObject({
+      list: expect.any(Function),
+      resolve: expect.any(Function),
+    })
+    for (const [env, ibex] of [
+      [PROD_ENV, "sandbox"],
+      [{ ...PROD_ENV, USDT_SEND_MODE: "test-pilot" }, "production"],
+      [{ USDT_SEND_MODE: "production" }, "production"],
+    ] as const)
+      expect(() => productionUsdtSupport(env, ibex, store)).toThrow(
+        "Production USDT support is available on Flash production only.",
+      )
+  })
+
+  it("inspects real production rows only; the TEST desk never sees them", async () => {
+    const { model, queries } = fakeModel()
+    await supportStore(model, "production").list()
+    await supportStore(model, "production").get("00000000-0000-4000-8000-000000000000")
+    await supportStore(model).list()
+    expect(queries[0]).toMatchObject({
+      "simulated": false,
+      "status": "UNCERTAIN",
+      "live.environment": { $eq: "production" },
+    })
+    expect(queries[1]).toMatchObject({ "live.environment": { $eq: "production" } })
+    expect(queries[2]).toMatchObject({ "live.environment": { $ne: "production" } })
   })
 })

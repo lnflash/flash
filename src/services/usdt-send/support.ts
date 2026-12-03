@@ -15,8 +15,17 @@ import { flashEthereumRpc } from "@services/pos-usdt-checkout/ethereum"
 import { ibexLiveUsdtSendPort } from "./ibex-live-adapter"
 import { UsdtSendRecord } from "./store"
 
-export function supportStore(model = UsdtSendRecord): SupportStore {
-  const live = { simulated: false, live: { $type: "object" } }
+export function supportStore(
+  model = UsdtSendRecord,
+  environment: "test" | "production" = "test",
+): SupportStore {
+  // Each desk sees only its own environment's rows.
+  const live = {
+    simulated: false,
+    live: { $type: "object" },
+    "live.environment":
+      environment === "production" ? { $eq: "production" } : { $ne: "production" },
+  }
   return {
     async list(before, receiptId) {
       const query = receiptId
@@ -103,13 +112,7 @@ export function authenticateSupportDelivery(
   }
 }
 
-export function testUsdtSupport(store = supportStore()) {
-  if (
-    process.env.USDT_SEND_LIVE_ENVIRONMENT !== "test" ||
-    process.env.USDT_SEND_MODE !== "test-pilot" ||
-    IbexConfig.environment !== "sandbox"
-  )
-    throw Error("USDT support is available on Flash TEST only.")
+const deskFor = (store: SupportStore) => {
   const rpc = flashEthereumRpc(process.env)
   const { transactionDetails, getCryptoSendTransaction } = ibexLiveUsdtSendPort()
   return usdtSupport({
@@ -122,10 +125,46 @@ export function testUsdtSupport(store = supportStore()) {
   })
 }
 
+export function testUsdtSupport(store = supportStore()) {
+  if (
+    process.env.USDT_SEND_LIVE_ENVIRONMENT !== "test" ||
+    process.env.USDT_SEND_MODE !== "test-pilot" ||
+    IbexConfig.environment !== "sandbox"
+  )
+    throw Error("USDT support is available on Flash TEST only.")
+  return deskFor(store)
+}
+
+/**
+ * Production staff desk: the real production rows only, through the same
+ * protected admin fields (list and the fully verified resolve). Never the
+ * rehearsal collection, never a TEST row. Works while killed: it is
+ * reconciliation, not a new transfer.
+ */
+export function productionUsdtSupport(
+  env: Record<string, string | undefined> = process.env,
+  ibexEnvironment: unknown = IbexConfig.environment,
+  store = supportStore(UsdtSendRecord, "production"),
+) {
+  if (
+    (env.USDT_SEND_MODE ?? "").trim().toLowerCase() !== "production" ||
+    env.USDT_SEND_PRODUCTION_ENVIRONMENT !== "production" ||
+    ibexEnvironment !== "production"
+  )
+    throw Error("Production USDT support is available on Flash production only.")
+  return deskFor(store)
+}
+
 // The public send store and worker never read the rehearsal collection.
 let rehearsalModel: typeof UsdtSendRecord | undefined
 export function supportForStaffDesk(replay = false) {
-  if (!replay) return testUsdtSupport()
+  // Never a TEST replay against a production IBEX environment.
+  if (replay && IbexConfig.environment === "production")
+    throw Error("Replay is available only on TEST.")
+  if (!replay)
+    return (process.env.USDT_SEND_MODE ?? "").trim().toLowerCase() === "production"
+      ? productionUsdtSupport()
+      : testUsdtSupport()
   if (
     process.env.USDT_SEND_LIVE_ENVIRONMENT !== "test" ||
     IbexConfig.environment !== "sandbox"
