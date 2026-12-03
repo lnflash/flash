@@ -417,7 +417,10 @@ type ProductionRow = {
  * its own stored terms; undefined when they do not form one. A pilot row must
  * also stay within its own ceiling and bound total.
  */
-export function productionDigestOf(s: ProductionRow, quoteId: string): string | undefined {
+export function productionDigestOf(
+  s: ProductionRow,
+  quoteId: string,
+): string | undefined {
   const l = s.live
   if (l?.environment !== "production" || !l.production || !l.clearingAccountId) return
   if (l.production.stage === "general")
@@ -450,8 +453,12 @@ export function productionDigestOf(s: ProductionRow, quoteId: string): string | 
 export function storedApprovalMatches(s: Send): boolean {
   const l = s.live
   if (!l?.approvalDigest || !l.clearingAccountId) return false
-  if (l.environment === "production") return productionDigestOf(s, s.quoteId) === l.approvalDigest
-  return liveApprovalDigest({ ...s, clearingAccountId: l.clearingAccountId }) === l.approvalDigest
+  if (l.environment === "production")
+    return productionDigestOf(s, s.quoteId) === l.approvalDigest
+  return (
+    liveApprovalDigest({ ...s, clearingAccountId: l.clearingAccountId }) ===
+    l.approvalDigest
+  )
 }
 
 export function usdtLiveSendService(d: LiveSendDeps) {

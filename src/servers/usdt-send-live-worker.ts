@@ -5,7 +5,10 @@
  *
  * Does nothing, opens no connection and exits 0 unless the pilot resolves in
  * a stage that can move money (services/usdt-send usdtSendLiveWorkerFor):
- * off, quote-only and unapproved funded stages stay idle.
+ * off, quote-only and unapproved funded stages stay idle. Production
+ * (USDT_SEND_MODE=production) runs only for its pilot or general stage with
+ * the recorded executive acceptance, advances only production rows, and keeps
+ * reconciling while killed; private quotes stay idle.
  *
  * Run: node lib/servers/usdt-send-live-worker.js  (same config as the API)
  */

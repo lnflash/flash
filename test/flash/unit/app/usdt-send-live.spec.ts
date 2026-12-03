@@ -3726,12 +3726,7 @@ describe("production pilot: one exact transfer", () => {
     ).toBe("UNAVAILABLE")
     expect((await env.svc.capability("acct-other")).unavailableReason).toBe("DISABLED")
     // A destination that already received a Flash send is not fresh.
-    env.store.sends.set("old", {
-      ...structuredClone([...env.store.sends.values()][0] ?? ({} as Send)),
-      id: "old",
-      simulated: false,
-      address: ADDRESS,
-    } as Send)
+    env.store.sends.set("old", { id: "old", simulated: false, address: ADDRESS } as Send)
     expect(await code(quoteOne(env))).toBe("UNAVAILABLE")
     expect(env.events()).toContain("pilot_destination_not_fresh")
     // A store that cannot tell fails closed.
@@ -3826,8 +3821,10 @@ describe("production: funding evidence, reserve, fees and the kill switch", () =
 
   it("unknown funding evidence stays Checking; never paid twice, never paid out", async () => {
     const env = prodSetup("pilot")
+    // The pay reply is lost and the payer's own debit row cannot be found:
+    // the clearing credit alone never proves the customer's debit.
     env.ibex.ctl.payMode = "lost"
-    env.ibex.ctl.invoiceReadable = false
+    env.ibex.port.findPayerDebit = async () => null
     const s = await env.svc.submit(ACCOUNT, {
       quoteId: (await quoteOne(env)).id,
       idempotencyKey: KEY,
@@ -4057,7 +4054,8 @@ describe("production and TEST rows never cross", () => {
     expect((await t.svc.advance(ACCOUNT, ps.id)).status).toBe("PENDING")
     expect(t.events()).toContain("environment_hold")
     expect(t.ibex.calls.detail).toEqual([])
-    const q2 = await quoteOne(p)
+    // A production-priced quote presented to a TEST deployment.
+    const q2 = { ...structuredClone(q), id: "prod-quote-x" }
     await t.store.insertQuote(q2)
     t.pol.approvedDigests.add(q2.live!.approvalDigest!)
     expect(
@@ -4075,9 +4073,11 @@ describe("production and TEST rows never cross", () => {
     })
     const row = env.store.sends.get(s.id)!
     expect(storedApprovalMatches(row)).toBe(true)
-    expect(storedApprovalMatches({ ...row, totalMicro: "1190000" })).toBe(false)
+    // The pilot digest binds its terms and ceiling (the exact total is the
+    // quote's, checked against IBEX's debit and credit of T).
     expect(storedApprovalMatches({ ...row, address: OTHER_ADDRESS })).toBe(false)
     expect(storedApprovalMatches({ ...row, totalMicro: "1260000" })).toBe(false)
+    expect(storedApprovalMatches({ ...row, walletId: "usdt-wallet-9" })).toBe(false)
     const t = setup()
     const { s: ts } = await approvedSend(t)
     expect(storedApprovalMatches(ts)).toBe(true)
