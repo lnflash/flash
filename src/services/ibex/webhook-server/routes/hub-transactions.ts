@@ -74,25 +74,22 @@ const withinDeadline = <T>(work: Promise<T>, ms: number) =>
  * any credit still pending. Every other delivery is answered at once.
  */
 /**
- * USDT Send live TEST pilot (USDT_SEND_MODE=test-pilot): a signed crypto send
- * (type 10) names the transaction and the send-info Flash created for one
- * quote. The delivery is stored on that send before the answer (503 if
- * storing fails, so IBEX redelivers); the transaction is then read back from
- * IBEX and must be the send's own dispatch before anything changes. Off the
- * pilot, the event is answered 200 and dropped as before. Production USDT
- * Send (USDT_SEND_MODE=production) takes the same path, on the same signed and
- * IP-checked route; its service only ever touches production rows.
+ * USDT Send: a signed crypto send (type 10) names the transaction and the
+ * send-info Flash created for one quote. The delivery is stored on that send
+ * before the answer (503 if storing fails, so IBEX redelivers); the
+ * transaction is then read back from IBEX and must be the send's own dispatch
+ * before anything changes. This does not depend on USDT_SEND_MODE: on
+ * production IBEX a send already financed is still recorded and reconciled
+ * (recovery) after its mode is turned off, while admissions stay closed. A
+ * delivery for no Flash send (any other crypto send in the organization), or
+ * with nothing configured that could hold one, is answered 200 and dropped.
+ * Each service only touches its own environment's rows.
  */
 const usdtSendHubHandler = async (
   body: unknown,
   webhookId: string | undefined,
   res: Response,
 ) => {
-  const mode = (process.env.USDT_SEND_MODE ?? "").trim().toLowerCase()
-  if (mode !== "test-pilot" && mode !== "production") {
-    res.status(200).json({ status: "received" })
-    return
-  }
   const signal = readHubCryptoSendSignal(body)
   if (signal.kind !== "signal") {
     res.status(200).json({ status: "received" })
@@ -131,7 +128,7 @@ const usdtSendHubHandler = async (
 }
 
 const loadUsdtSendPilot = () =>
-  import("@services/usdt-send").then(({ usdtSendLivePilot }) => usdtSendLivePilot())
+  import("@services/usdt-send").then(({ usdtSendHubService }) => usdtSendHubService())
 
 const hubTransactionsHandler = async (req: Request, res: Response) => {
   const body = req.body as {

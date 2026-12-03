@@ -13,8 +13,11 @@ import {
 } from "@domain/usdt-send/live"
 
 import type { ChainVerifier } from "./chain-proof"
-import { storedApprovalMatches } from "./live-send"
-import type { HubSignalInput, LiveIbexPort } from "./live-send"
+import {
+  type HubSignalInput,
+  type LiveIbexPort,
+  storedApprovalMatches,
+} from "./live-send"
 import type { LiveEvidenceEntry, Send } from "./send"
 
 export type ArchivedDelivery = {

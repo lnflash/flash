@@ -1,4 +1,3 @@
-import { usdtSupportResolve } from "./usdt-support"
 import { GT } from "@graphql/index"
 
 import AccountUpdateLevelMutation from "@graphql/admin/root/mutation/account-update-level"
@@ -10,6 +9,8 @@ import AccountReleaseCashoutHoldMutation from "@graphql/admin/root/mutation/acco
 import BusinessUpdateMapInfoMutation from "@graphql/admin/root/mutation/business-update-map-info"
 import CashWalletCutoverUpdateMutation from "@graphql/admin/root/mutation/cash-wallet-cutover-update"
 import CashWalletCutoverRollbackMutation from "@graphql/admin/root/mutation/cash-wallet-cutover-rollback"
+
+import { usdtSupportResolve } from "./usdt-support"
 
 import UserUpdatePhoneMutation from "./root/mutation/user-update-phone"
 import BusinessDeleteMapInfoMutation from "./root/mutation/delete-business-map"

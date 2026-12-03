@@ -21,8 +21,8 @@ export function supportStore(
 ): SupportStore {
   // Each desk sees only its own environment's rows.
   const live = {
-    simulated: false,
-    live: { $type: "object" },
+    "simulated": false,
+    "live": { $type: "object" },
     "live.environment":
       environment === "production" ? { $eq: "production" } : { $ne: "production" },
   }

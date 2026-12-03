@@ -220,3 +220,13 @@ the margin are required; funded also needs the clearing account and float. Ceili
 - Webhook side effects on clearing invoices (F9).
 - Activity mapping of the collect and refund rows (WO-6).
 - Mongo-backed integration tests of `mongoLiveUsdtSendStore`, including the `live.openLock` index.
+
+## Production rollout
+
+Production starts with new sends disabled. The production IBEX identity and the explicit production policy must agree. Start in private quote mode for the named account and verified Ethereum destination. The quote shows the net USDT, fee, gross debit and expiry. A private quote cannot move money.
+
+The pilot permits one 1.00 USDT send. Bind the approved gross total and its digest to the sender, wallet, destination and dedicated clearing account. A ceiling alone is insufficient. If a fresh quote differs from the approved price, obtain a new approval before proceeding.
+
+To enable general admission, reference the completed pilot send and its independently posted receive transaction in the production policy. The service verifies the sender’s own receiving wallet, clearing account, finalized transfer and matching credit. Customer gross debits are capped at 5 USDT per UTC day per account. Flash charges the provider estimate plus 0.01 USDT, rounded upward to a cent, and covers fee overruns.
+
+To pause, disable new admissions or use the production kill switch. Keep the clearing account reference, settlement worker, authenticated webhook and Ethereum observer configured until open sends settle. These continue to record evidence and reconcile existing legs. Recovery-only operation cannot initiate a new debit, payout or refund.

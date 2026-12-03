@@ -28,6 +28,7 @@ import {
   readInvoiceBeforePay,
   readInvoiceState,
   readRecipientFacts,
+  recipientFields,
   RecipientFacts,
   selectDispatchCandidates,
   SendFeeContract,
@@ -178,15 +179,36 @@ export type LivePilotPolicy = {
  *                  (the LivePilotPolicy stage is "quote-only")
  *   pilot          one account, its one USDT wallet, one fresh destination,
  *                  1.00 net, at most 1.25 debited, one transfer ever
- *   general        any eligible customer wallet; per-account daily gross cap
+ *   general        any eligible customer wallet; per-account daily gross cap;
+ *                  admits only once the completed pilot is proven
+ *                  (production-admission.ts)
+ *   recovery       not a deployment stage: the worker's and webhook's
+ *                  read-back of sends already financed through the trusted
+ *                  clearing account, whatever the configured mode
+ *                  (resolveProductionRecovery). Admits and starts nothing.
  * The stage comes from configuration only; nothing escalates it.
  */
 export type ProductionPolicy = Readonly<{
-  stage: "private-quote" | "pilot" | "general"
+  stage: "private-quote" | "pilot" | "general" | "recovery"
   acceptance: ProductionAcceptance | null
   /** Pilot stage only. */
   pilot?: ProductionPilot
+  /** General only: which durable rows prove the pilot. Absent: nothing admitted. */
+  pilotEvidence?: PilotEvidence
   accountDailyCapMicro: bigint
+}>
+
+/**
+ * The completed production pilot general admission rests on: the send row
+ * (explicit identity) and the independent receive credit of its payout.
+ */
+export type PilotEvidence = Readonly<{
+  accountId: string
+  sendId: string
+  /** The pilot sender's own USDT wallet, independently credited by the payout. */
+  receiveWalletId: string
+  /** That account's posted crypto receive of the payout. */
+  receiveTransactionId: string
 }>
 
 export type ProductionPilot = Readonly<{
@@ -197,8 +219,8 @@ export type ProductionPilot = Readonly<{
   address: string
   amountMicro: bigint
   maxTotalMicro: bigint
-  /** An exact total bound at deployment (after a private quote), if any. */
-  boundTotalMicro?: bigint
+  /** The exact total bound at deployment (after a private quote). Required. */
+  boundTotalMicro: bigint
   clearingAccountId: string
   /** productionPilotDigest of the terms: the one-use key. */
   approvalDigest: string
@@ -335,6 +357,13 @@ export type LiveSendDeps = {
    * production policy: nothing is quoted.
    */
   eligibleWallet?(accountId: string, walletId: string): Promise<boolean>
+  /**
+   * Production pilot and general: whether this deployment may admit a new
+   * funded quote or submit now (productionAdmitted). Absent, false or
+   * throwing: nothing is admitted. Never consulted by reads, the worker or
+   * webhooks.
+   */
+  productionAdmission?: () => Promise<boolean>
   now?: () => Date
   newId?: () => string
   report?: (event: string, data: Record<string, unknown>) => void
@@ -403,6 +432,16 @@ export const livePilotMovesMoney = (p: LivePilotPolicy) =>
         p.clearingAccountId === p.permit.clearingAccountId &&
         p.clearingFloatMinMicro !== undefined)
 
+/**
+ * Whether this policy reconciles sends in the background (worker, chain
+ * verifier, webhook read-back). TEST: only while it moves money. Production:
+ * also with no payment authority at all, as long as it names the trusted
+ * clearing account; such a policy only reads back and settles legs already
+ * started (see readCovers/payCovers in usdtLiveSendService).
+ */
+export const liveReconciles = (p: LivePilotPolicy) =>
+  livePilotMovesMoney(p) || (!!p.production && !!p.clearingAccountId)
+
 type ProductionRow = {
   accountId: string
   walletId: string
@@ -415,7 +454,7 @@ type ProductionRow = {
 /**
  * The approval digest a production quote or send must carry, recomputed from
  * its own stored terms; undefined when they do not form one. A pilot row must
- * also stay within its own ceiling and bound total.
+ * carry its bound total, be exactly it, and stay within its ceiling.
  */
 export function productionDigestOf(
   s: ProductionRow,
@@ -434,10 +473,9 @@ export function productionDigestOf(
       clearingAccountId: l.clearingAccountId,
     })
   if (l.production.stage !== "pilot" || !l.production.maxTotalMicro) return
-  const total = BigInt(s.totalMicro)
-  const bound = l.production.boundTotalMicro ?? ""
-  if (total > BigInt(l.production.maxTotalMicro)) return
-  if (bound !== "" && bound !== s.totalMicro) return
+  const bound = l.production.boundTotalMicro
+  if (!bound || bound !== s.totalMicro) return
+  if (BigInt(s.totalMicro) > BigInt(l.production.maxTotalMicro)) return
   return productionPilotDigest({
     accountId: s.accountId,
     walletId: s.walletId,
@@ -472,7 +510,8 @@ export function usdtLiveSendService(d: LiveSendDeps) {
   const { store, ibex, policy: p } = d
   const funded = () => liveFundedOpen(p)
   // Single-transfer permit: used only while the broad gates are closed.
-  const permit = !p.production && !funded() && livePilotMovesMoney(p) ? p.permit : undefined
+  const permit =
+    !p.production && !funded() && livePilotMovesMoney(p) ? p.permit : undefined
 
   // --- production (p.production; independent of every TEST gate) ----------
   const prod = p.production
@@ -541,6 +580,35 @@ export function usdtLiveSendService(d: LiveSendDeps) {
     prod
       ? productionCoversSend(s)
       : s.live?.environment !== "production" && (funded() || permitCoversSend(s))
+  /**
+   * Payment authority: this policy may start new money movement for the send
+   * (its payout, a refund mint or pay). Never while killed, never under a
+   * recovery-only policy.
+   */
+  const payCovers = (s: Send) => !p.killed && fundedFor(s)
+  /**
+   * Read-back authority: this policy may read the provider for the send and
+   * record outcomes of legs already started (and close a collection that
+   * never started). Production: any self-consistent production row financed
+   * through the trusted clearing account, whatever the stage, admission,
+   * expiry or kill switch. TEST: unchanged, as funded.
+   */
+  const readCovers = (s: Send) =>
+    prod
+      ? !!p.clearingAccountId &&
+        s.live?.environment === "production" &&
+        s.live.clearingAccountId === p.clearingAccountId &&
+        storedApprovalMatches(s)
+      : fundedFor(s)
+  /** Production pilot/general admission now (never for reads or recovery). */
+  const admitted = async () => {
+    if (!d.productionAdmission) return false
+    try {
+      return (await d.productionAdmission()) === true
+    } catch {
+      return false
+    }
+  }
   /** The clearing account, for money paths only (funded() holds there). */
   const clearingId = (): string => {
     if (!p.clearingAccountId) throw new UsdtSendError("UNAVAILABLE")
@@ -592,6 +660,12 @@ export function usdtLiveSendService(d: LiveSendDeps) {
       return { ok: false as const, reason: "DISABLED" as const }
     if (prod && !(d.eligibleWallet && (await d.eligibleWallet(accountId, walletId))))
       return { ok: false as const, reason: "DISABLED" as const }
+    // A funded production stage admits only on verified evidence (general:
+    // the proven pilot; both: a clearing account that is no customer wallet).
+    if (prodOpen && !(await admitted())) {
+      report("production_not_admitted", { stage: prod?.stage })
+      return { ok: false as const, reason: "DISABLED" as const }
+    }
     return { ok: true as const, walletId }
   }
 
@@ -624,11 +698,12 @@ export function usdtLiveSendService(d: LiveSendDeps) {
       walletId: ctx.walletId,
       minAmount: formatUsdtMicro(p.minMicro),
       maxAmount: formatUsdtMicro(p.maxTotalMicro),
-      unavailableReason: funded() || permitLive() || productionLive()
-        ? null
-        : p.stage === "quote-only"
-          ? "QUOTE_ONLY"
-          : "PROVIDER_CONTRACT_UNVERIFIED",
+      unavailableReason:
+        funded() || permitLive() || productionLive()
+          ? null
+          : p.stage === "quote-only"
+            ? "QUOTE_ONLY"
+            : "PROVIDER_CONTRACT_UNVERIFIED",
     }
   }
 
@@ -718,12 +793,9 @@ export function usdtLiveSendService(d: LiveSendDeps) {
         })
       fail("ABOVE_MAXIMUM")
     }
-    if (
-      pilot?.boundTotalMicro !== undefined &&
-      price.totalMicro !== pilot.boundTotalMicro
-    ) {
-      // A total bound at deployment: only a fresh quote on exactly those
-      // terms can be approved. The fee moved; nothing is offered.
+    if (pilot && price.totalMicro !== pilot.boundTotalMicro) {
+      // The pilot's total is bound at deployment: only a fresh quote on
+      // exactly those terms can be approved. The fee moved; nothing is offered.
       report("pilot_terms_refused", {
         pilotId: pilot.id,
         term: "total",
@@ -775,13 +847,11 @@ export function usdtLiveSendService(d: LiveSendDeps) {
     if (prod) {
       live.environment = "production"
       live.production = {
-        stage: isFunded ? prod.stage : "private-quote",
+        stage: pilot ? "pilot" : general ? "general" : "private-quote",
         ...(pilot
           ? {
               maxTotalMicro: pilot.maxTotalMicro.toString(),
-              ...(pilot.boundTotalMicro !== undefined
-                ? { boundTotalMicro: pilot.boundTotalMicro.toString() }
-                : {}),
+              boundTotalMicro: pilot.boundTotalMicro.toString(),
             }
           : {}),
         ...(isFunded && prod.acceptance ? { acceptanceRef: prod.acceptance.ref } : {}),
@@ -800,7 +870,10 @@ export function usdtLiveSendService(d: LiveSendDeps) {
       live.approvalDigest = prod
         ? productionDigestOf(terms, id)
         : liveApprovalDigest({ ...terms, clearingAccountId: live.clearingAccountId })
-      if (prod && (!live.approvalDigest || (pilot && live.approvalDigest !== pilot.approvalDigest))) {
+      if (
+        prod &&
+        (!live.approvalDigest || (pilot && live.approvalDigest !== pilot.approvalDigest))
+      ) {
         report("pilot_terms_refused", { quoteId: id, term: "digest" })
         fail("UNAVAILABLE")
       }
@@ -904,8 +977,8 @@ export function usdtLiveSendService(d: LiveSendDeps) {
             quote.address !== pilot.address ||
             BigInt(quote.amountMicro) !== pilot.amountMicro ||
             BigInt(quote.totalMicro) > pilot.maxTotalMicro ||
-            (pilot.boundTotalMicro !== undefined &&
-              BigInt(quote.totalMicro) !== pilot.boundTotalMicro)))
+            BigInt(quote.totalMicro) !== pilot.boundTotalMicro ||
+            live.production?.boundTotalMicro !== pilot.boundTotalMicro.toString()))
       ) {
         report("pilot_terms_refused", { quoteId: quote.id, stage: prod.stage })
         return replayOrRefuse("UNAVAILABLE")
@@ -997,10 +1070,11 @@ export function usdtLiveSendService(d: LiveSendDeps) {
     }
     // Reserved before the insert, so a cap is never enforced after a debit.
     // A refused duplicate leaves its reservation in place (conservative).
-    // Production: the pilot's lifetime ceiling, or the account's UTC-day
-    // gross cap (fees included); TEST: the pilot-wide day.
+    // Production: the pilot's lifetime total (its one bound T: room for
+    // exactly one authorization), or the account's UTC-day gross cap (fees
+    // included); TEST: the pilot-wide day.
     const [reserveKey, reserveCap] = pilot
-      ? [productionPilotReserveKey(pilot.approvalDigest), pilot.maxTotalMicro]
+      ? [productionPilotReserveKey(pilot.approvalDigest), pilot.boundTotalMicro]
       : prod
         ? [productionAccountDayKey(accountId, now()), prod.accountDailyCapMicro]
         : [now().toISOString().slice(0, 10), p.dailyMaxMicro]
@@ -1133,6 +1207,8 @@ export function usdtLiveSendService(d: LiveSendDeps) {
   /** Only the request that inserted the send calls this. */
   async function startCollect(record: Send): Promise<Send> {
     let send = record
+    if (prod && (!productionLive() || !payCovers(send)))
+      return notStarted(send, "production_closed")
     const clearing = clearingId()
     const total = BigInt(send.totalMicro)
     let minted: Awaited<ReturnType<LiveIbexPort["mintInvoice"]>>
@@ -1176,7 +1252,7 @@ export function usdtLiveSendService(d: LiveSendDeps) {
     // only before it expires. Production: only a send this policy covers,
     // while production is open and not killed.
     if (prod) {
-      if (!(productionLive() && productionCoversSend(send)))
+      if (!productionLive() || !payCovers(send))
         return notStarted(send, "production_closed")
     } else if (!funded() && !(permitLive() && permitCoversSend(send)))
       return notStarted(send, "permit_expired")
@@ -1342,7 +1418,7 @@ export function usdtLiveSendService(d: LiveSendDeps) {
 
   async function dispatch(send: Send): Promise<Send> {
     if (send.status !== "COLLECTED" || !send.live) return send
-    if (p.killed || !fundedFor(send)) {
+    if (!payCovers(send)) {
       report("dispatch_held", { sendId: send.id, killed: p.killed })
       return send
     }
@@ -1506,7 +1582,7 @@ export function usdtLiveSendService(d: LiveSendDeps) {
               "live.followUp": `completion_unproven:${reason}`,
             },
             evidence,
-          )) ?? (await reload(send))
+          )) ?? reload(send)
         )
       }
       if (!proof.ok) return unproven(proof.reason)
@@ -1777,9 +1853,9 @@ export function usdtLiveSendService(d: LiveSendDeps) {
     if (send.status !== "REFUNDING") return send
     const clearing = clearingId()
     // Killed: a refund already paid is still settled from reads; nothing new
-    // is minted or paid until the switch is cleared. Nothing new without a
-    // funded policy either.
-    if ((p.killed || !fundedFor(send)) && !send.live?.refund?.payStartedAt) {
+    // is minted or paid until the switch is cleared. Nothing new without
+    // payment authority either (recovery only reads).
+    if (!payCovers(send) && !send.live?.refund?.payStartedAt) {
       report("refund_held", { sendId: send.id })
       return send
     }
@@ -1854,6 +1930,11 @@ export function usdtLiveSendService(d: LiveSendDeps) {
       graceMs: INVOICE_GRACE_MS,
     })
     if (state.state === "expired_unpaid") {
+      // A replacement is a new refund: only with payment authority.
+      if (!payCovers(send)) {
+        report("refund_held", { sendId: send.id })
+        return send
+      }
       if (leg.attempt >= MAX_REFUND_ATTEMPTS || depth > 0) {
         report("refund_stalled", { sendId: send.id, attempt: leg.attempt })
         return flag(send, "refund_stalled", ["REFUNDING"])
@@ -1899,10 +1980,11 @@ export function usdtLiveSendService(d: LiveSendDeps) {
   }
 
   /**
-   * Automated progress needs the current policy able to fund and the send's
-   * own stored clearing account to be the current one. A missing or replaced
+   * Automated progress needs read-back authority for the send and its own
+   * stored clearing account to be the current one. A missing or replaced
    * clearing account holds the send for reconciliation: no provider call, and
-   * never a draw from another wallet. Null when the send may proceed.
+   * never a draw from another wallet. Null when the send may proceed; each
+   * money-starting step then checks payment authority on its own.
    */
   async function clearingHold(send: Send): Promise<Send | null> {
     const stored = send.live?.clearingAccountId
@@ -1910,7 +1992,7 @@ export function usdtLiveSendService(d: LiveSendDeps) {
       report("clearing_mismatch", { sendId: send.id })
       return flag(send, "clearing_mismatch")
     }
-    if (!fundedFor(send)) {
+    if (!readCovers(send)) {
       // Under a permit, any row but the permitted send stays where it is.
       report(
         permit ? "permit_scope_hold" : prod ? "production_scope_hold" : "progress_held",
@@ -2098,7 +2180,7 @@ export function usdtLiveSendService(d: LiveSendDeps) {
         await flag(send, `recipient_conflict:${merged.reason}`)
         return "refused"
       }
-      const { ok: _ok, ...recipient } = merged
+      const recipient = recipientFields(merged)
       send =
         (await cas(
           send.id,

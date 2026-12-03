@@ -64,7 +64,8 @@ const must = (condition: unknown, reason: string) => {
 }
 
 export function ethereumRecipientVerifier(rpc: Rpc): ChainVerifier {
-  const block = async (tag: string) => record(await rpc("eth_getBlockByNumber", [tag, false]))
+  const block = async (tag: string) =>
+    record(await rpc("eth_getBlockByNumber", [tag, false]))
 
   async function onMainnet() {
     must((await rpc("eth_chainId", [])) === "0x1", "network")
@@ -89,7 +90,10 @@ export function ethereumRecipientVerifier(rpc: Rpc): ChainVerifier {
       must(lower(receipt!.transactionHash) === tx, "receipt_hash")
       const height = lower(receipt!.blockNumber)
       const blockHash = lower(receipt!.blockHash)
-      must(height && QUANTITY.test(height) && blockHash && HASH.test(blockHash), "receipt_block")
+      must(
+        height && QUANTITY.test(height) && blockHash && HASH.test(blockHash),
+        "receipt_block",
+      )
 
       // Finalized first: once the height is final, the block read next cannot move.
       const finalized = lower((await block("finalized"))?.number)
@@ -109,7 +113,8 @@ export function ethereumRecipientVerifier(rpc: Rpc): ChainVerifier {
       for (const raw of logs) {
         const log = record(raw)
         const topics = Array.isArray(log?.topics) ? log!.topics.map(lower) : []
-        if (lower(log?.address) !== USDT_CONTRACT || topics[0] !== TRANSFER_TOPIC) continue
+        if (lower(log?.address) !== USDT_CONTRACT || topics[0] !== TRANSFER_TOPIC)
+          continue
         must(
           topics.length === 3 && topics.slice(1).every((t) => t && ADDRESS_TOPIC.test(t)),
           "log_topics",
@@ -134,7 +139,12 @@ export function ethereumRecipientVerifier(rpc: Rpc): ChainVerifier {
       }
       must(matched > 0, "no_transfer")
       must(net === amountMicro, "amount_mismatch")
-      return { ok: true, blockNumber: height!, blockHash: blockHash!, finalized: finalized! }
+      return {
+        ok: true,
+        blockNumber: height!,
+        blockHash: blockHash!,
+        finalized: finalized!,
+      }
     } catch (error) {
       return {
         ok: false,

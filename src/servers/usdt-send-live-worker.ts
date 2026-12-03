@@ -3,12 +3,13 @@
  * from the API (same convention as pos-usdt-live-worker.ts): leases open live
  * sends and advances them (src/app/usdt-send/live-worker.ts).
  *
- * Does nothing, opens no connection and exits 0 unless the pilot resolves in
- * a stage that can move money (services/usdt-send usdtSendLiveWorkerFor):
- * off, quote-only and unapproved funded stages stay idle. Production
- * (USDT_SEND_MODE=production) runs only for its pilot or general stage with
- * the recorded executive acceptance, advances only production rows, and keeps
- * reconciling while killed; private quotes stay idle.
+ * Does nothing, opens no connection and exits 0 unless a policy reconciles
+ * (services/usdt-send usdtSendLiveWorkerFor). TEST: only a stage that can move
+ * money. Production IBEX: whatever USDT_SEND_MODE and stage say, as long as
+ * USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID names the trusted clearing
+ * account; it advances only production rows, and without payment authority
+ * (off, private quotes, killed, expired, unaccepted) it only reads back and
+ * settles legs already started: no new debit, payout or refund.
  *
  * Run: node lib/servers/usdt-send-live-worker.js  (same config as the API)
  */

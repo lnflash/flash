@@ -91,7 +91,11 @@ export const RateLimitConfig: { [key: string]: RateLimitConfig } = {
   },
   usdtSendSubmitPerAccount: {
     key: RateLimitPrefix.usdtSendSubmitPerAccount,
-    limits: { points: 10, duration: toSeconds(60 * 60), blockDuration: toSeconds(60 * 10) },
+    limits: {
+      points: 10,
+      duration: toSeconds(60 * 60),
+      blockDuration: toSeconds(60 * 10),
+    },
     error: RateLimiterExceededError,
   },
   usernameSearch: {

@@ -487,7 +487,10 @@ export type ProductionPilotTerms = {
   amountMicro: string
   /** The pilot's debit ceiling. */
   maxTotalMicro: string
-  /** An exact total bound at deployment, or "" when only the ceiling binds. */
+  /**
+   * The exact total bound at deployment (after a private quote). Always set:
+   * the parser and productionDigestOf refuse an empty or unbound total.
+   */
   boundTotalMicro: string
   clearingAccountId: string
 }
@@ -517,9 +520,7 @@ export function productionPilotDigest(t: ProductionPilotTerms): string {
  * General mode: the customer's approval of one exact quote. The quote id
  * makes it unique per approval; the terms make any later change visible.
  */
-export function productionQuoteDigest(
-  t: ApprovalTerms & { quoteId: string },
-): string {
+export function productionQuoteDigest(t: ApprovalTerms & { quoteId: string }): string {
   return sha256Hex(
     [
       "flash-usdt-send-production-quote:v1",
@@ -630,6 +631,30 @@ export function readInternalCredit(
   )
     return { ok: false, reason: "hash" }
   if (stateIdOf(inv) !== SETTLED_STATE) return { ok: false, reason: "unsettled" }
+  return { ok: true, transactionId: expect.transactionId }
+}
+
+/** IBEX's crypto receive transaction type (an on-chain credit to an account). */
+export const IBEX_CRYPTO_RECEIVE_TYPE = 9
+
+/**
+ * A posted on-chain receive credit (transaction details by its id): this id,
+ * the expected receiving account, crypto receive, USDT, exactly the amount,
+ * status completed. The chain hash is read separately (transaction network id).
+ */
+export function readCryptoReceiveCredit(
+  tx: unknown,
+  expect: { transactionId: string; accountId: string; amountMicro: bigint },
+): Read<{ transactionId: string }> {
+  if (!isRecord(tx)) return { ok: false, reason: "shape" }
+  if (tx.id !== expect.transactionId) return { ok: false, reason: "id" }
+  if (tx.accountId !== expect.accountId) return { ok: false, reason: "account" }
+  if (tx.transactionTypeId !== IBEX_CRYPTO_RECEIVE_TYPE)
+    return { ok: false, reason: "type" }
+  if (currencyOf(tx) !== USDT_CURRENCY_ID) return { ok: false, reason: "currency" }
+  if (exactUsdtMicro(tx.amount) !== expect.amountMicro)
+    return { ok: false, reason: "amount" }
+  if (tx.status !== "completed") return { ok: false, reason: "unposted" }
   return { ok: true, transactionId: expect.transactionId }
 }
 
@@ -744,7 +769,7 @@ export function identifyDispatch(
   | { kind: "conflict"; reason: string } {
   const facts = readRecipientFacts(tx)
   if (!facts.ok) return { kind: "conflict", reason: facts.reason }
-  const { ok: _ok, ...named } = facts
+  const named = recipientFields(facts)
   if (named.sendInfoId === undefined)
     return { kind: "unidentified", reason: "no_send_info" }
   if (named.sendInfoId !== expect.sendInfoId) return { kind: "other" }
@@ -790,6 +815,18 @@ export type RecipientFacts = {
 }
 
 /** Recipient facts named by a transaction body; conflicting copies refuse. */
+export function recipientFields({
+  sendInfoId,
+  address,
+  networkTransactionId,
+}: RecipientFacts): RecipientFacts {
+  return {
+    ...(sendInfoId !== undefined ? { sendInfoId } : {}),
+    ...(address !== undefined ? { address } : {}),
+    ...(networkTransactionId !== undefined ? { networkTransactionId } : {}),
+  }
+}
+
 export function readRecipientFacts(tx: unknown): Read<RecipientFacts> {
   if (!isRecord(tx)) return { ok: false, reason: "shape" }
   const sendInfo = isRecord(tx.sendInfo) ? tx.sendInfo : undefined
@@ -891,6 +928,6 @@ export function readHubCryptoSendSignal(body: unknown): HubSendSignal {
   const facts =
     top.ok && inner.ok ? mergeRecipientFacts(top, inner) : top.ok ? inner : top
   if (!facts.ok) return { kind: "reject", reason: facts.reason }
-  const { ok: _ok, ...named } = facts
+  const named = recipientFields(facts)
   return { kind: "signal", transactionId: tx.id, sendInfoId, facts: named }
 }

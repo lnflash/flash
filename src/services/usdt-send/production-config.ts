@@ -1,4 +1,8 @@
-import type { LivePilotPolicy, ProductionPilot } from "@app/usdt-send/live-send"
+import type {
+  LivePilotPolicy,
+  PilotEvidence,
+  ProductionPilot,
+} from "@app/usdt-send/live-send"
 import { parseEthereumAddress, parseUsdtMicro } from "@domain/usdt-send"
 import {
   isWholeCents,
@@ -55,14 +59,24 @@ import type { LivePilotEnv, LivePilotRuntime } from "./live-config"
  *       amount             "1.00"   net to the recipient
  *       maxTotal           ceiling on the customer's debit, whole cents, above
  *                          amount, at most "1.25"
- *       total              "" (the customer approves whatever exact total the
- *                          fresh quote shows, up to maxTotal) or an exact total
- *                          bound after a private quote (whole cents, above
- *                          amount, at most maxTotal; only a fresh quote on
- *                          exactly that total can be approved)
+ *       total              required: the exact total the owner approved after a
+ *                          private quote showed it (whole cents, above amount,
+ *                          at most maxTotal). Only a fresh quote on exactly
+ *                          that total can be approved; empty refuses.
  *       approvalDigest     productionPilotDigest of those terms
  *       expiresAt          UTC "YYYY-MM-DDTHH:MM[:SS]Z", at most 24 h ahead
  *       ref                the owner's go, for the record
+ *   general only (refused in any other stage):
+ *     USDT_SEND_PRODUCTION_PILOT_EVIDENCE      one JSON object, exactly these keys:
+ *       accountId, sendId                      the completed production pilot row
+ *       receiveWalletId, receiveTransactionId  its payout's posted receive credit
+ *     General admits nothing until production-admission.ts proves it from the
+ *     store and IBEX; missing or malformed, general resolves (reads continue)
+ *     but admits nothing.
+ *
+ * Recovery (resolveProductionRecovery): on production IBEX, whatever
+ * USDT_SEND_MODE says, USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID names the
+ * trusted clearing account the worker and webhooks read back through.
  *
  * Fixed in code, not configuration: margin 0.01 on IBEX's estimate (one
  * upward rounding to whole cents), minimum 1.00, general per-account daily
@@ -148,12 +162,10 @@ export function parseProductionPilot(
     maxTotal > PRODUCTION_PILOT_MAX_TOTAL_MICRO
   )
     return null
-  let bound: bigint | undefined
-  if (t.total !== "") {
-    bound = parseUsdtMicro(t.total)
-    if (bound === undefined || !isWholeCents(bound) || bound <= amount || bound > maxTotal)
-      return null
-  }
+  // The exact total is always bound: one authorization, one known debit.
+  const bound = parseUsdtMicro(t.total)
+  if (bound === undefined || !isWholeCents(bound) || bound <= amount || bound > maxTotal)
+    return null
   if (!UTC.test(t.expiresAt)) return null
   const expiresAt = new Date(t.expiresAt)
   if (Number.isNaN(expiresAt.getTime())) return null
@@ -164,7 +176,7 @@ export function parseProductionPilot(
     address,
     amountMicro: amount.toString(),
     maxTotalMicro: maxTotal.toString(),
-    boundTotalMicro: bound === undefined ? "" : bound.toString(),
+    boundTotalMicro: bound.toString(),
     clearingAccountId: t.clearingAccountId,
   }
   if (!DIGEST.test(t.approvalDigest) || productionPilotDigest(terms) !== t.approvalDigest)
@@ -179,11 +191,81 @@ export function parseProductionPilot(
     address,
     amountMicro: amount,
     maxTotalMicro: maxTotal,
-    ...(bound !== undefined ? { boundTotalMicro: bound } : {}),
+    boundTotalMicro: bound,
     clearingAccountId: t.clearingAccountId,
     approvalDigest: t.approvalDigest,
     expiresAt,
   })
+}
+
+const EVIDENCE_KEYS = ["accountId", "receiveTransactionId", "receiveWalletId", "sendId"]
+
+/**
+ * USDT_SEND_PRODUCTION_PILOT_EVIDENCE, read strictly: which rows to check, not
+ * whether they hold (production-admission.ts). undefined unless exactly valid.
+ */
+export function parsePilotEvidence(raw: string | undefined): PilotEvidence | undefined {
+  if (!set(raw)) return undefined
+  let v: unknown
+  try {
+    v = JSON.parse(raw as string)
+  } catch {
+    return undefined
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  if (JSON.stringify(Object.keys(o).sort()) !== JSON.stringify(EVIDENCE_KEYS)) return
+  if (
+    !EVIDENCE_KEYS.every(
+      (k) => typeof o[k] === "string" && PROVIDER_ID.test(o[k] as string),
+    )
+  )
+    return undefined
+  const t = o as Record<string, string>
+  return Object.freeze({
+    accountId: t.accountId,
+    sendId: t.sendId,
+    receiveWalletId: t.receiveWalletId,
+    receiveTransactionId: t.receiveTransactionId,
+  })
+}
+
+/**
+ * Recovery only, for the worker and signed webhooks: on production IBEX,
+ * whatever USDT_SEND_MODE and stage say (off, private quotes, a broken or
+ * changed configuration), production rows already financed through the
+ * trusted clearing account (USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID) are read
+ * back and their started legs settled. It admits nothing (killed, no scope)
+ * and has no payment authority, so no debit, payout or refund starts. Without
+ * a valid clearing account it can only record webhook deliveries. Null off
+ * production IBEX: TEST rows are never touched here.
+ */
+export function resolveProductionRecovery(
+  env: LivePilotEnv,
+  runtime: LivePilotRuntime,
+): LivePilotPolicy | null {
+  if (runtime.ibexEnvironment !== "production") return null
+  const raw = (env.USDT_SEND_PRODUCTION_CLEARING_ACCOUNT_ID ?? "").trim()
+  return {
+    stage: "quote-only",
+    evidence: LIVE_EVIDENCE,
+    fundedApproval: null,
+    ...(PROVIDER_ID.test(raw) ? { clearingAccountId: raw } : {}),
+    marginMicro: PRODUCTION_MARGIN_MICRO,
+    minMicro: PRODUCTION_MIN_MICRO,
+    maxTotalMicro: 0n,
+    dailyMaxMicro: 0n,
+    accounts: new Set<string>(),
+    wallets: new Set<string>(),
+    destinations: new Set<string>(),
+    approvedDigests: new Set<string>(),
+    killed: true,
+    production: Object.freeze({
+      stage: "recovery",
+      acceptance: null,
+      accountDailyCapMicro: 0n,
+    }),
+  }
 }
 
 export function resolveProductionUsdtSend(
@@ -205,6 +287,9 @@ export function resolveProductionUsdtSend(
   const quoteAccounts = list(env.USDT_SEND_PRODUCTION_QUOTE_ACCOUNTS)
   const rawQuoteDestinations = list(env.USDT_SEND_PRODUCTION_QUOTE_DESTINATIONS)
   const pilotRaw = env.USDT_SEND_PRODUCTION_PILOT
+  const evidenceRaw = env.USDT_SEND_PRODUCTION_PILOT_EVIDENCE
+  // Pilot evidence belongs to general only.
+  if (stage !== "general" && set(evidenceRaw)) return null
 
   const base = {
     evidence: LIVE_EVIDENCE,
@@ -257,6 +342,7 @@ export function resolveProductionUsdtSend(
 
   if (stage === "general") {
     if (set(pilotRaw)) return null
+    const pilotEvidence = parsePilotEvidence(evidenceRaw)
     return {
       ...base,
       stage: "funded",
@@ -270,6 +356,7 @@ export function resolveProductionUsdtSend(
       production: Object.freeze({
         stage,
         acceptance,
+        ...(pilotEvidence ? { pilotEvidence } : {}),
         accountDailyCapMicro: PRODUCTION_ACCOUNT_DAILY_CAP_MICRO,
       }),
     }

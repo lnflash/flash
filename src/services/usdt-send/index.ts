@@ -6,11 +6,14 @@ import {
   liveFundedOpen,
   LivePilotPolicy,
   livePilotMovesMoney,
+  liveReconciles,
   LiveSendStore,
+  productionMovesMoney,
   usdtLiveSendService,
   UsdtLiveSendService,
 } from "@app/usdt-send/live-send"
 import { usdtSendLiveWorker, UsdtSendLiveWorker } from "@app/usdt-send/live-worker"
+import { productionAdmitted } from "@app/usdt-send/production-admission"
 import {
   Capability,
   UsdtSendError,
@@ -21,6 +24,7 @@ import {
 import { IbexConfig } from "@config"
 import { AccountStatus } from "@domain/accounts"
 import {
+  CouldNotFindWalletFromIdError,
   IntraledgerLimitsExceededError,
   WithdrawalLimitsExceededError,
 } from "@domain/errors"
@@ -42,7 +46,7 @@ import { consumeLimiter } from "@services/rate-limit"
 import { ibexLiveUsdtSendPort } from "./ibex-live-adapter"
 import { ibexUsdtSendProvider } from "./ibex-provider"
 import { LivePilotEnv, LivePilotRuntime, resolveLivePilot } from "./live-config"
-import { resolveProductionUsdtSend } from "./production-config"
+import { resolveProductionRecovery, resolveProductionUsdtSend } from "./production-config"
 import { simulatedUsdtSendProvider } from "./simulated-provider"
 import {
   mongoLiveUsdtSendStore,
@@ -227,12 +231,38 @@ const reportPrefix = (policy: LivePilotPolicy) =>
 
 /**
  * The recipient check before COMPLETED, on the POS observer's configured RPC.
- * Only a pilot that can move money gets one; unset, nothing completes.
+ * Only a policy that reconciles gets one (recovery included); unset, nothing
+ * completes.
  */
 const liveChain = (policy: LivePilotPolicy) => {
-  if (!livePilotMovesMoney(policy)) return undefined
+  if (!liveReconciles(policy)) return undefined
   const rpc = flashEthereumRpc(process.env)
   return rpc ? ethereumRecipientVerifier(rpc) : undefined
+}
+
+/** A Flash customer wallet is never the production clearing account. */
+async function isCustomerWallet(id: string): Promise<boolean> {
+  const found = await WalletsRepository().findById(id as WalletId)
+  if (found instanceof CouldNotFindWalletFromIdError) return false
+  if (found instanceof Error) throw found
+  return true
+}
+
+async function transactionNetworkId(id: string): Promise<string | undefined> {
+  const found = await Ibex.getTransactionNetworkId(id)
+  if (found instanceof IbexError) throw found
+  return found
+}
+
+/** Production pilot/general admission, read afresh on every admission. */
+const admissionFor = (policy: LivePilotPolicy) => () => {
+  const { store, ibex } = livePortsOnce()
+  return productionAdmitted(policy, {
+    getSend: (accountId, id) => store.getSend(accountId, id),
+    transactionDetails: (id) => ibex.transactionDetails(id),
+    transactionNetworkId,
+    isCustomerWallet,
+  })
 }
 
 const liveService = (policy: LivePilotPolicy) =>
@@ -244,8 +274,24 @@ const liveService = (policy: LivePilotPolicy) =>
     limit,
     authorize: authorizeLiveSend,
     ...(policy.production ? { eligibleWallet: productionEligibleWallet } : {}),
+    ...(productionMovesMoney(policy)
+      ? { productionAdmission: admissionFor(policy) }
+      : {}),
     report: (event, data) => report(`${reportPrefix(policy)}.${event}`, data),
   })
+
+/**
+ * The policy the worker and signed webhooks reconcile under: the configured
+ * one when it reconciles, otherwise production recovery (production IBEX
+ * only, whatever USDT_SEND_MODE says). Recovery starts no debit, payout or
+ * refund; it reads back production sends already financed through the
+ * trusted clearing account. Null: nothing to reconcile here.
+ */
+const reconcilePolicy = (env: LivePilotEnv, runtime: LivePilotRuntime) => {
+  const policy = resolveLive(env, runtime)
+  if (policy && liveReconciles(policy)) return policy
+  return resolveProductionRecovery(env, runtime)
+}
 
 const buildPilot = (env: LivePilotEnv, runtime: LivePilotRuntime) => {
   const policy = resolveLive(env, runtime)
@@ -308,11 +354,32 @@ export function usdtSendLivePilot(
   return env === undefined ? processPilot() : buildPilot(env, runtime)
 }
 
+let startupReconciler: { service: UsdtLiveSendService | null } | undefined
 /**
- * The live pilot's worker (src/servers/usdt-send-live-worker.ts), or why it
- * stays idle. Only a pilot that can move money gets one: off, quote-only, a
- * funded stage whose code gates or executive approval are closed, and any
- * non-sandbox IBEX environment make no background provider call.
+ * The service a signed IBEX Hub crypto send is recorded and reconciled with:
+ * the reconciling policy's (recovery included, on production IBEX whatever
+ * USDT_SEND_MODE says), else the configured live service (a TEST quote-only
+ * pilot still records), else null (nothing here can hold such a send).
+ */
+export function usdtSendHubService(
+  env?: LivePilotEnv,
+  runtime: LivePilotRuntime = PILOT_RUNTIME,
+): UsdtLiveSendService | null {
+  const build = (e: LivePilotEnv, r: LivePilotRuntime) => {
+    const policy = reconcilePolicy(e, r)
+    return policy ? liveService(policy) : null
+  }
+  if (env !== undefined) return build(env, runtime) ?? usdtSendLivePilot(env, runtime)
+  startupReconciler ??= { service: build(process.env, PILOT_RUNTIME) }
+  return startupReconciler.service ?? processPilot()
+}
+
+/**
+ * The live worker (src/servers/usdt-send-live-worker.ts), or why it stays
+ * idle. Only a policy that reconciles gets one: TEST while it can move money;
+ * production also as recovery, independent of USDT_SEND_MODE, on production
+ * IBEX with the trusted clearing account configured. Off, TEST quote-only and
+ * locked TEST stages make no background provider call.
  */
 export function usdtSendLiveWorkerFor(
   env: LivePilotEnv = process.env,
@@ -320,12 +387,17 @@ export function usdtSendLiveWorkerFor(
 ):
   | { ok: true; worker: UsdtSendLiveWorker }
   | { ok: false; reason: "off" | "quote_only" | "funded_locked" } {
-  // Production's worker exists only for its pilot or general stage (and
-  // keeps reconciling while killed); private quotes make no background call.
-  const policy = resolveLive(env, runtime)
-  if (!policy) return { ok: false, reason: "off" }
-  if (policy.stage === "quote-only") return { ok: false, reason: "quote_only" }
-  if (!livePilotMovesMoney(policy)) return { ok: false, reason: "funded_locked" }
+  const policy = reconcilePolicy(env, runtime)
+  if (!policy) {
+    const configured = resolveLive(env, runtime)
+    if (!configured) return { ok: false, reason: "off" }
+    return {
+      ok: false,
+      reason: configured.stage === "quote-only" ? "quote_only" : "funded_locked",
+    }
+  }
+  // Production recovery without a valid clearing account: nothing to read through.
+  if (!liveReconciles(policy)) return { ok: false, reason: "off" }
   const workerReport = (event: string, data: Record<string, unknown>) =>
     report(`${reportPrefix(policy)}.${event}`, data)
   const service = liveService(policy)

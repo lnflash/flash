@@ -708,8 +708,7 @@ export function publicStatus(s: Pick<Send, "status" | "failureReason">): {
     default: {
       // An unknown stored value is shown as UNCERTAIN rather than breaking
       // serialization or claiming an outcome.
-      const unknown: never = s.status
-      void unknown
+      s.status satisfies never
       return { status: "UNCERTAIN", failureReason: reason }
     }
   }
@@ -729,7 +728,7 @@ export const presentSend = (s: Send) => ({
   createdAt: s.createdAt.toISOString(),
   updatedAt: s.updatedAt.toISOString(),
   txHash: s.txHash ?? null,
-  fundingDebitId: s.simulated ? null : s.live?.collect?.debitTransactionId ?? null,
+  fundingDebitId: s.simulated ? null : (s.live?.collect?.debitTransactionId ?? null),
   providerTransactionId: s.providerTransactionId ?? null,
   failureReason: publicStatus(s).failureReason,
 })

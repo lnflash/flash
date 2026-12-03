@@ -1,6 +1,7 @@
-import { usdtSupportChecking } from "./usdt-support"
 import { GT } from "@graphql/index"
 import CashWalletCutoverQuery from "@graphql/shared/root/query/cash-wallet-cutover"
+
+import { usdtSupportChecking } from "./usdt-support"
 
 import AllLevelsQuery from "./root/query/all-levels"
 import LightningInvoiceQuery from "./root/query/lightning-invoice"

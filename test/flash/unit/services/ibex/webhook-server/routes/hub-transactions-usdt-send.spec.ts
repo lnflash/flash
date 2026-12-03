@@ -16,7 +16,7 @@ jest.mock("@app/bridge/match-ibex-deposits", () => ({
   recordIbexCreditSignal: (...args: unknown[]) => mockRecordSignal(...args),
 }))
 jest.mock("@services/usdt-send", () => ({
-  usdtSendLivePilot: () => mockPilot(),
+  usdtSendHubService: () => mockPilot(),
 }))
 jest.mock("@services/logger", () => ({
   baseLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -71,11 +71,12 @@ beforeEach(() => {
 })
 
 describe("IBEX Hub crypto send → USDT Send live TEST pilot", () => {
-  it("is answered 200 and dropped when the pilot is off, as before", async () => {
+  it("acknowledges an unconfigured TEST delivery after checking for a recovery service", async () => {
     delete process.env.USDT_SEND_MODE
+    mockPilot.mockReturnValueOnce(null)
     const res = await call(send)
     expect(res.order).toEqual(["status 200"])
-    expect(mockPilot).not.toHaveBeenCalled()
+    expect(mockPilot).toHaveBeenCalled()
     expect(mockRecordSignal).not.toHaveBeenCalled()
   })
 

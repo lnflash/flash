@@ -2,21 +2,22 @@ import { randomUUID } from "crypto"
 
 import {
   LivePilotPolicy,
-  livePilotMovesMoney,
+  liveReconciles,
   LiveSendStore,
   UsdtLiveSendService,
 } from "./live-send"
 
 /**
- * Server-driven progress of open live TEST sends (the pilot's `advance`).
+ * Server-driven progress of open live sends (the pilot's `advance`).
  * Same shape as the POS live update outbox: lease a few due records, work
  * them one at a time, release.
  *
- *   - Runs only while the policy can move money (livePilotMovesMoney: the
+ *   - Runs only while the policy reconciles (liveReconciles). TEST: the
  *     broad funded gates, or a single-transfer permit that then carries only
- *     its own send; live-send.ts holds every other row). Off,
- *     quote-only, a locked funded stage and production make no provider call
- *     and claim nothing.
+ *     its own send; off, quote-only and a locked funded stage claim nothing.
+ *     Production: also a recovery-only policy naming the trusted clearing
+ *     account, which reads back and settles started legs but never starts a
+ *     debit, payout or refund (live-send.ts payCovers).
  *   - Fairness: least recently checked first; each pass touches checkedAt, so
  *     a send is not looked at again for WORKER_CADENCE_MS.
  *   - Bounded provider work: at most `limit` (≤ WORKER_MAX_BATCH) sends per
@@ -52,7 +53,7 @@ export function usdtSendLiveWorker(d: {
     opts: { limit?: number; stopped?: () => boolean } = {},
   ): Promise<LiveWorkerTotals> {
     const totals: LiveWorkerTotals = { claimed: 0, advanced: 0, errors: 0 }
-    if (!livePilotMovesMoney(d.policy)) return totals
+    if (!liveReconciles(d.policy)) return totals
     const limit = Math.max(1, Math.min(WORKER_MAX_BATCH, opts.limit ?? WORKER_MAX_BATCH))
     const at = now()
     const lease = newId()
