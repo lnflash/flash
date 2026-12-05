@@ -1,5 +1,7 @@
 type PaymentInitiationMethod =
   (typeof import("./tx-methods").PaymentInitiationMethod)[keyof typeof import("./tx-methods").PaymentInitiationMethod]
+type OnChainNetwork =
+  (typeof import("./tx-methods").OnChainNetwork)[keyof typeof import("./tx-methods").OnChainNetwork]
 type SettlementMethod =
   (typeof import("./tx-methods").SettlementMethod)[keyof typeof import("./tx-methods").SettlementMethod]
 type TxStatus =
@@ -22,12 +24,14 @@ type InitiationViaLn = {
 type InitiationViaOnChain = {
   readonly type: "onchain"
   readonly address: OnChainAddress
+  readonly network: OnChainNetwork
 }
 
 // FIXME: create a migration to add OnChainAddress associated with old transaction to remove this legacy type
 type InitiationViaOnChainLegacy = {
   readonly type: "onchain"
   readonly address?: OnChainAddress
+  readonly network?: OnChainNetwork
 }
 
 type SettlementViaIntraledger = {

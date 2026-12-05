@@ -6,6 +6,7 @@ import { baseLogger } from "@services/logger"
 import WalletId from "../scalar/wallet-id"
 import Username from "../scalar/username"
 import OnChainAddress from "../scalar/on-chain-address"
+import OnChainNetwork from "../scalar/on-chain-network"
 import PaymentHash from "../scalar/payment-hash"
 
 const InitiationViaIntraLedger = GT.Object({
@@ -35,6 +36,13 @@ const InitiationViaOnChain = GT.Object({
   fields: () => ({
     address: {
       type: GT.NonNull(OnChainAddress),
+    },
+    network: {
+      type: OnChainNetwork,
+      description:
+        "Null when the server could not tell. Clients should fall back to the address.",
+      resolve: (source: InitiationViaOnChain | InitiationViaOnChainLegacy) =>
+        source.network ?? null,
     },
   }),
 })

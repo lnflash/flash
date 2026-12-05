@@ -1584,6 +1584,11 @@ type InitiationViaOnChain
   @join__type(graph: PUBLIC)
 {
   address: OnChainAddress!
+
+  """
+  Null when the server could not tell. Clients should fall back to the address.
+  """
+  network: OnChainNetwork
 }
 
 input IntraLedgerPaymentSendInput
@@ -2376,6 +2381,17 @@ type OnChainAddressPayload
 {
   address: OnChainAddress
   errors: [Error!]!
+}
+
+"""
+What an on-chain payment moved on. USDT names the asset: the transaction list does not say which chain a USDT payment used.
+"""
+enum OnChainNetwork
+  @join__type(graph: PUBLIC)
+{
+  BITCOIN @join__enumValue(graph: PUBLIC)
+  TAPROOT @join__enumValue(graph: PUBLIC)
+  USDT @join__enumValue(graph: PUBLIC)
 }
 
 input OnChainPaymentSendAllInput

@@ -1,4 +1,4 @@
-import { GraphQLResolveInfo, GraphQLUnionType } from "graphql"
+import { GraphQLObjectType, GraphQLResolveInfo, GraphQLUnionType } from "graphql"
 
 import InitiationVia from "@graphql/shared/types/abstract/initiation-via"
 import SettlementVia from "@graphql/shared/types/abstract/settlement-via"
@@ -24,6 +24,26 @@ describe("InitiationVia union", () => {
     expect(errorSpy).toHaveBeenCalled()
 
     errorSpy.mockRestore()
+  })
+})
+
+describe("InitiationViaOnChain.network", () => {
+  const field = () => {
+    const onChain = InitiationVia.getTypes().find(
+      (t) => t.name === "InitiationViaOnChain",
+    ) as GraphQLObjectType
+    return onChain.getFields().network
+  }
+  const resolveNetwork = (source: object) =>
+    field().resolve?.(source, {}, {}, {} as GraphQLResolveInfo)
+
+  it("exposes the network as a nullable OnChainNetwork enum", () => {
+    expect(field().type.toString()).toBe("OnChainNetwork")
+  })
+
+  it("passes the domain network through and returns null when it is missing", () => {
+    expect(resolveNetwork({ type: "onchain", address: "", network: "usdt" })).toBe("usdt")
+    expect(resolveNetwork({ type: "onchain", address: "" })).toBeNull()
   })
 })
 

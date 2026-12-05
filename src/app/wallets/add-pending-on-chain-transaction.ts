@@ -5,6 +5,7 @@ import { getCurrentPriceAsDisplayPriceRatio, usdFromBtcMidPriceFn } from "@app/p
 
 import {
   DepositFeeCalculator,
+  OnChainNetwork,
   PaymentInitiationMethod,
   SettlementMethod,
 } from "@domain/wallets"
@@ -128,6 +129,7 @@ export const addPendingTransaction = async ({
       initiationVia: {
         type: PaymentInitiationMethod.OnChain,
         address,
+        network: OnChainNetwork.Bitcoin,
       },
       settlementVia: {
         type: SettlementMethod.OnChain,

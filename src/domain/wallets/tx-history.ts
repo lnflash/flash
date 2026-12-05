@@ -4,7 +4,7 @@ import { WalletCurrency } from "@domain/shared"
 import { AdminLedgerTransactionType, LedgerTransactionType } from "@domain/ledger"
 
 import { TxStatus } from "./tx-status"
-import { PaymentInitiationMethod, SettlementMethod } from "./tx-methods"
+import { OnChainNetwork, PaymentInitiationMethod, SettlementMethod } from "./tx-methods"
 import { SettlementAmounts } from "./settlement-amounts"
 
 const translateLedgerTxnToWalletTxn = <S extends WalletCurrency>({
@@ -125,6 +125,7 @@ const translateLedgerTxnToWalletTxn = <S extends WalletCurrency>({
         initiationVia: {
           type: PaymentInitiationMethod.OnChain,
           address: address || defaultOnChainAddress,
+          network: OnChainNetwork.Bitcoin,
         },
         settlementVia: {
           type: SettlementMethod.IntraLedger,
@@ -141,6 +142,7 @@ const translateLedgerTxnToWalletTxn = <S extends WalletCurrency>({
         initiationVia: {
           type: PaymentInitiationMethod.OnChain,
           address: address || defaultOnChainAddress,
+          network: OnChainNetwork.Bitcoin,
         },
         settlementVia: {
           type: SettlementMethod.OnChain,

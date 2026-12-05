@@ -2,7 +2,7 @@ import getUuidByString from "uuid-by-string"
 
 import { toSats } from "@domain/bitcoin"
 import { toCents } from "@domain/fiat"
-import { TxStatus } from "@domain/wallets"
+import { OnChainNetwork, TxStatus } from "@domain/wallets"
 import { WalletCurrency } from "@domain/shared"
 import { CouldNotFindWalletOnChainPendingReceiveError } from "@domain/errors"
 
@@ -122,6 +122,7 @@ const translateToWalletOnChainTransaction = (
     initiationVia: {
       type: "onchain",
       address: result.address as OnChainAddress,
+      network: OnChainNetwork.Bitcoin,
     },
     settlementVia: {
       type: "onchain",

@@ -379,6 +379,11 @@ type InitiationViaLn {
 
 type InitiationViaOnChain {
   address: OnChainAddress!
+
+  """
+  Null when the server could not tell. Clients should fall back to the address.
+  """
+  network: OnChainNetwork
 }
 
 enum InviteMethod {
@@ -511,6 +516,15 @@ scalar NotificationTopic
 
 """An address for an on-chain bitcoin destination"""
 scalar OnChainAddress
+
+"""
+What an on-chain payment moved on. USDT names the asset: the transaction list does not say which chain a USDT payment used.
+"""
+enum OnChainNetwork {
+  BITCOIN
+  TAPROOT
+  USDT
+}
 
 scalar OnChainTxHash
 

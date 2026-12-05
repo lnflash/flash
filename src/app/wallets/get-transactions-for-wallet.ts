@@ -1,5 +1,6 @@
 import { PartialResult } from "@app/partial-result"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
+import { OnChainNetwork } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
 import { IbexError } from "@services/ibex/errors"
 import { baseLogger } from "@services/logger"
@@ -59,6 +60,15 @@ const flashCounterpartyLookupFor = (
     createdAt,
     currencyId: trx.currencyId ?? -1,
   }
+}
+
+// Only called for the on-chain type ids 3/4, 9/10 and 11/12.
+const onChainNetworkFromIbexTypeId = (
+  transactionTypeId: number | undefined,
+): OnChainNetwork => {
+  if (transactionTypeId === 9 || transactionTypeId === 10) return OnChainNetwork.Usdt
+  if (transactionTypeId === 11 || transactionTypeId === 12) return OnChainNetwork.Taproot
+  return OnChainNetwork.Bitcoin
 }
 
 export const toWalletTransactions = (ibexResp: GResponse200): IbexTransaction[] => {
@@ -134,7 +144,11 @@ export const toWalletTransactions = (ibexResp: GResponse200): IbexTransaction[] 
           ...baseTrx,
           // Ibex does not provide paymentHash, pubkey and preimage in transactions endpoint. To get these fields,
           // we need to query the transaction details for each trx individually.
-          initiationVia: { type: "onchain", address: "" },
+          initiationVia: {
+            type: "onchain",
+            address: "",
+            network: onChainNetworkFromIbexTypeId(trx.transactionTypeId),
+          },
           settlementVia: { type: "onchain", transactionHash: "", vout: undefined },
         } as WalletOnChainSettledTransaction // assuming Ibex only gives us settled
       default:
