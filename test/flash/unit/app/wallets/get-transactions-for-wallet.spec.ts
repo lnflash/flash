@@ -10,7 +10,7 @@ import {
   toWalletTransactions,
 } from "@app/wallets/get-transactions-for-wallet"
 import { WalletCurrency } from "@domain/shared"
-import { WalletType } from "@domain/wallets"
+import { OnChainNetwork, WalletType } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
 import { baseLogger } from "@services/logger"
 import { GResponse200 } from "ibex-client"
@@ -143,6 +143,45 @@ describe("toWalletTransactions", () => {
     expect(sent.settlementAmount).toBe(-100)
     expect(sent.settlementDisplayAmount).toBe("-100")
     expect(sent.initiationVia.type).toBe("onchain")
+  })
+
+  it("carries the on-chain network from the IBEX type id", () => {
+    const rows = [3, 4, 9, 10, 11, 12].map((transactionTypeId) => ({
+      id: `trx-${transactionTypeId}`,
+      accountId: "wallet-id",
+      amount: 1,
+      currencyId: 3,
+      transactionTypeId,
+      createdAt: "2026-07-17T16:30:00.000Z",
+    }))
+
+    const networks = toWalletTransactions(rows as GResponse200).map(
+      (trx) => (trx.initiationVia as InitiationViaOnChain).network,
+    )
+
+    expect(networks).toEqual([
+      OnChainNetwork.Bitcoin,
+      OnChainNetwork.Bitcoin,
+      OnChainNetwork.Usdt,
+      OnChainNetwork.Usdt,
+      OnChainNetwork.Taproot,
+      OnChainNetwork.Taproot,
+    ])
+  })
+
+  it("sets no on-chain network on Lightning rows", () => {
+    const [transaction] = toWalletTransactions([
+      {
+        id: "ln-trx",
+        accountId: "wallet-id",
+        amount: 1,
+        currencyId: 3,
+        transactionTypeId: 1,
+        createdAt: "2026-07-17T16:30:00.000Z",
+      },
+    ] as GResponse200)
+
+    expect(transaction.initiationVia).not.toHaveProperty("network")
   })
 
   it("defaults omitted IBEX USDT amount and network fee to zero cents", () => {

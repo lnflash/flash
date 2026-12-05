@@ -1,7 +1,12 @@
 import crypto from "crypto"
 
 import { LedgerTransactionType } from "@domain/ledger"
-import { SettlementMethod, PaymentInitiationMethod, TxStatus } from "@domain/wallets"
+import {
+  OnChainNetwork,
+  SettlementMethod,
+  PaymentInitiationMethod,
+  TxStatus,
+} from "@domain/wallets"
 import {
   displayCurrencyPerBaseUnitFromAmounts,
   translateMemo,
@@ -194,6 +199,7 @@ describe("translates ledger txs to wallet txs", () => {
         initiationVia: {
           type: PaymentInitiationMethod.OnChain,
           address: "address" as OnChainAddress,
+          network: OnChainNetwork.Bitcoin,
         },
         settlementVia: {
           type: SettlementMethod.IntraLedger,
@@ -207,6 +213,7 @@ describe("translates ledger txs to wallet txs", () => {
         initiationVia: {
           type: PaymentInitiationMethod.OnChain,
           address: "address" as OnChainAddress,
+          network: OnChainNetwork.Bitcoin,
         },
         settlementVia: {
           type: SettlementMethod.OnChain,
