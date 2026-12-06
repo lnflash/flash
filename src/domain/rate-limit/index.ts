@@ -25,6 +25,7 @@ import {
 import { toSeconds } from "@domain/primitives"
 
 import {
+  RateLimiterExceededError,
   UsernameSearchRateLimiterExceededError,
   BankAccountManageRateLimiterExceededError,
   ConsentLogIpRateLimiterExceededError,
@@ -77,9 +78,26 @@ export const RateLimitPrefix = {
   posUsdtStatusPerIp: "pos_usdt_status_ip",
   posUsdtLiveConsentPerIp: "pos_usdt_live_consent_ip",
   posUsdtLiveConsentPerReceipt: "pos_usdt_live_consent_receipt",
+  usdtSendQuotePerAccount: "usdt_send_quote_account",
+  usdtSendSubmitPerAccount: "usdt_send_submit_account",
 } as const
 
 export const RateLimitConfig: { [key: string]: RateLimitConfig } = {
+  // Outbound USDT (app/usdt-send). Quotes are cheap reads; submits move money.
+  usdtSendQuotePerAccount: {
+    key: RateLimitPrefix.usdtSendQuotePerAccount,
+    limits: { points: 30, duration: toSeconds(60), blockDuration: toSeconds(60) },
+    error: RateLimiterExceededError,
+  },
+  usdtSendSubmitPerAccount: {
+    key: RateLimitPrefix.usdtSendSubmitPerAccount,
+    limits: {
+      points: 10,
+      duration: toSeconds(60 * 60),
+      blockDuration: toSeconds(60 * 10),
+    },
+    error: RateLimiterExceededError,
+  },
   usernameSearch: {
     key: RateLimitPrefix.usernameSearch,
     limits: { points: 30, duration: toSeconds(60), blockDuration: toSeconds(60) },

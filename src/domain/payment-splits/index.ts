@@ -20,6 +20,10 @@ export const InternalTransferOrigin = {
   // merchant's net). Marked before paying, like any Flash-minted invoice, so
   // the destination's own splits never fire on it.
   Split: "split",
+  // USDT Send live TEST pilot: the customer's collection into the clearing
+  // account and a refund back to the customer. Marked before paying, so the
+  // receiving side's splits and receive notifications never fire on it.
+  UsdtSend: "usdt-send",
 } as const
 
 export type InternalTransferOrigin =

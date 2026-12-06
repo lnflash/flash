@@ -25,6 +25,10 @@ const CLASSIFIED_CALL_SITES: Record<string, string> = {
   // Cashout: the user pays an invoice on Flash's own cashout wallet. Flash's
   // wallets carry no split rules, so this receive has no rules to trigger.
   "src/app/offers/CashoutManager.ts": "flash-owned-recipient",
+  // USDT Send live TEST pilot: the collect invoice (clearing account) and the
+  // refund invoice (customer wallet) are marked (origin usdt-send) before
+  // the one pay call (live-send.ts startCollect / refundStep).
+  "src/services/usdt-send/ibex-live-adapter.ts": "marked",
 }
 
 const listTs = (dir: string): string[] =>
@@ -54,6 +58,9 @@ const CLASSIFIED_PAY_CALL_SITES: Record<string, string> = {
   "src/app/offers/ValidOffer.ts": "flash-owned-recipient",
   // Mentions Ibex.payToLnurl in a doc comment only.
   "src/services/ibex/payment-status.ts": "comment-only",
+  // USDT Send live TEST pilot: pays only invoices it minted and marked
+  // (origin usdt-send); live-send.ts fails closed when the marker write fails.
+  "src/services/usdt-send/ibex-live-adapter.ts": "marked",
 }
 
 const listCallers = (pattern: RegExp): string[] => {

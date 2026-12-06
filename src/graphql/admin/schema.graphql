@@ -508,6 +508,7 @@ type Mutation {
   merchantMapDelete(input: MerchantMapDeleteInput!): MerchantPayload!
   merchantMapValidate(input: MerchantMapValidateInput!): MerchantPayload!
   sendNotification(input: SendNotificationInput!): SendNotificationPayload!
+  usdtSupportResolve(delivery: SignedUsdtDeliveryInput, receiptId: ID!, replay: Boolean = false): UsdtSupportReceipt!
   userNotificationSend(input: UserNotificationSendInput!): SuccessPayload!
   userUpdatePhone(input: UserUpdatePhoneInput!): AccountDetailPayload!
 }
@@ -602,6 +603,7 @@ type Query {
   transactionById(id: ID!): Transaction
   transactionDetailsById(id: ID!): TransactionDetails
   transactionsByHash(hash: PaymentHash!): [Transaction]
+  usdtSupportChecking(after: ID, receiptId: ID, replay: Boolean = false): [UsdtSupportReceipt!]!
   wallet(walletId: WalletId!): Wallet!
 }
 
@@ -651,6 +653,13 @@ scalar SignedAmount
 A string amount (of a currency) that can be negative (e.g. in a transaction)
 """
 scalar SignedDisplayMajorAmount
+
+input SignedUsdtDeliveryInput {
+  body: String!
+  signature: String!
+  timestamp: String!
+  webhookId: String!
+}
 
 type SuccessPayload {
   errors: [Error!]!
@@ -838,6 +847,16 @@ type UsdWallet implements Wallet {
     last: Int
   ): TransactionConnection
   walletCurrency: WalletCurrency!
+}
+
+type UsdtSupportReceipt {
+  amount: String!
+  fee: String!
+  message: String
+  openedAt: String!
+  receiptId: ID!
+  status: String!
+  total: String!
 }
 
 """

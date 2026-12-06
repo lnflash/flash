@@ -185,6 +185,57 @@ const getTransactionDetails = async (
   return Ibex.getTransactionDetails({ transaction_id: id }).then(errorHandler)
 }
 
+// The current transaction resource carries status. The older v2 resource used
+// for Lightning transaction details does not expose the crypto-send lifecycle.
+const getCryptoSendTransaction = async (id: string): Promise<unknown> => {
+  const token = await getIbexToken()
+  if (token instanceof IbexError)
+    throw new Error("IBEX transaction authorization unavailable")
+  const response = await fetch(
+    `${IbexUrlConfig.hubUrl}/transactions/${encodeURIComponent(id)}`,
+    {
+      method: "GET",
+      headers: { Authorization: token },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    },
+  )
+  if (response.status === 404) return undefined
+  if (!response.ok) throw new Error(`IBEX transaction lookup returned ${response.status}`)
+  return response.json()
+}
+
+// GET /crypto/send/infos/{id}/fee?amount=<decimal USDT> ("estimated network
+// fee"). `amount` is required and is a decimal in the currency (1 for 1 USDT,
+// never minor units). The exact response bytes are returned: the caller hashes
+// them as evidence and reads the fee's own JSON text (docs/usdt-send.md E2).
+const MAX_FEE_ESTIMATE_BYTES = 16_384
+const getCryptoSendFeeEstimate = async (
+  sendInfoId: string,
+  amountDecimal: string,
+): Promise<Uint8Array> => {
+  if (!/^(0|[1-9]\d*)(\.\d{1,6})?$/.test(amountDecimal))
+    throw new Error("IBEX fee estimate amount must be a plain decimal")
+  const token = await getIbexToken()
+  if (token instanceof IbexError)
+    throw new Error("IBEX fee estimate authorization unavailable")
+  const query = new URLSearchParams({ amount: amountDecimal })
+  const response = await fetch(
+    `${IbexUrlConfig.hubUrl}/crypto/send/infos/${encodeURIComponent(sendInfoId)}/fee?${query}`,
+    {
+      method: "GET",
+      headers: { Authorization: token },
+      redirect: "error",
+      signal: AbortSignal.timeout(8_000),
+    },
+  )
+  if (!response.ok) throw new Error(`IBEX fee estimate returned ${response.status}`)
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.length > MAX_FEE_ESTIMATE_BYTES)
+    throw new Error("IBEX fee estimate body too large")
+  return bytes
+}
+
 const generateBitcoinAddress = async (
   accountId: IbexAccountId,
 ): Promise<GenerateBitcoinAddressResponse201 | IbexError> => {
@@ -555,6 +606,8 @@ export default wrapAsyncFunctionsToRunInSpan({
   fns: {
     getAccountTransactions,
     getTransactionDetails,
+    getCryptoSendTransaction,
+    getCryptoSendFeeEstimate,
     getTransactionNetworkId,
     createAccount,
     getAccountDetails,

@@ -1871,6 +1871,8 @@ type Mutation {
   """
   requestCashout(input: RequestCashoutInput!): RequestCashoutResponse!
   updateExternalWallet(input: UpdateExternalWalletInput!): UpdateExternalWalletPayload!
+  usdtSendQuoteCreate(input: UsdtSendQuoteCreateInput!): UsdtSendQuotePayload!
+  usdtSendSubmit(input: UsdtSendSubmitInput!): UsdtSendPayload!
   userContactUpdateAlias(input: UserContactUpdateAliasInput!): UserContactUpdateAliasPayload! @deprecated(reason: "will be moved to AccountContact")
   userEmailDelete: UserEmailDeletePayload!
   userEmailRegistrationInitiate(input: UserEmailRegistrationInitiateInput!): UserEmailRegistrationInitiatePayload!
@@ -2320,6 +2322,10 @@ type Query {
   searchUsernames(query: String!): [Username!]!
   supportedBanks: [Bank!]!
   transactionDetails(input: TransactionDetailsInput!): TransactionDetailsPayload!
+  usdtSend(id: ID!): UsdtSendPayload
+  usdtSendByQuote(quoteId: ID!): UsdtSendPayload
+  usdtSendCapability: UsdtSendCapability!
+  usdtSends(first: Int): [UsdtSend!]!
   userDefaultWalletId(username: Username!): WalletId! @deprecated(reason: "will be migrated to AccountDefaultWalletId")
   usernameAvailable(username: Username!): Boolean
 }
@@ -2712,6 +2718,108 @@ type UsdWallet implements Wallet {
     last: Int
   ): TransactionConnection
   walletCurrency: WalletCurrency!
+}
+
+type UsdtSend {
+  address: String!
+  amount: String!
+  asset: String!
+  createdAt: String!
+  failureReason: String
+  fee: String!
+  fundingDebitId: ID
+  id: ID!
+  network: String!
+  providerTransactionId: String
+  quoteId: ID!
+  simulated: Boolean!
+  status: UsdtSendStatus!
+  total: String!
+  txHash: String
+  updatedAt: String!
+}
+
+type UsdtSendCapability {
+  asset: String!
+  maxAmount: String
+  minAmount: String
+  mode: UsdtSendMode!
+  network: String!
+  simulated: Boolean!
+  simulatedBalance: String
+  unavailableReason: String
+  walletId: String
+}
+
+enum UsdtSendErrorCode {
+  ABOVE_MAXIMUM
+  BELOW_MINIMUM
+  FEE_QUOTE_UNAVAILABLE
+  IDEMPOTENCY_KEY_REUSED
+  INSUFFICIENT_BALANCE
+  INVALID_ADDRESS
+  INVALID_AMOUNT
+  INVALID_IDEMPOTENCY_KEY
+  NOT_FOUND
+  NOT_YOUR_WALLET
+  QUOTE_EXPIRED
+  RATE_LIMITED
+  TEMPORARILY_UNAVAILABLE
+  TRANSFER_IN_PROGRESS
+  UNAVAILABLE
+}
+
+type UsdtSendIssue {
+  code: UsdtSendErrorCode!
+  message: String!
+}
+
+enum UsdtSendMode {
+  LIVE
+  SIMULATED
+  UNAVAILABLE
+}
+
+type UsdtSendPayload {
+  errors: [UsdtSendIssue!]!
+  send: UsdtSend
+}
+
+type UsdtSendQuote {
+  address: String!
+  amount: String!
+  asset: String!
+  expiresAt: String!
+  fee: String!
+  id: ID!
+  network: String!
+  simulated: Boolean!
+  total: String!
+}
+
+input UsdtSendQuoteCreateInput {
+  address: String!
+  amount: String!
+  walletId: WalletId!
+}
+
+type UsdtSendQuotePayload {
+  errors: [UsdtSendIssue!]!
+  quote: UsdtSendQuote
+}
+
+enum UsdtSendStatus {
+  COMPLETED
+  FAILED
+  PENDING
+  REFUNDED
+  SUBMITTING
+  UNCERTAIN
+}
+
+input UsdtSendSubmitInput {
+  idempotencyKey: String!
+  quoteId: ID!
 }
 
 """
