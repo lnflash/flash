@@ -56,6 +56,7 @@ export class CsvWalletsExport {
 
     const response = await getTransactionsForWallets({
       wallets,
+      includePendingOnChain: false,
     })
 
     const txs = await this.formatTxs(response.result?.slice)

@@ -277,6 +277,31 @@ type PaymentFlowStateRecordIndex = XOR<
   inputAmount: number
 }
 
+// ENG-925: an IBEX on-chain receive seen by the webhook before it settles.
+// One document per IBEX transactionId. `final` is set on CONFIRMED/FAILED;
+// a final document only remains to dedupe pushes until `expireAt`.
+type IbexOnChainPendingReceiveRecord = {
+  ibexTransactionId: string
+  ibexLedgerTransactionId?: string
+  walletId: string
+  walletCurrency: string
+  amount?: number
+  currencyId?: number
+  transactionTypeId?: number
+  amountSat?: number
+  feeSat?: number
+  txid?: string
+  address?: string
+  confirmations?: number
+  status: string
+  final: boolean
+  pendingPushSentAt?: Date
+  receivedPushSentAt?: Date
+  createdAt: Date
+  updatedAt: Date
+  expireAt: Date
+}
+
 type WalletOnChainPendingReceiveRecord = {
   walletId: string
   address: string

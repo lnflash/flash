@@ -700,6 +700,42 @@ export const WalletOnChainPendingReceive =
     WalletOnChainPendingReceiveSchema,
   )
 
+const IbexOnChainPendingReceiveSchema = new Schema<IbexOnChainPendingReceiveRecord>(
+  {
+    ibexTransactionId: { type: String, required: true },
+    ibexLedgerTransactionId: String,
+    walletId: { type: String, required: true },
+    walletCurrency: { type: String, required: true },
+    amount: Number,
+    currencyId: Number,
+    transactionTypeId: Number,
+    amountSat: Number,
+    feeSat: Number,
+    txid: String,
+    address: String,
+    confirmations: Number,
+    status: { type: String, required: true },
+    final: { type: Boolean, required: true, default: false },
+    pendingPushSentAt: Date,
+    receivedPushSentAt: Date,
+    createdAt: { type: Date, required: true },
+    updatedAt: { type: Date, required: true },
+    expireAt: { type: Date, required: true },
+  },
+  { id: false },
+)
+
+IbexOnChainPendingReceiveSchema.index({ ibexTransactionId: 1 }, { unique: true })
+IbexOnChainPendingReceiveSchema.index({ walletId: 1, final: 1, createdAt: -1 })
+// Records clean themselves up: a final one soon after settlement, an open one
+// that IBEX never finalized after a long silence (see the repository).
+IbexOnChainPendingReceiveSchema.index({ expireAt: 1 }, { expireAfterSeconds: 0 })
+
+export const IbexOnChainPendingReceive = mongoose.model<IbexOnChainPendingReceiveRecord>(
+  "IbexOnChainPendingReceive",
+  IbexOnChainPendingReceiveSchema,
+)
+
 const CashWalletCutoverConfigSchema = new Schema<CashWalletCutoverConfigRecord>({
   _id: { type: String, default: "cash_wallet_cutover" },
   state: { type: String, enum: ["pre", "in_progress", "complete"], required: true },

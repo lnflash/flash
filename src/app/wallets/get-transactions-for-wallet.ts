@@ -1,18 +1,27 @@
 import { PartialResult } from "@app/partial-result"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
-import { OnChainNetwork } from "@domain/wallets"
+import { OnChainNetwork, TxStatus } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
 import { IbexError } from "@services/ibex/errors"
 import { baseLogger } from "@services/logger"
+import {
+  IbexOnChainPendingReceivesRepository,
+  PENDING_RECEIVE_WALLET_CURRENCIES,
+  withTimeout,
+} from "@services/mongoose/ibex-onchain-pending-receives"
 import { GResponse200 } from "ibex-client"
 import { ConnectionArguments } from "graphql-relay"
 
 export const getTransactionsForWallets = async ({
   wallets,
   paginationArgs,
+  includePendingOnChain = true,
 }: {
   wallets: Wallet[]
   paginationArgs?: PaginationArgs
+  // ENG-925: prepend the wallets' unconfirmed on-chain receives. Off for
+  // exports, which list settled history only.
+  includePendingOnChain?: boolean
 }): Promise<PartialResult<PaginatedArray<IbexTransaction>>> => {
   const walletIds = wallets.map((wallet) => wallet.id)
 
@@ -25,15 +34,130 @@ export const getTransactionsForWallets = async ({
     ),
   )
 
-  const transactions = ibexCalls.flatMap((resp) => {
-    if (resp instanceof IbexError) return []
-    else return toWalletTransactions(resp)
-  })
+  const ibexRows = ibexCalls.flatMap((resp) => (resp instanceof IbexError ? [] : resp))
+  const settled = toWalletTransactions(ibexRows)
+
+  const pending =
+    includePendingOnChain && isFirstPage(paginationArgs)
+      ? await listPendingOnChainReceives({ wallets, settledRows: ibexRows })
+      : []
+
+  const transactions = [...pending, ...settled]
 
   return PartialResult.ok({
     slice: transactions,
     total: transactions.length,
   })
+}
+
+// Pending rows go on the first page only, so a cursor never lands on one and
+// later pages stay stable. A `last` request reads oldest-first: no pending.
+const isFirstPage = (args: PaginationArgs | undefined): boolean =>
+  !args || (!args.after && !args.before && args.last == null)
+
+// Extra fields a settled IBEX row may carry beyond the published schema; used
+// only to match a settled row to a pending one.
+type IbexRowWithChainRefs = GResponse200[number] & {
+  networkTransactionId?: unknown
+  transactionHash?: unknown
+  txid?: unknown
+  hash?: unknown
+}
+
+const settledRefsOf = (rows: GResponse200): Set<string> => {
+  const refs = new Set<string>()
+  for (const row of rows as IbexRowWithChainRefs[]) {
+    for (const value of [
+      row.id,
+      row.networkTransactionId,
+      row.transactionHash,
+      row.txid,
+      row.hash,
+    ]) {
+      if (typeof value === "string" && value) refs.add(value)
+    }
+  }
+  return refs
+}
+
+// ENG-925: the wallets' open on-chain receives (seen by the IBEX webhook, not
+// yet settled), newest first. A receive IBEX already lists as settled (same
+// IBEX transaction id or bitcoin txid) is dropped, so the window between
+// settlement and the CONFIRMED webhook never shows it twice. USD and USDT
+// wallets only: their settled rows are the ones this history lists. A store
+// error or a read slower than PENDING_RECEIVES_TIMEOUT_MS hides the pending
+// rows; it never fails or stalls the history.
+export const listPendingOnChainReceives = async ({
+  wallets,
+  settledRows,
+}: {
+  wallets: Wallet[]
+  settledRows: GResponse200
+}): Promise<IbexTransaction[]> => {
+  const walletsById = new Map(
+    wallets
+      .filter((wallet) => PENDING_RECEIVE_WALLET_CURRENCIES.includes(wallet.currency))
+      .map((wallet) => [wallet.id as string, wallet]),
+  )
+  if (walletsById.size === 0) return []
+  const records = await withTimeout(
+    IbexOnChainPendingReceivesRepository().listOpenByWalletIds({
+      walletIds: [...walletsById.keys()],
+    }),
+  )
+  if (records instanceof Error) {
+    baseLogger.warn(
+      { err: records },
+      "could not list pending on-chain receives; history shows settled only",
+    )
+    return []
+  }
+
+  const settledRefs = settledRefsOf(settledRows)
+  return records.flatMap((record) => {
+    const wallet = walletsById.get(record.walletId)
+    if (!wallet) return []
+    const refs = [record.ibexTransactionId, record.ibexLedgerTransactionId, record.txid]
+    if (refs.some((ref) => ref && settledRefs.has(ref))) return []
+    return [toPendingOnChainTransaction(record, wallet.currency)]
+  })
+}
+
+export const toPendingOnChainTransaction = (
+  record: IbexOnChainPendingReceiveRecord,
+  walletCurrency: WalletCurrency,
+): WalletOnChainSettledTransaction => {
+  // Amounts as IBEX reports them for the credited account, mapped exactly as
+  // a settled row is.
+  const amount = Number.isFinite(record.amount) ? Math.abs(record.amount as number) : 0
+  return {
+    walletId: record.walletId as WalletId,
+    settlementAmount: toSettlementMinorUnit(amount, walletCurrency),
+    settlementFee: zeroSettlementMinorUnit(walletCurrency),
+    settlementCurrency: walletCurrency,
+    settlementDisplayAmount: `${amount}` as DisplayCurrencyMajorAmount,
+    settlementDisplayFee: "0" as DisplayCurrencyMajorAmount,
+    settlementDisplayPrice: {
+      base: 0n,
+      offset: 0n,
+      displayCurrency: "USD" as DisplayCurrency,
+      walletCurrency,
+    },
+    createdAt: new Date(record.createdAt),
+    id: record.ibexTransactionId,
+    status: TxStatus.Pending,
+    memo: null,
+    initiationVia: {
+      type: "onchain",
+      address: (record.address ?? "") as OnChainAddress,
+      network: onChainNetworkFromIbexTypeId(record.transactionTypeId),
+    },
+    settlementVia: {
+      type: "onchain",
+      transactionHash: (record.txid ?? "") as OnChainTxHash,
+      vout: undefined,
+    },
+  }
 }
 
 const currencyFromIbexCurrencyId = (

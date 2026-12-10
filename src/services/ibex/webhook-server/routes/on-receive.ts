@@ -10,7 +10,7 @@ import {
   WalletsRepository,
 } from "@services/mongoose"
 import { RepositoryError } from "@domain/errors"
-import { USDAmount, WalletCurrency } from "@domain/shared"
+import { WalletCurrency } from "@domain/shared"
 import {
   DeviceTokensNotRegisteredNotificationsServiceError,
   NotificationsServiceError,
@@ -25,6 +25,13 @@ import { resolveShadow } from "@app/payment-splits/receive-account"
 import type { SplitReceiveAccountRecord } from "@services/mongoose/split-receive-accounts"
 import { PaymentSplitRulesRepository } from "@services/mongoose/payment-split-rules"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
+import {
+  IBEX_ONCHAIN_OPEN_STATUSES,
+  IbexOnChainPendingReceivesRepository,
+  OnChainPushKind,
+  PENDING_RECEIVE_WALLET_CURRENCIES,
+  withTimeout,
+} from "@services/mongoose/ibex-onchain-pending-receives"
 import { ZapPublisher } from "@services/nostr/zapPublisher"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
 
@@ -307,35 +314,156 @@ const sendSplitReceivedNotification = async (req: PaymentRequest): Promise<void>
   }
 }
 
-const sendOnchainNotification = async (
+// --- On-chain receives (ENG-925) ---
+// IBEX calls the on-chain webhook once per status change (INITIATED, MEMPOOL,
+// BLOCKCHAIN, then CONFIRMED or FAILED) and retries deliveries. Each call
+// updates one tracked receive, so the history can show it as PENDING before
+// IBEX lists it, and claims at most one "incoming" push (first open status)
+// and one "received" push (CONFIRMED). Every failure here is logged and the
+// webhook still answers 200: a store error must never make IBEX stop or
+// repeat a real settlement, and a slow store never holds the 200 longer than
+// PENDING_RECEIVES_TIMEOUT_MS. Only USD and USDT wallets are tracked (their
+// settled rows are what the history lists); any other wallet, or a body
+// without an IBEX transactionId, gets the untracked pre-ENG-925 push.
+
+type OnchainStatusKind = "open" | "confirmed" | "failed" | "unknown"
+
+const onchainStatusOf = (
+  status: unknown,
+): { status: string; kind: OnchainStatusKind } => {
+  // IBEX documents `status` on every call. A body without one is read as the
+  // pre-status behavior: a settled receive.
+  if (status === undefined || status === null || status === "")
+    return { status: "CONFIRMED", kind: "confirmed" }
+  const normalized = String(status).toUpperCase()
+  if ((IBEX_ONCHAIN_OPEN_STATUSES as readonly string[]).includes(normalized))
+    return { status: normalized, kind: "open" }
+  if (normalized === "CONFIRMED") return { status: normalized, kind: "confirmed" }
+  if (normalized === "FAILED") return { status: normalized, kind: "failed" }
+  return { status: normalized, kind: "unknown" }
+}
+
+const asString = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value : undefined
+
+const asNumber = (value: unknown): number | undefined => {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : NaN
+  return Number.isFinite(n) ? n : undefined
+}
+
+type OnchainReceive = {
+  ibexTransactionId: string | undefined
+  status: string
+  kind: OnchainStatusKind
+  amount: number | undefined
+  amountSat: number | undefined
+  txid: string | undefined
+}
+
+// Records the delivery and returns the push this call may send, if any.
+// undefined = nothing to send (already sent, failed, or a stale open status
+// after the receive was final).
+const trackOnchainReceive = async (
   req: PaymentRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  if (!req.paymentContext) return next()
+  receive: OnchainReceive & { ibexTransactionId: string },
+): Promise<OnChainPushKind | undefined | Error> => {
+  const { body } = req
+  const transaction = body?.transaction ?? {}
+  const { receiverWallet } = req.paymentContext!
+  const repo = IbexOnChainPendingReceivesRepository()
 
-  const { transaction } = req.body
+  const upserted = await repo.upsert({
+    ibexTransactionId: receive.ibexTransactionId,
+    ibexLedgerTransactionId: asString(transaction.id),
+    walletId: receiverWallet.id,
+    walletCurrency: receiverWallet.currency,
+    amount: receive.amount,
+    currencyId: asNumber(transaction.currencyId),
+    transactionTypeId: asNumber(transaction.transactionTypeId),
+    amountSat: receive.amountSat,
+    feeSat: asNumber(body?.feeSat),
+    txid: receive.txid,
+    address: asString(body?.destinationAddress),
+    confirmations: asNumber(body?.blockConfirmations),
+    status: receive.status,
+    final: receive.kind !== "open",
+  })
+  if (upserted instanceof Error) return upserted
+  if ("notApplied" in upserted) return undefined
+  if (receive.kind === "failed") return undefined
 
-  const { receiverWallet, recipientAccount, recipientUser } = req.paymentContext
+  const pushKind: OnChainPushKind = receive.kind === "open" ? "pending" : "received"
+  const claimed = await repo.claimPush({
+    ibexTransactionId: receive.ibexTransactionId,
+    kind: pushKind,
+  })
+  if (claimed instanceof Error) return claimed
+  return claimed ? pushKind : undefined
+}
 
-  const usdAmount = USDAmount.dollars(transaction.amount)
-  if (usdAmount instanceof Error) {
-    logger.error(usdAmount, "Invalid transaction amount")
-    return next()
+// The amount in the credited wallet's own currency, as the Lightning push
+// builds it: USD in cents, USDT in micros (labelled by the push content), BTC
+// in sats.
+const onchainPaymentAmount = (
+  currency: WalletCurrency,
+  amount: number | undefined,
+  amountSat: number | undefined,
+): PaymentAmount<WalletCurrency> | undefined => {
+  if (currency === WalletCurrency.Btc) {
+    if (amountSat === undefined) return undefined
+    return {
+      amount: BigInt(Math.round(amountSat)),
+      currency,
+    } as PaymentAmount<WalletCurrency>
+  }
+  if (amount === undefined) return undefined
+  const paymentAmount = toPaymentAmount(currency)(amount)
+  return paymentAmount.amount === undefined ? undefined : paymentAmount
+}
+
+const sendOnchainPush = async (
+  req: PaymentRequest,
+  kind: OnChainPushKind,
+  receive: OnchainReceive,
+): Promise<void> => {
+  const { receiverWallet, recipientAccount, recipientUser } = req.paymentContext!
+
+  const paymentAmount = onchainPaymentAmount(
+    receiverWallet.currency,
+    receive.amount,
+    receive.amountSat,
+  )
+  if (!paymentAmount) {
+    logger.error(
+      { ibexTransactionId: receive.ibexTransactionId, status: receive.status },
+      "Invalid on-chain receive amount; push skipped",
+    )
+    return
   }
 
-  const nResp = await NotificationsService().onChainTxReceived({
+  const args = {
     recipientAccountId: recipientAccount.id,
     recipientWalletId: receiverWallet.id,
-    paymentAmount: usdAmount.asPaymentAmount(),
-    displayPaymentAmount: await toDisplayAmount(recipientAccount.displayCurrency)(
-      transaction.amount,
-    ),
+    paymentAmount,
+    displayPaymentAmount:
+      receive.amountSat === undefined
+        ? undefined
+        : await toDisplayAmount(recipientAccount.displayCurrency)(receive.amountSat),
     recipientDeviceTokens: recipientUser.deviceTokens,
     recipientNotificationSettings: recipientAccount.notificationSettings,
     recipientLanguage: recipientUser.language,
-    txHash: transaction.hash,
-  })
+    txHash: (receive.txid ?? "") as OnChainTxHash,
+  }
+  const notifications = NotificationsService()
+  const nResp =
+    kind === "pending"
+      ? await notifications.onChainTxReceivedPending(args)
+      : await notifications.onChainTxReceived(args)
 
   if (nResp instanceof DeviceTokensNotRegisteredNotificationsServiceError) {
     await removeDeviceTokens({ userId: recipientUser.id, deviceTokens: nResp.tokens })
@@ -343,14 +471,79 @@ const sendOnchainNotification = async (
     logger.error(nResp)
   }
 
-  notifyOpsEvent({
-    flow: "deposit",
-    phase: "succeeded",
-    status: "success",
-    accountId: recipientAccount.id,
-    amount: { value: usdAmount.asDollars(), currency: "USD" },
-    meta: { type: "onchain", txHash: transaction.hash },
-  })
+  if (kind === "received") {
+    notifyOpsEvent({
+      flow: "deposit",
+      phase: "succeeded",
+      status: "success",
+      accountId: recipientAccount.id,
+      amount: { value: receive.amount ?? 0, currency: receiverWallet.currency },
+      meta: { type: "onchain", txHash: receive.txid ?? "" },
+    })
+  }
+}
+
+const handleOnchainReceive = async (
+  req: PaymentRequest,
+  _res: Response,
+  next: NextFunction,
+) => {
+  if (!req.paymentContext) return next()
+
+  try {
+    const body = req.body ?? {}
+    const transaction = body.transaction ?? {}
+    const { status, kind } = onchainStatusOf(body.status)
+    const receive: OnchainReceive = {
+      // Keyed on the top-level IBEX transactionId only: falling back to the
+      // nested ledger id could give one receive two records.
+      ibexTransactionId: asString(body.transactionId),
+      status,
+      kind,
+      amount: asNumber(transaction.amount),
+      amountSat: asNumber(body.amountSat),
+      txid: asString(body.networkTransactionId) ?? asString(transaction.hash),
+    }
+
+    if (kind === "unknown") {
+      logger.warn(
+        { status, ibexTransactionId: receive.ibexTransactionId },
+        "Unknown IBEX on-chain status; ignored",
+      )
+      return next()
+    }
+
+    let push: OnChainPushKind | undefined =
+      kind === "open" ? "pending" : kind === "confirmed" ? "received" : undefined
+
+    const { ibexTransactionId } = receive
+    const tracksCurrency = PENDING_RECEIVE_WALLET_CURRENCIES.includes(
+      req.paymentContext.receiverWallet.currency,
+    )
+    if (!ibexTransactionId || !tracksCurrency) {
+      // Not tracked, so not deduped: the push goes out as it did before
+      // ENG-925.
+      if (!ibexTransactionId)
+        logger.warn({ status }, "On-chain webhook without an IBEX transaction id")
+    } else {
+      const tracked = await withTimeout(
+        trackOnchainReceive(req, { ...receive, ibexTransactionId }),
+      )
+      if (tracked instanceof Error) {
+        // Fail open: a duplicate push beats a silent receive.
+        logger.error(
+          { err: tracked, ibexTransactionId, status },
+          "Failed to track on-chain receive; push sent without dedupe",
+        )
+      } else {
+        push = tracked
+      }
+    }
+
+    if (push) await sendOnchainPush(req, push, receive)
+  } catch (err) {
+    logger.error({ err }, "On-chain receive handling failed")
+  }
 
   next()
 }
@@ -463,7 +656,7 @@ router.post(
   authenticate,
   logRequest,
   fetchPaymentContext,
-  sendOnchainNotification,
+  handleOnchainReceive,
   (_req, resp) => {
     baseLogger.info("Received onchain payment.")
     resp.status(200).end()
