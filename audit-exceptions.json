@@ -1,0 +1,8 @@
+[
+  {
+    "id": "GHSA-qmhq-mh7j-xr7c",
+    "module": "mongodb",
+    "reason": "MongoDB Node.js driver SRV validation can redirect the database connection. It only affects mongodb+srv:// connection strings; Flash connects with plain mongodb:// strings in every environment. The patched driver (>=7.8.0) needs mongoose 9; that upgrade is tracked in ENG-923.",
+    "expires": "2027-03-10"
+  }
+]

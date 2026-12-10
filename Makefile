@@ -173,9 +173,10 @@ create-tmp-env-ci:
 	. ./.env && \
 	envsubst < .env.ci > tmp.env.ci
 
-# 16 is exit code for critical https://classic.yarnpkg.com/lang/en/docs/cli/audit
+# Fails on any critical advisory not accepted in audit-exceptions.json
+# (each exception carries a reason and an expiry date).
 audit:
-	bash -c 'yarn audit --level critical; [[ $$? -ge 16 ]] && exit 1 || exit 0'
+	bash -c 'yarn audit --level critical --json 2>/dev/null | node scripts/audit-critical.js'
 
 mine-block:
 	container_id=$$(docker ps -q -f status=running -f name="bitcoind-1"); \
