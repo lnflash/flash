@@ -5,7 +5,12 @@
 */
 import { AccountValidator } from "@domain/accounts"
 import Ibex from "@services/ibex/client"
-import { IbexError, UnexpectedIbexResponse } from "@services/ibex/errors"
+import {
+  IbexError,
+  UnexpectedIbexResponse,
+  ibexErrorLogFields,
+} from "@services/ibex/errors"
+import { baseLogger } from "@services/logger"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 
 export const createOnChainAddress = async ({
@@ -22,7 +27,16 @@ export const createOnChainAddress = async ({
   if (accountValidator instanceof Error) return accountValidator
 
   const resp = await Ibex.generateBitcoinAddress(walletId)
-  if (resp instanceof IbexError) return resp
-  else if (!resp.address) return new UnexpectedIbexResponse("Address not returned")
-  else return resp.address
+  if (resp instanceof IbexError) {
+    baseLogger.warn(
+      { walletId, ...ibexErrorLogFields(resp) },
+      "IBEX could not create an on-chain address",
+    )
+    return resp
+  }
+  if (!resp.address) {
+    baseLogger.warn({ walletId }, "IBEX created no on-chain address")
+    return new UnexpectedIbexResponse("Address not returned")
+  }
+  return resp.address
 }
