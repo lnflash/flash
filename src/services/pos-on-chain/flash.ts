@@ -3,6 +3,7 @@ import { createOnChainAddress } from "@app/wallets/create-on-chain-address"
 import { effectiveAccountLevel } from "@domain/accounts"
 import { AccountStatus } from "@domain/accounts/primitives"
 import { checkedToWalletId } from "@domain/wallets"
+import { WalletCurrency } from "@domain/shared"
 import { RateLimitConfig } from "@domain/rate-limit"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 import { resolveCashWalletPresentationForAccount } from "@app/cash-wallet-cutover/presentation-for-account"
@@ -74,6 +75,67 @@ const indexerOrigins = (): { origin: string; key: string }[] | null => {
 const minimumLevel = (): AccountLevel | undefined => {
   const raw = (process.env.POS_ONCHAIN_MIN_LEVEL || "").trim()
   return /^[123]$/.test(raw) ? (Number(raw) as AccountLevel) : undefined
+}
+
+/**
+ * The wallet whose IBEX account receives a checkout address issued for the
+ * presented wallet `id`.
+ *
+ * Clients get the presented id from `accountDefaultWallet`, which under the
+ * cash-wallet cutover still answers with the account's legacy USD wallet. IBEX
+ * credits an on-chain receive to the account that owns the address, so an
+ * address issued on the legacy wallet would settle into a wallet the app now
+ * hides. Like the Lightning invoice mutations
+ * (`resolveCashWalletMutationWalletIdForAccount`), the address goes to the
+ * account's active settlement wallet instead.
+ *
+ * Only the custody target changes: the checkout keeps the presented id as its
+ * recipient and in its id. Resolution is read-only (`provisionMissingWallet:
+ * false`): this path is public and unauthenticated, so it never creates a
+ * wallet.
+ *
+ * A failed lookup or resolution fails the sale (the caller retries) rather
+ * than issuing on the presented wallet: that would make a permanent address on
+ * the hidden legacy wallet, the very bug this prevents. Only a non-USD wallet,
+ * or an account whose settlement wallet is the presented wallet itself
+ * (pre-cutover), keeps the presented wallet.
+ */
+const addressWalletId = async (id: WalletId): Promise<WalletId> => {
+  const refuse = (reason: string, error: Error) => {
+    baseLogger.warn(
+      { walletId: id, reason, error: error.name },
+      "POS on-chain checkout: could not resolve the settlement wallet, refusing the address",
+    )
+    return new CheckoutError(
+      "Flash could not issue a receiving address. Retry this sale later.",
+    )
+  }
+  const wallet = await WalletsRepository().findById(id)
+  if (wallet instanceof Error) throw refuse("wallet lookup failed", wallet)
+  // BTC and USDT wallets are their own settlement target.
+  if (wallet.currency !== WalletCurrency.Usd) return id
+  const account = await AccountsRepository().findById(wallet.accountId)
+  if (account instanceof Error) throw refuse("account lookup failed", account)
+  const presentation = await resolveCashWalletPresentationForAccount({
+    account,
+    client: DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES,
+    provisionMissingWallet: false,
+  })
+  if (presentation instanceof Error)
+    throw refuse("cash-wallet presentation failed", presentation)
+  const settlementId = presentation.activeSettlementWallet?.id
+  if (presentation.legacyUsdWallet?.id !== id || !settlementId || settlementId === id) {
+    baseLogger.debug(
+      { walletId: id },
+      "POS on-chain checkout: no distinct settlement wallet, issuing on the presented wallet",
+    )
+    return id
+  }
+  baseLogger.info(
+    { walletId: id, settlementWalletId: settlementId },
+    "POS on-chain checkout: issuing the address on the account's settlement wallet",
+  )
+  return settlementId
 }
 
 export function flashCheckout() {
@@ -168,8 +230,9 @@ export function flashCheckout() {
     async newAddress(recipient) {
       const id = checkedToWalletId(recipient)
       if (id instanceof Error) throw new CheckoutError("Unknown receiving wallet.")
-      // The same account validation and custody provider as Flash's authorized address-create mutation.
-      const result = await createOnChainAddress({ walletId: id })
+      // The same account validation and custody provider as Flash's authorized
+      // address-create mutation, on the wallet the money settles into.
+      const result = await createOnChainAddress({ walletId: await addressWalletId(id) })
       if (result instanceof Error)
         throw new CheckoutError(
           "Flash could not issue a receiving address. Retry this sale later.",

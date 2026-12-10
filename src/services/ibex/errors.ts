@@ -10,14 +10,24 @@ export class IbexError extends DomainError {
   readonly type: string
   readonly level: ErrorLevel
   readonly httpCode?: number
+  // The IBEX error text from the response body (e.g. its `error` field), when
+  // there is one. Unlike `message`, it carries no stack trace or full body.
+  readonly ibexMessage?: string
 
   constructor(err: Error, level: ErrorLevel = ErrorLevel.Critical) {
     super(err)
     this.type = err.name
     this.level = level
     this.httpCode = err instanceof ApiError ? err.httpCode : undefined
+    this.ibexMessage = ibexErrorDetail(err)
   }
 }
+
+/** Short, log-safe fields for an IBEX failure: HTTP status and IBEX error text. */
+export const ibexErrorLogFields = (err: IbexError) => ({
+  status: err.httpCode,
+  error: err.ibexMessage ?? err.type,
+})
 
 export class UnexpectedIbexResponse extends IbexError {
   constructor(message: string, level?: ErrorLevel) {

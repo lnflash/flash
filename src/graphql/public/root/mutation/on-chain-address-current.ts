@@ -7,7 +7,8 @@ import OnChainAddressPayload from "@graphql/public/types/payload/on-chain-addres
 // FLASH FORK: import ibex dependencies
 import Ibex from "@services/ibex/client"
 
-import { IbexError } from "@services/ibex/errors"
+import { IbexError, ibexErrorLogFields } from "@services/ibex/errors"
+import { baseLogger } from "@services/logger"
 
 const OnChainAddressCurrentInput = GT.Input({
   name: "OnChainAddressCurrentInput",
@@ -37,6 +38,10 @@ const OnChainAddressCurrentMutation = GT.Field({
     const resp = await Ibex.generateBitcoinAddress(walletId)
 
     if (resp instanceof IbexError) {
+      baseLogger.warn(
+        { walletId, ...ibexErrorLogFields(resp) },
+        "IBEX could not create an on-chain address",
+      )
       return { errors: [mapAndParseErrorForGqlResponse(resp)] }
     }
 

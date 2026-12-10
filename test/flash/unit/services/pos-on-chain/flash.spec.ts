@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto"
+import { createHash, randomUUID } from "crypto"
 
 import { networks, payments } from "bitcoinjs-lib"
 
@@ -353,6 +353,137 @@ describe("flashCheckout address allocation", () => {
       RateLimitConfig.posOnChainAddressCreatePerIp,
     )
   })
+})
+
+describe("flashCheckout settlement wallet", () => {
+  // The presented wallet is the legacy USD wallet `walletId`; after the cash-wallet
+  // cutover its account settles into a USDT wallet. Default (POS) clients get the
+  // legacy_usd_compat shape: the legacy wallet stays the default, USDT settles.
+  const usdtWalletId = randomUUID()
+  const cutover = {
+    defaultWalletId: walletId,
+    legacyUsdWallet: { id: walletId, currency: "USD" },
+    activeSettlementWallet: { id: usdtWalletId, currency: "USDT" },
+  }
+  const newAddressCalls = () =>
+    presentation.mock.calls.filter(([args]) => args.provisionMissingWallet === false)
+  let warn: jest.SpyInstance
+  beforeEach(() => {
+    warn = jest.spyOn(baseLogger, "warn").mockImplementation(() => undefined)
+  })
+  afterEach(() => warn.mockRestore())
+
+  it("issues the address on the settlement wallet, keeping the presented wallet as recipient and in the id", async () => {
+    presentation.mockResolvedValue(cutover)
+    const request = sale(++n)
+    const checkout = await flashCheckout()!.create(request, ip)
+    expect(allocate).toHaveBeenCalledTimes(1)
+    expect(allocate).toHaveBeenCalledWith({ walletId: usdtWalletId })
+    expect(checkout.recipientWalletId).toBe(walletId)
+    expect(checkout.id).toBe(
+      createHash("sha256")
+        .update("flash-pos-chain-v1/" + walletId + "/" + request.requestId)
+        .digest("hex"),
+    )
+    expect(checkout.address).toBe(address)
+    // Read-only resolution for the address: this public path never creates a wallet.
+    expect(newAddressCalls()).toEqual([
+      [
+        {
+          account: { id: accountId, status: "active", level: 1 },
+          client: {
+            cashWalletPresentation: "legacy_compat",
+            hasUsdtCashWalletSupport: false,
+          },
+          provisionMissingWallet: false,
+        },
+      ],
+    ])
+  })
+
+  it("leaves a USDT wallet presented directly unchanged, without resolving again", async () => {
+    mockFindWallet.mockResolvedValue({ id: walletId, accountId, currency: "USDT" })
+    await flashCheckout()!.create(sale(++n), ip)
+    expect(allocate).toHaveBeenCalledWith({ walletId })
+    expect(newAddressCalls()).toHaveLength(0)
+  })
+
+  it("leaves a BTC wallet unchanged if one reaches allocation", async () => {
+    // enabled() and limitNew() see a USD wallet; only the address step sees BTC.
+    mockFindWallet
+      .mockResolvedValueOnce({ id: walletId, accountId, currency: "USD" })
+      .mockResolvedValueOnce({ id: walletId, accountId, currency: "USD" })
+      .mockResolvedValueOnce({ id: walletId, accountId, currency: "BTC" })
+    await flashCheckout()!.create(sale(++n), ip)
+    expect(allocate).toHaveBeenCalledWith({ walletId })
+    expect(newAddressCalls()).toHaveLength(0)
+  })
+
+  it.each([
+    [
+      "before the cutover (the legacy wallet is its own settlement wallet)",
+      {
+        defaultWalletId: walletId,
+        legacyUsdWallet: { id: walletId },
+        activeSettlementWallet: { id: walletId },
+      },
+    ],
+    ["with no legacy wallet in the presentation", { defaultWalletId: walletId }],
+  ])("leaves a USD wallet unchanged %s", async (_, shape) => {
+    presentation.mockResolvedValue(shape)
+    await flashCheckout()!.create(sale(++n), ip)
+    expect(allocate).toHaveBeenCalledWith({ walletId })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it("refuses the address, and logs, when resolution fails", async () => {
+    presentation.mockImplementation(async (args) =>
+      args.provisionMissingWallet === false
+        ? new Error("cutover config unreadable")
+        : cutover,
+    )
+    await expect(flashCheckout()!.create(sale(++n), ip)).rejects.toThrow(
+      "Flash could not issue a receiving address. Retry this sale later.",
+    )
+    expect(allocate).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(
+      { walletId, reason: "cash-wallet presentation failed", error: "Error" },
+      expect.stringMatching(/refusing the address/),
+    )
+  })
+
+  it.each([
+    [
+      "wallet",
+      () =>
+        mockFindWallet
+          .mockResolvedValueOnce({ id: walletId, accountId, currency: "USD" })
+          .mockResolvedValueOnce({ id: walletId, accountId, currency: "USD" })
+          .mockResolvedValueOnce(new Error("not found")),
+    ],
+    [
+      "account",
+      () =>
+        mockFindAccount
+          .mockResolvedValueOnce({ id: accountId, status: "active", level: 1 })
+          .mockResolvedValueOnce({ id: accountId, status: "active", level: 1 })
+          .mockResolvedValueOnce(new Error("not found")),
+    ],
+  ])(
+    "refuses the address when the %s lookup fails at allocation",
+    async (what, arrange) => {
+      presentation.mockResolvedValue(cutover)
+      arrange()
+      await expect(flashCheckout()!.create(sale(++n), ip)).rejects.toThrow(
+        "Flash could not issue a receiving address. Retry this sale later.",
+      )
+      expect(allocate).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ walletId, reason: `${what} lookup failed` }),
+        expect.any(String),
+      )
+    },
+  )
 })
 
 describe("flashCheckout indexer failover", () => {
