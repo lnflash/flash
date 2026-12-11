@@ -687,7 +687,7 @@ describe("fake grid", () => {
 
   it("freeze, unfreeze and close follow the transition table", async () => {
     const targets: ("ACTIVE" | "FROZEN" | "CLOSED")[] = ["ACTIVE", "FROZEN", "CLOSED"]
-    const froms: GridCardStatus[] = [
+    const fromStatuses: GridCardStatus[] = [
       "ACTIVE",
       "FROZEN",
       "CLOSED",
@@ -727,7 +727,7 @@ describe("fake grid", () => {
       updated: boolean
     }
     const observations: Observation[] = []
-    for (const from of froms) {
+    for (const from of fromStatuses) {
       for (const to of targets) {
         const setup = await setupCard(from)
         const result = await setup.fake.updateCardStatus(setup.card.id, {
@@ -745,7 +745,7 @@ describe("fake grid", () => {
         })
       }
     }
-    const expectedObservations = froms.flatMap((from) =>
+    const expectedObservations = fromStatuses.flatMap((from) =>
       targets.map((to) => {
         const code = expected[from][to]
         return {

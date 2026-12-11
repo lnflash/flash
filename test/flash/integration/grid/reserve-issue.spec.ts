@@ -3,11 +3,11 @@ import { GridCard as GridCardModel } from "@services/mongoose/schema"
 
 const accountIds: string[] = []
 
-afterAll(async () => {
-  await GridCardModel.deleteMany({ accountId: { $in: accountIds } })
-})
-
 describe("reserveIssue on Mongo", () => {
+  afterAll(async () => {
+    await GridCardModel.deleteMany({ accountId: { $in: accountIds } })
+  })
+
   it("two reservations at once give one row and one key", async () => {
     const accountId = `acct-reserve-${Date.now()}`
     accountIds.push(accountId)

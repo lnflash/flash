@@ -45,12 +45,11 @@ const card = (
   ...overrides,
 })
 
-afterAll(async () => {
-  await GridCardModel.deleteMany({ accountId: { $in: accountIds } })
-  await GridWebhookEvent.deleteMany({ eventId: { $in: eventIds } })
-})
-
 describe("grid card store", () => {
+  afterAll(async () => {
+    await GridCardModel.deleteMany({ accountId: { $in: accountIds } })
+  })
+
   it("rejects a second pending issue while a PENDING row is live", async () => {
     const accountId = newAccountId()
     const first = await insertPending(accountId, issueKeyFor(accountId, 1))
@@ -175,6 +174,10 @@ describe("grid card store", () => {
 })
 
 describe("grid webhook event claims", () => {
+  afterAll(async () => {
+    await GridWebhookEvent.deleteMany({ eventId: { $in: eventIds } })
+  })
+
   it("reports in-flight twice and done after the event is marked", async () => {
     const eventId = newEventId()
     const now = new Date()
