@@ -71,6 +71,8 @@ export const updateCardholderKyc = async (
   }
 }
 
+// Sets the dollar account only when none is stored (missing, null or empty), in one atomic
+// update, and returns the row as stored: a second writer with another id gets the first id.
 export const setCardholderDollarAccount = async (
   customerId: string,
   internalAccountId: string,
@@ -78,11 +80,13 @@ export const setCardholderDollarAccount = async (
   try {
     await ensureGridIndexes()
     const record = await GridCardholder.findOneAndUpdate(
-      { customerId: { $eq: customerId } },
+      { customerId: { $eq: customerId }, internalAccountId: { $in: [null, ""] } },
       { $set: { internalAccountId, updatedAt: new Date() } },
       { new: true },
     )
-    return record || new CouldNotFindError("Cardholder not found")
+    if (record) return record
+    const stored = await GridCardholder.findOne({ customerId: { $eq: customerId } })
+    return stored || new CouldNotFindError("Cardholder not found")
   } catch (error) {
     return parseRepositoryError(error)
   }

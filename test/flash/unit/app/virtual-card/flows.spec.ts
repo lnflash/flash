@@ -1,4 +1,5 @@
 import {
+  DOLLAR_ACCOUNT_WAIT_MS,
   buildCreateCustomerRequest,
   createIdentityLink,
   currentTerms,
@@ -14,6 +15,7 @@ import {
   TEST_MERCHANTS,
   VirtualCardState,
 } from "@app/virtual-card"
+import { dollarAccountIdOf } from "@app/virtual-card/common"
 import { GridApi } from "@services/grid/api"
 import {
   GridApiError,
@@ -982,5 +984,89 @@ describe("start when the provider is slow or the customer already exists (ENG-92
     expect(await startWith(sleep)).toBeInstanceOf(GridUnavailableError)
     expect(await startWith(sleep)).toBeInstanceOf(GridUnavailableError)
     expect(mockEnv.holders.rows.map((row) => row.accountId)).toEqual(["acct-10"])
+  })
+
+  it("state read without the dollar account: not-ready waits, a 401 is the error it is", async () => {
+    const fake = setup()
+    fake.delayAccounts(Infinity)
+    const { sleep } = recordSleeps()
+    ok(await startWith(sleep))
+
+    expect(ok(await getVirtualCardState(ACCOUNT)).step).toBe("IDENTITY_PENDING")
+
+    jest
+      .spyOn(fake, "listInternalAccounts")
+      .mockResolvedValueOnce(
+        new GridApiError({ status: 401, code: "UNAUTHORIZED", reason: "bad key" }),
+      )
+    const failed = await getVirtualCardState(ACCOUNT)
+    expect(failed).toBeInstanceOf(GridApiError)
+    expect((failed as GridApiError).status).toBe(401)
+  })
+
+  it("state read: a row older than the wait with no dollar account is unavailable", async () => {
+    const fake = setup()
+    fake.delayAccounts(Infinity)
+    const { sleep } = recordSleeps()
+    ok(await startWith(sleep))
+    mockEnv.holders.rows[0].createdAt = new Date(
+      Date.now() - DOLLAR_ACCOUNT_WAIT_MS - 1000,
+    )
+
+    expect(await getVirtualCardState(ACCOUNT)).toBeInstanceOf(GridUnavailableError)
+
+    // Once the account exists the same old row is READY.
+    fake.releaseAccounts()
+    expect(ok(await getVirtualCardState(ACCOUNT)).step).toBe("READY")
+  })
+
+  it("two writes of the dollar account keep the first; the later reader gets the stored id", async () => {
+    const fake = setup()
+    fake.delayAccounts(Infinity)
+    const { sleep } = recordSleeps()
+    ok(await startWith(sleep))
+    const stale = { ...mockEnv.holders.rows[0] }
+    const holder = mockEnv.holders.rows[0]
+
+    ok(
+      await mockEnv.holders.setCardholderDollarAccount(
+        holder.customerId,
+        "Account:first",
+      ),
+    )
+    fake.releaseAccounts()
+    expect(ok(await dollarAccountIdOf(stale))).toBe("Account:first")
+    expect(mockEnv.holders.rows[0].internalAccountId).toBe("Account:first")
+  })
+
+  it("an adopted customer keeps the first attempt's consent record", async () => {
+    const fake = setup()
+    fake.refuseRepeatCreate()
+    const { sleep } = recordSleeps()
+    jest
+      .spyOn(mockEnv.holders, "createCardholder")
+      .mockResolvedValueOnce(new Error("database unavailable"))
+    expect(await startWith(sleep)).toBeInstanceOf(Error)
+    const first = ok(await fake.listCustomersByPlatformId(ACCOUNT.id)).data[0]
+
+    ok(
+      await startVirtualCard({
+        account: ACCOUNT,
+        legalName: LEGAL_NAME,
+        termsVersion: await termsVersion(),
+        acceptTerms: true,
+        ip: "198.51.100.9",
+        sleep,
+      }),
+    )
+    const consents = mockEnv.holders.rows[0].consents
+    expect(consents).toHaveLength(first.agreementConsents.length)
+    expect(consents.map((c) => c.ipAddress)).toEqual(
+      first.agreementConsents.map((c) => c.ipAddress),
+    )
+    expect(consents.every((c) => c.ipAddress === IP)).toBe(true)
+    expect(consents.map((c) => c.acceptedAt.toISOString())).toEqual(
+      first.agreementConsents.map((c) => new Date(c.acceptedAt).toISOString()),
+    )
   })
 })

@@ -73,9 +73,11 @@ export const dollarAccountIdOf = async (
   const found = await findDollarAccountId(cardholder.customerId)
   if (found instanceof Error) return found
   if (found === undefined) return new GridNotReadyError("The dollar account is not ready")
+  // The write keeps an id already stored, so return the stored one: two racing reads agree.
   const saved = await setCardholderDollarAccount(cardholder.customerId, found)
   if (saved instanceof Error) return saved
-  return found
+  const kept = saved.internalAccountId
+  return typeof kept === "string" && kept.length > 0 ? kept : found
 }
 
 // An APPROVED cardholder with a live card the provider has given an id. Anything else is

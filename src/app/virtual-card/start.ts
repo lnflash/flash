@@ -120,9 +120,11 @@ export const createOrAdoptCustomer = async ({
   api: GridApi
   request: GridCreateCustomerRequest
   accountId: string
-}): Promise<GridCustomer | Error> => {
+}): Promise<{ customer: GridCustomer; adopted: boolean } | Error> => {
   const created = await api.createCustomer(request, customerIdempotencyKey(accountId))
-  if (!(created instanceof GridApiError && created.status === 409)) return created
+  if (!(created instanceof GridApiError && created.status === 409)) {
+    return created instanceof Error ? created : { customer: created, adopted: false }
+  }
 
   const page = await api.listCustomersByPlatformId(accountId)
   if (page instanceof Error) return page
@@ -137,8 +139,12 @@ export const createOrAdoptCustomer = async ({
     )
     return new GridUnavailableError("No single existing customer to adopt")
   }
+  const customer = matches[0]
   virtualCardLogger.info({ accountId, outcome: "customer-adopted" }, "virtual card")
-  return matches[0]
+  if (customer.fullName !== request.fullName) {
+    virtualCardLogger.warn({ accountId, outcome: "adopted-name-differs" }, "virtual card")
+  }
+  return { customer, adopted: true }
 }
 
 export const startVirtualCard = async ({
@@ -194,8 +200,15 @@ export const startVirtualCard = async ({
       acceptedAt: now().toISOString(),
       testIdentity: GridConfig.testIdentity,
     })
-    const customer = await createOrAdoptCustomer({ api, request, accountId: account.id })
-    if (customer instanceof Error) return customer
+    const result = await createOrAdoptCustomer({ api, request, accountId: account.id })
+    if (result instanceof Error) return result
+    const { customer, adopted } = result
+    // An adopted customer keeps the consents the provider recorded on the first attempt,
+    // so our record and the provider's agree.
+    const consents =
+      adopted && (customer.agreementConsents?.length ?? 0) > 0
+        ? customer.agreementConsents
+        : request.agreementConsents
 
     // The row is saved once the customer exists, with or without the dollar account: a
     // start that saved nothing would leave a customer only a retry could find.
@@ -205,7 +218,7 @@ export const startVirtualCard = async ({
       customerId: customer.id,
       internalAccountId,
       kycStatus: customer.kycStatus,
-      consents: request.agreementConsents.map((consent) => ({
+      consents: consents.map((consent) => ({
         type: consent.type,
         termsVersion: consent.termsVersion,
         acceptedAt: new Date(consent.acceptedAt),
