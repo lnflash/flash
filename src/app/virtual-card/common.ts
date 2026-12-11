@@ -1,10 +1,14 @@
 import { GridConfig } from "@config"
 import { CouldNotFindError } from "@domain/errors"
+import { gridApi } from "@services/grid"
 import { GridDisabledError, GridNotReadyError } from "@services/grid/errors"
 import { GridInternalAccount, GridPage } from "@services/grid/types"
 import { redlock } from "@services/lock"
 import { baseLogger } from "@services/logger"
-import { findCardholderByAccountId } from "@services/mongoose/grid-cardholders"
+import {
+  findCardholderByAccountId,
+  setCardholderDollarAccount,
+} from "@services/mongoose/grid-cardholders"
 import { findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 import { IGridCardholderRecord } from "@services/mongoose/schema"
 
@@ -48,6 +52,31 @@ export const findUsdAccount = (
     (account) =>
       account.type === "INTERNAL_FIAT" && account.balance.currency.code === "USD",
   )
+
+// The provider adds a new customer's accounts a moment after the create answers, so
+// undefined means "not there yet", not a fault.
+export const findDollarAccountId = async (
+  customerId: string,
+): Promise<string | undefined | Error> => {
+  const page = await gridApi().listInternalAccounts({ customerId })
+  if (page instanceof Error) return page
+  return findUsdAccount(page)?.id
+}
+
+// The cardholder's dollar account: the stored id, or the provider's once it exists (then
+// stored). GridNotReadyError while the provider has not added it yet.
+export const dollarAccountIdOf = async (
+  cardholder: IGridCardholderRecord,
+): Promise<string | Error> => {
+  const stored = cardholder.internalAccountId
+  if (typeof stored === "string" && stored.length > 0) return stored
+  const found = await findDollarAccountId(cardholder.customerId)
+  if (found instanceof Error) return found
+  if (found === undefined) return new GridNotReadyError("The dollar account is not ready")
+  const saved = await setCardholderDollarAccount(cardholder.customerId, found)
+  if (saved instanceof Error) return saved
+  return found
+}
 
 // An APPROVED cardholder with a live card the provider has given an id. Anything else is
 // the wrong step for reveal, freeze and the test tools.

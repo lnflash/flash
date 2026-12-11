@@ -55,7 +55,9 @@ export interface IGridCardholderConsent {
 export interface IGridCardholderRecord {
   accountId: string
   customerId: string
-  internalAccountId: string
+  // The customer's dollar account. The provider adds it a moment after the customer is
+  // created, so a row saved before it existed has none until it is first needed.
+  internalAccountId?: string
   kycStatus: string
   consents: IGridCardholderConsent[]
   createdAt: Date
@@ -1267,7 +1269,7 @@ const GridCardholderSchema = new Schema<IGridCardholderRecord>(
   {
     accountId: { type: String, required: true, unique: true },
     customerId: { type: String, required: true, unique: true },
-    internalAccountId: { type: String, required: true },
+    internalAccountId: { type: String, required: false },
     kycStatus: { type: String, required: true },
     consents: [
       {

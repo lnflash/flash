@@ -40,6 +40,13 @@ export type FakeGrid = GridApi &
     takeEvents: () => GridEvent[]
     activateCard: (id: string) => Promise<GridCard | GridError>
     failNextCreateCardAfterCommit: () => void
+    // As the live sandbox does: a customer created after this call has no accounts for its
+    // first `listCalls` account lists (Infinity: until releaseAccounts).
+    delayAccounts: (listCalls: number) => void
+    releaseAccounts: () => void
+    // As the live sandbox does: a create for a platformCustomerId that already has a customer
+    // answers 409 CONFLICT, whatever its idempotency key.
+    refuseRepeatCreate: () => void
   }
 
 const AGREEMENTS: GridAgreement[] = [
@@ -288,6 +295,9 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
   let tokenCounter = 0
   let lastStampMs: number | null = null
   let failNextCreateCard = false
+  let accountDelay = 0
+  let conflictOnRepeatCreate = false
+  const hiddenAccountLists = new Map<string, number>()
 
   const stamp = (): string => {
     const current = now().getTime()
@@ -515,6 +525,14 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     idempotencyKey: string,
   ): Promise<GridCustomer | GridError> => {
     calls.push({ method: "createCustomer", args: [req, idempotencyKey] })
+    if (
+      conflictOnRepeatCreate &&
+      Array.from(customers.values()).some(
+        (customer) => customer.platformCustomerId === req.platformCustomerId,
+      )
+    ) {
+      return conflict("CONFLICT", "A customer with that platformCustomerId exists")
+    }
     const stored = customerKeys.get(idempotencyKey)
     if (stored !== undefined) return customerView(stored)
     const email = req.email
@@ -551,6 +569,7 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     }
     customers.set(customer.id, customer)
     customerKeys.set(idempotencyKey, customer)
+    if (accountDelay > 0) hiddenAccountLists.set(customer.id, accountDelay)
     const codes: CurrencyCode[] = ["USDT", "USDC", "USD", "USDL"]
     for (const code of codes) {
       accounts.push(makeAccount(customer.id, code, t))
@@ -563,6 +582,16 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     const customer = customers.get(customerId)
     if (customer === undefined) return notFound()
     return customerView(customer)
+  }
+
+  const listCustomersByPlatformId = async (
+    platformCustomerId: string,
+  ): Promise<GridPage<GridCustomer> | GridError> => {
+    calls.push({ method: "listCustomersByPlatformId", args: [platformCustomerId] })
+    const rows = Array.from(customers.values())
+      .filter((customer) => customer.platformCustomerId === platformCustomerId)
+      .map(customerView)
+    return pageOf(rows, false, rows.length, "")
   }
 
   const createKycLink = async (customerId: string): Promise<GridKycLink | GridError> => {
@@ -582,6 +611,11 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     calls.push({ method: "listInternalAccounts", args: [args] })
     const customer = customers.get(args.customerId)
     if (customer === undefined) return notFound()
+    const hidden = hiddenAccountLists.get(args.customerId) ?? 0
+    if (hidden > 0) {
+      hiddenAccountLists.set(args.customerId, hidden - 1)
+      return pageOf([], false, 0, "")
+    }
     const rows = accounts
       .filter((account) => account.customerId === args.customerId)
       .map(accountView)
@@ -815,9 +849,20 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     takeEvents,
     activateCard,
     failNextCreateCardAfterCommit,
+    delayAccounts: (listCalls: number) => {
+      accountDelay = listCalls
+    },
+    releaseAccounts: () => {
+      accountDelay = 0
+      hiddenAccountLists.clear()
+    },
+    refuseRepeatCreate: () => {
+      conflictOnRepeatCreate = true
+    },
     getAgreements,
     createCustomer,
     getCustomer,
+    listCustomersByPlatformId,
     createKycLink,
     listInternalAccounts,
     createCard,

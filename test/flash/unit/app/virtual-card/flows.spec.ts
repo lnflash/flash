@@ -16,6 +16,7 @@ import {
 } from "@app/virtual-card"
 import { GridApi } from "@services/grid/api"
 import {
+  GridApiError,
   GridCardExistsError,
   GridDisabledError,
   GridNotReadyError,
@@ -111,6 +112,8 @@ jest.mock("@services/mongoose/grid-cardholders", () => ({
     mockEnv.holders.findCardholderByCustomerId(id),
   updateCardholderKyc: (id: string, status: string) =>
     mockEnv.holders.updateCardholderKyc(id, status),
+  setCardholderDollarAccount: (id: string, accountId: string) =>
+    mockEnv.holders.setCardholderDollarAccount(id, accountId),
 }))
 
 jest.mock("@services/mongoose/grid-cards", () => {
@@ -842,3 +845,142 @@ const asDocument = <T extends object>(plain: T): T => {
   expect({ ...doc }).toEqual({})
   return doc
 }
+
+describe("start when the provider is slow or the customer already exists (ENG-927)", () => {
+  const recordSleeps = () => {
+    const slept: number[] = []
+    const sleep = async (ms: number) => {
+      slept.push(ms)
+    }
+    return { slept, sleep }
+  }
+
+  const startWith = async (
+    sleep: (ms: number) => Promise<void>,
+    account: Account = ACCOUNT,
+  ) =>
+    startVirtualCard({
+      account,
+      legalName: LEGAL_NAME,
+      termsVersion: await termsVersion(),
+      acceptTerms: true,
+      ip: IP,
+      sleep,
+    })
+
+  const usdIdOf = async (fake: FakeGrid, customerId: string) => {
+    const page = ok(await fake.listInternalAccounts({ customerId }))
+    return page.data.find((a) => a.balance.currency.code === "USD")?.id
+  }
+
+  it("the first tap ends READY when the dollar account appears a moment late", async () => {
+    const fake = setup()
+    fake.delayAccounts(2)
+    const { slept, sleep } = recordSleeps()
+
+    const state = ok(await startWith(sleep))
+    expect(state.step).toBe("READY")
+    expect(slept).toEqual([500, 1000])
+    expect(callsOf(fake, "createCustomer")).toHaveLength(1)
+    const holder = mockEnv.holders.rows[0]
+    expect(holder.internalAccountId).toBe(await usdIdOf(fake, holder.customerId))
+
+    const issued = ok(await issueVirtualCard(ACCOUNT))
+    expect(issued.step).toBe("ACTIVE")
+  })
+
+  it("saves the row when the account never appears in the wait; a later state read completes it", async () => {
+    const fake = setup()
+    fake.delayAccounts(Infinity)
+    const { slept, sleep } = recordSleeps()
+
+    const state = ok(await startWith(sleep))
+    expect(state.step).toBe("IDENTITY_PENDING")
+    expect(slept).toEqual([500, 1000, 1500])
+    expect(mockEnv.holders.rows).toHaveLength(1)
+    expect(mockEnv.holders.rows[0].internalAccountId).toBeUndefined()
+
+    // Issue before the account exists waits too, and reserves nothing.
+    expect(await issueVirtualCard(ACCOUNT)).toBeInstanceOf(GridNotReadyError)
+    expect(mockEnv.cards.rows).toHaveLength(0)
+    expect(callsOf(fake, "createCard")).toHaveLength(0)
+
+    fake.releaseAccounts()
+    const later = ok(await getVirtualCardState(ACCOUNT))
+    expect(later.step).toBe("READY")
+    const holder = mockEnv.holders.rows[0]
+    expect(holder.internalAccountId).toBe(await usdIdOf(fake, holder.customerId))
+
+    const issued = ok(await issueVirtualCard(ACCOUNT))
+    expect(issued.step).toBe("ACTIVE")
+    const funded = ok(await testAddMoney({ account: ACCOUNT, amountCents: 700 }))
+    expect(funded.balance?.availableCents).toBe(700)
+    expect(callsOf(fake, "createCustomer")).toHaveLength(1)
+  })
+
+  it("a retry after a half-done first attempt adopts the existing customer", async () => {
+    const fake = setup()
+    fake.refuseRepeatCreate()
+    const { sleep } = recordSleeps()
+    jest
+      .spyOn(mockEnv.holders, "createCardholder")
+      .mockResolvedValueOnce(new Error("database unavailable"))
+
+    expect(await startWith(sleep)).toBeInstanceOf(Error)
+    expect(mockEnv.holders.rows).toHaveLength(0)
+    const first = ok(await fake.listCustomersByPlatformId(ACCOUNT.id)).data
+    expect(first).toHaveLength(1)
+
+    const state = ok(await startWith(sleep))
+    expect(state.step).toBe("READY")
+    const created = callsOf(fake, "createCustomer")
+    expect(created).toHaveLength(2)
+    expect(created[1].args[1]).toBe(created[0].args[1])
+    expect(mockEnv.holders.rows).toHaveLength(1)
+    expect(mockEnv.holders.rows[0].customerId).toBe(first[0].id)
+    expect(ok(await issueVirtualCard(ACCOUNT)).step).toBe("ACTIVE")
+  })
+
+  it("a 409 with no matching customer is an error and saves nothing", async () => {
+    const fake = setup()
+    const { sleep } = recordSleeps()
+    jest
+      .spyOn(fake, "createCustomer")
+      .mockResolvedValueOnce(
+        new GridApiError({ status: 409, code: "CONFLICT", reason: "exists" }),
+      )
+
+    const result = await startWith(sleep)
+    expect(result).toBeInstanceOf(GridUnavailableError)
+    expect(callsOf(fake, "listCustomersByPlatformId")).toHaveLength(1)
+    expect(mockEnv.holders.rows).toHaveLength(0)
+  })
+
+  it("never adopts a customer filed under another id, nor one of two matches", async () => {
+    const fake = setup()
+    const { sleep } = recordSleeps()
+    const other = { ...ACCOUNT, id: "acct-10" } as unknown as Account
+    ok(await startWith(sleep, other))
+    const stranger = ok(await fake.listCustomersByPlatformId("acct-10")).data[0]
+    const conflict = () =>
+      new GridApiError({ status: 409, code: "CONFLICT", reason: "exists" })
+    jest
+      .spyOn(fake, "createCustomer")
+      .mockResolvedValueOnce(conflict())
+      .mockResolvedValueOnce(conflict())
+    jest
+      .spyOn(fake, "listCustomersByPlatformId")
+      .mockResolvedValueOnce({ data: [stranger], hasMore: false })
+      .mockResolvedValueOnce({
+        data: [
+          { ...stranger, platformCustomerId: ACCOUNT.id },
+          { ...stranger, id: "Customer:other", platformCustomerId: ACCOUNT.id },
+        ],
+        hasMore: false,
+      })
+
+    expect(await startWith(sleep)).toBeInstanceOf(GridUnavailableError)
+    expect(await startWith(sleep)).toBeInstanceOf(GridUnavailableError)
+    expect(mockEnv.holders.rows.map((row) => row.accountId)).toEqual(["acct-10"])
+  })
+})

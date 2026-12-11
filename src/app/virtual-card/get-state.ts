@@ -1,5 +1,6 @@
 import { GridConfig } from "@config"
 import { gridApi, gridSandboxTools } from "@services/grid"
+import { GridError } from "@services/grid/errors"
 import {
   GridCard,
   GridCardStatus,
@@ -10,7 +11,7 @@ import { updateCardholderKyc } from "@services/mongoose/grid-cardholders"
 import { applyCardUpdate, findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 import { IGridCardholderRecord, IGridCardRecord } from "@services/mongoose/schema"
 
-import { findUsdAccount, hasCardId, loadCardholder } from "./common"
+import { dollarAccountIdOf, findUsdAccount, hasCardId, loadCardholder } from "./common"
 import { isPermanentRefusal, recoverPendingIssue } from "./issue-card"
 import { VirtualCardCurrentTerms, currentTerms } from "./terms"
 import { displayMerchant } from "./test-merchants"
@@ -280,7 +281,17 @@ export const buildVirtualCardState = async (
 
   const row = await findLiveCardByAccountId(account.id)
   if (row instanceof Error) return row
-  if (row === undefined) return { step: "READY", purchases: [], testTools: testTools() }
+  if (row === undefined) {
+    // A card needs the dollar account, which the provider adds a moment after the customer.
+    // Until it is there (or while the provider cannot be read) this is a short wait, not an
+    // error; the next read tries again.
+    const funding = await dollarAccountIdOf(cardholder)
+    if (funding instanceof GridError) {
+      return { step: "IDENTITY_PENDING", purchases: [], testTools: testTools() }
+    }
+    if (funding instanceof Error) return funding
+    return { step: "READY", purchases: [], testTools: testTools() }
+  }
 
   let knownCard = options.knownCard
   if (!hasCardId(row)) {

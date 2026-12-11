@@ -11,7 +11,7 @@ import { parseRepositoryError } from "./utils"
 export type CreateCardholderInput = {
   accountId: string
   customerId: string
-  internalAccountId: string
+  internalAccountId?: string
   kycStatus: string
   consents?: IGridCardholderConsent[]
 }
@@ -63,6 +63,23 @@ export const updateCardholderKyc = async (
     const record = await GridCardholder.findOneAndUpdate(
       { customerId: { $eq: customerId } },
       { $set: { kycStatus, updatedAt: new Date() } },
+      { new: true },
+    )
+    return record || new CouldNotFindError("Cardholder not found")
+  } catch (error) {
+    return parseRepositoryError(error)
+  }
+}
+
+export const setCardholderDollarAccount = async (
+  customerId: string,
+  internalAccountId: string,
+): Promise<IGridCardholderRecord | Error> => {
+  try {
+    await ensureGridIndexes()
+    const record = await GridCardholder.findOneAndUpdate(
+      { customerId: { $eq: customerId } },
+      { $set: { internalAccountId, updatedAt: new Date() } },
       { new: true },
     )
     return record || new CouldNotFindError("Cardholder not found")

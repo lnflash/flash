@@ -3,7 +3,7 @@ import { randomUUID } from "crypto"
 import { GridInvalidInputError, GridTestOnlyError } from "@services/grid/errors"
 import { gridSandboxTools } from "@services/grid"
 
-import { checkEnabled, loadIssuedCard } from "./common"
+import { checkEnabled, dollarAccountIdOf, loadIssuedCard } from "./common"
 import { VirtualCardState, buildVirtualCardState } from "./get-state"
 
 export const TEST_MONEY_MIN_CENTS = 1
@@ -31,8 +31,10 @@ export const testAddMoney = async ({
   const issued = await loadIssuedCard(account.id)
   if (issued instanceof Error) return issued
 
+  const dollarAccountId = await dollarAccountIdOf(issued.cardholder)
+  if (dollarAccountId instanceof Error) return dollarAccountId
   const funded = await tools.fundInternalAccount(
-    issued.cardholder.internalAccountId,
+    dollarAccountId,
     amountCents,
     `flash-fund-${randomUUID()}`,
   )

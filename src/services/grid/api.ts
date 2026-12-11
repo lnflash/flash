@@ -27,6 +27,11 @@ export interface GridApi {
     idempotencyKey: string,
   ): Promise<GridCustomer | GridError>
   getCustomer(customerId: string): Promise<GridCustomer | GridError>
+  // The customers filed under one platformCustomerId (our account id). Used only to adopt the
+  // customer a create refused with 409 because it already exists.
+  listCustomersByPlatformId(
+    platformCustomerId: string,
+  ): Promise<GridPage<GridCustomer> | GridError>
   createKycLink(customerId: string): Promise<GridKycLink | GridError>
   listInternalAccounts(args: {
     customerId: string
