@@ -721,6 +721,8 @@ export const IbexConfig = yamlConfig.ibex as IbexConfig
 
 export const BridgeConfig = yamlConfig.bridge as BridgeConfig
 
+export const GridConfig = yamlConfig.grid as GridConfig
+
 export const FygaroConfig = yamlConfig.fygaro as FygaroConfig
 
 export const PaymentSplitsConfig = (yamlConfig.paymentSplits ?? {

@@ -101,6 +101,35 @@ type BridgeConfig = {
   webhook: BridgeWebhook
 }
 
+type GridTestIdentity = {
+  birthDate: string
+  idType: string
+  identifier: string
+  addressLine1: string
+  city: string
+  state: string
+  postalCode: string
+  country: string
+}
+
+type GridWebhookConfig = {
+  publicKey: string
+}
+
+type GridConfig = {
+  enabled: boolean
+  sandboxTools: boolean
+  baseUrl: string
+  clientId: string
+  clientSecret: string
+  timeoutMs: number
+  minAccountLevel: number
+  agreementTypes: string[]
+  fallbackEmailDomain: string
+  testIdentity: GridTestIdentity
+  webhook: GridWebhookConfig
+}
+
 type FygaroWebhookConfig = {
   port: number
   secrets: Record<string, string>
@@ -318,6 +347,7 @@ type YamlSchema = {
   whatsAppAuthBlockedCountries: string[]
   ibex: IbexConfig
   bridge: BridgeConfig
+  grid: GridConfig
   exchangeRates: StaticRates
   cashout: {
     enabled: boolean

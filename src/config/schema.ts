@@ -1067,6 +1067,59 @@ export const configSchema = {
       },
       required: ["enabled", "apiKey", "baseUrl", "developerFeePercent", "webhook"],
     },
+    // Optional, off by default. Every key carries a default so a config file
+    // with no `grid` block still loads (PROD's values never carry one).
+    grid: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean", default: false },
+        sandboxTools: { type: "boolean", default: false },
+        baseUrl: {
+          type: "string",
+          default: "https://api.lightspark.com/grid/2025-10-13",
+        },
+        clientId: { type: "string", default: "" },
+        clientSecret: { type: "string", default: "" },
+        timeoutMs: { type: "integer", default: 10000 },
+        minAccountLevel: { type: "integer", default: 1 },
+        // The three agreement types Grid's sandbox serves (probe of 2026-12-10).
+        agreementTypes: {
+          type: "array",
+          items: { type: "string" },
+          default: [
+            "LIGHTSPARK_END_USER_TERMS",
+            "LIGHTSPARK_E_SIGN_CONSENT",
+            "LIGHTSPARK_PRIVACY_POLICY",
+          ],
+        },
+        fallbackEmailDomain: { type: "string", default: "getflash.io" },
+        testIdentity: {
+          type: "object",
+          properties: {
+            birthDate: { type: "string", default: "1990-01-15" },
+            idType: { type: "string", default: "SSN" },
+            identifier: { type: "string", default: "123-45-6789" },
+            addressLine1: { type: "string", default: "100 Test Street" },
+            city: { type: "string", default: "Miami" },
+            state: { type: "string", default: "FL" },
+            postalCode: { type: "string", default: "33101" },
+            country: { type: "string", default: "US" },
+          },
+          additionalProperties: false,
+          default: {},
+        },
+        webhook: {
+          type: "object",
+          properties: {
+            publicKey: { type: "string", default: "" },
+          },
+          additionalProperties: false,
+          default: {},
+        },
+      },
+      additionalProperties: false,
+      default: {},
+    },
     exchangeRates: {
       type: "object",
     },
