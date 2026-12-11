@@ -1,0 +1,65 @@
+import { RepositoryError } from "@domain/errors"
+
+import { GridCardholder, IGridCardholderConsent, IGridCardholderRecord } from "./schema"
+import { parseRepositoryError } from "./utils"
+
+export type CreateCardholderInput = {
+  accountId: string
+  customerId: string
+  internalAccountId: string
+  kycStatus: string
+  consents?: IGridCardholderConsent[]
+}
+
+export const createCardholder = async (
+  data: CreateCardholderInput,
+): Promise<IGridCardholderRecord | Error> => {
+  try {
+    return await GridCardholder.create({
+      ...data,
+      consents: data.consents ?? [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+  } catch (error) {
+    return parseRepositoryError(error)
+  }
+}
+
+export const findCardholderByAccountId = async (
+  accountId: string,
+): Promise<IGridCardholderRecord | Error> => {
+  try {
+    const record = await GridCardholder.findOne({ accountId: { $eq: accountId } })
+    return record || new RepositoryError("Cardholder not found")
+  } catch (error) {
+    return parseRepositoryError(error)
+  }
+}
+
+export const findCardholderByCustomerId = async (
+  customerId: string,
+): Promise<IGridCardholderRecord | Error> => {
+  try {
+    const record = await GridCardholder.findOne({ customerId: { $eq: customerId } })
+    return record || new RepositoryError("Cardholder not found")
+  } catch (error) {
+    return parseRepositoryError(error)
+  }
+}
+
+export const updateCardholderKyc = async (
+  customerId: string,
+  kycStatus: string,
+): Promise<IGridCardholderRecord | Error> => {
+  try {
+    const record = await GridCardholder.findOneAndUpdate(
+      { customerId: { $eq: customerId } },
+      { $set: { kycStatus, updatedAt: new Date() } },
+      { new: true },
+    )
+    return record || new RepositoryError("Cardholder not found")
+  } catch (error) {
+    return parseRepositoryError(error)
+  }
+}

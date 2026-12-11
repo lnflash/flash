@@ -44,6 +44,46 @@ interface IBridgeExternalAccountRecord {
   updatedAt: Date
 }
 
+export interface IGridCardholderConsent {
+  type: string
+  termsVersion: string
+  acceptedAt: Date
+  ipAddress: string
+  method: string
+}
+
+export interface IGridCardholderRecord {
+  accountId: string
+  customerId: string
+  internalAccountId: string
+  kycStatus: string
+  consents: IGridCardholderConsent[]
+  createdAt: Date
+  updatedAt: Date
+}
+
+export interface IGridCardRecord {
+  // Empty until the provider answers with its card id.
+  cardId?: string | null
+  accountId: string
+  status: string
+  live: boolean
+  last4?: string
+  expMonth?: number
+  expYear?: number
+  issueKey: string
+  gridUpdatedAt?: Date
+  createdAt: Date
+}
+
+export interface IGridWebhookEventRecord {
+  eventId: string
+  type: string
+  state: "processing" | "done"
+  claimedAt: Date
+  receivedAt: Date
+}
+
 interface IBridgeWithdrawalRecord {
   accountId: string
   bridgeTransferId?: string
@@ -1217,6 +1257,63 @@ BridgeReplaySchema.index({ eventType: 1, replayedAt: -1 })
 
 export const BridgeReplay = mongoose.model("BridgeReplay", BridgeReplaySchema)
 
+const GridCardholderSchema = new Schema<IGridCardholderRecord>({
+  accountId: { type: String, required: true, unique: true },
+  customerId: { type: String, required: true, unique: true },
+  internalAccountId: { type: String, required: true },
+  kycStatus: { type: String, required: true },
+  consents: [
+    {
+      _id: false,
+      type: { type: String, required: true },
+      termsVersion: { type: String, required: true },
+      acceptedAt: { type: Date, required: true },
+      ipAddress: { type: String, required: true },
+      method: { type: String, required: true },
+    },
+  ],
+  createdAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+})
+
+const GridCardSchema = new Schema<IGridCardRecord>({
+  cardId: { type: String, unique: true, sparse: true },
+  accountId: { type: String, required: true, index: true },
+  status: { type: String, required: true },
+  live: { type: Boolean, required: true },
+  last4: { type: String },
+  expMonth: { type: Number },
+  expYear: { type: Number },
+  issueKey: { type: String, required: true, unique: true },
+  gridUpdatedAt: { type: Date },
+  createdAt: { type: Date, default: Date.now },
+})
+
+// At most one live card per account. Rows are never deleted; a closed row keeps its
+// issueKey, so a reused key still collides on the unique issueKey index.
+GridCardSchema.index(
+  { accountId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { live: true },
+  },
+)
+
+const GRID_WEBHOOK_EVENT_TTL_SECONDS = 30 * 24 * 60 * 60
+
+const GridWebhookEventSchema = new Schema<IGridWebhookEventRecord>({
+  eventId: { type: String, required: true, unique: true },
+  type: { type: String, required: true },
+  state: { type: String, enum: ["processing", "done"], required: true },
+  claimedAt: { type: Date, required: true },
+  receivedAt: { type: Date, default: Date.now },
+})
+
+GridWebhookEventSchema.index(
+  { receivedAt: 1 },
+  { expireAfterSeconds: GRID_WEBHOOK_EVENT_TTL_SECONDS },
+)
+
 export const BridgeVirtualAccount = mongoose.model<IBridgeVirtualAccountRecord>(
   "BridgeVirtualAccount",
   BridgeVirtualAccountSchema,
@@ -1230,4 +1327,16 @@ export const BridgeExternalAccount = mongoose.model<IBridgeExternalAccountRecord
 export const BridgeWithdrawal = mongoose.model<IBridgeWithdrawalRecord>(
   "BridgeWithdrawal",
   BridgeWithdrawalSchema,
+)
+
+export const GridCardholder = mongoose.model<IGridCardholderRecord>(
+  "GridCardholder",
+  GridCardholderSchema,
+)
+
+export const GridCard = mongoose.model<IGridCardRecord>("GridCard", GridCardSchema)
+
+export const GridWebhookEvent = mongoose.model<IGridWebhookEventRecord>(
+  "GridWebhookEvent",
+  GridWebhookEventSchema,
 )
