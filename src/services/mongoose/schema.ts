@@ -44,6 +44,46 @@ interface IBridgeExternalAccountRecord {
   updatedAt: Date
 }
 
+export interface IGridCardholderConsent {
+  type: string
+  termsVersion: string
+  acceptedAt: Date
+  ipAddress: string
+  method: string
+}
+
+export interface IGridCardholderRecord {
+  accountId: string
+  customerId: string
+  internalAccountId: string
+  kycStatus: string
+  consents: IGridCardholderConsent[]
+  createdAt: Date
+  updatedAt: Date
+}
+
+export interface IGridCardRecord {
+  // Empty until the provider answers with its card id.
+  cardId?: string | null
+  accountId: string
+  status: string
+  live: boolean
+  last4?: string
+  expMonth?: number
+  expYear?: number
+  issueKey: string
+  gridUpdatedAt?: Date
+  createdAt: Date
+}
+
+export interface IGridWebhookEventRecord {
+  eventId: string
+  type: string
+  state: "processing" | "done"
+  claimedAt: Date
+  receivedAt: Date
+}
+
 interface IBridgeWithdrawalRecord {
   accountId: string
   bridgeTransferId?: string
@@ -1217,6 +1257,82 @@ BridgeReplaySchema.index({ eventType: 1, replayedAt: -1 })
 
 export const BridgeReplay = mongoose.model("BridgeReplay", BridgeReplaySchema)
 
+// The three Grid collections are left out of the boot-time syncIndexes and are never
+// auto-created (`autoCreate: false`): `ensureGridIndexes()` below builds their indexes on the
+// first Grid write, and every Grid flow refuses before any write while `grid.enabled` is
+// false. So an environment with the switch off (PROD) gets no Grid collection or index.
+const GRID_SCHEMA_OPTIONS = { autoCreate: false, autoIndex: false } as const
+
+const GridCardholderSchema = new Schema<IGridCardholderRecord>(
+  {
+    accountId: { type: String, required: true, unique: true },
+    customerId: { type: String, required: true, unique: true },
+    internalAccountId: { type: String, required: true },
+    kycStatus: { type: String, required: true },
+    consents: [
+      {
+        _id: false,
+        type: { type: String, required: true },
+        termsVersion: { type: String, required: true },
+        acceptedAt: { type: Date, required: true },
+        ipAddress: { type: String, required: true },
+        method: { type: String, required: true },
+      },
+    ],
+    createdAt: { type: Date, default: Date.now },
+    updatedAt: { type: Date, default: Date.now },
+  },
+  GRID_SCHEMA_OPTIONS,
+)
+
+const GridCardSchema = new Schema<IGridCardRecord>(
+  {
+    cardId: { type: String, unique: true, sparse: true },
+    accountId: { type: String, required: true },
+    status: { type: String, required: true },
+    live: { type: Boolean, required: true },
+    last4: { type: String },
+    expMonth: { type: Number },
+    expYear: { type: Number },
+    issueKey: { type: String, required: true, unique: true },
+    gridUpdatedAt: { type: Date },
+    createdAt: { type: Date, default: Date.now },
+  },
+  GRID_SCHEMA_OPTIONS,
+)
+
+// At most one live card per account. Rows are never deleted; a closed row keeps its
+// issueKey, so a reused key still collides on the unique issueKey index. Named, and the only
+// index on { accountId: 1 }: a second one (a path-level `index: true`) would take the same
+// default name `accountId_1` with other options, and createIndex refuses that, which fails
+// index creation for the whole model.
+GridCardSchema.index(
+  { accountId: 1 },
+  {
+    name: "accountId_live_unique",
+    unique: true,
+    partialFilterExpression: { live: true },
+  },
+)
+
+const GRID_WEBHOOK_EVENT_TTL_SECONDS = 30 * 24 * 60 * 60
+
+const GridWebhookEventSchema = new Schema<IGridWebhookEventRecord>(
+  {
+    eventId: { type: String, required: true, unique: true },
+    type: { type: String, required: true },
+    state: { type: String, enum: ["processing", "done"], required: true },
+    claimedAt: { type: Date, required: true },
+    receivedAt: { type: Date, default: Date.now },
+  },
+  GRID_SCHEMA_OPTIONS,
+)
+
+GridWebhookEventSchema.index(
+  { receivedAt: 1 },
+  { expireAfterSeconds: GRID_WEBHOOK_EVENT_TTL_SECONDS },
+)
+
 export const BridgeVirtualAccount = mongoose.model<IBridgeVirtualAccountRecord>(
   "BridgeVirtualAccount",
   BridgeVirtualAccountSchema,
@@ -1231,3 +1347,37 @@ export const BridgeWithdrawal = mongoose.model<IBridgeWithdrawalRecord>(
   "BridgeWithdrawal",
   BridgeWithdrawalSchema,
 )
+
+export const GridCardholder = mongoose.model<IGridCardholderRecord>(
+  "GridCardholder",
+  GridCardholderSchema,
+)
+
+export const GridCard = mongoose.model<IGridCardRecord>("GridCard", GridCardSchema)
+
+export const GridWebhookEvent = mongoose.model<IGridWebhookEventRecord>(
+  "GridWebhookEvent",
+  GridWebhookEventSchema,
+)
+
+// Skipped by setupMongoConnection's boot-time syncIndexes (src/services/mongodb/index.ts).
+export const GRID_MODEL_NAMES: ReadonlySet<string> = new Set([
+  "GridCardholder",
+  "GridCard",
+  "GridWebhookEvent",
+])
+
+let gridIndexesReady: Promise<unknown> | undefined
+
+// Creates the Grid indexes once per process, before the first Grid write. The one-card,
+// one-cardholder and event dedupe rules rest on these unique indexes. A failure is not
+// cached, so the next write tries again; the write itself fails until it succeeds.
+export const ensureGridIndexes = (): Promise<unknown> =>
+  (gridIndexesReady ??= Promise.all([
+    GridCardholder.createIndexes(),
+    GridCard.createIndexes(),
+    GridWebhookEvent.createIndexes(),
+  ]).catch((error) => {
+    gridIndexesReady = undefined
+    throw error
+  }))

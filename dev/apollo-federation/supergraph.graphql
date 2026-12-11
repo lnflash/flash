@@ -1508,6 +1508,12 @@ type Globals
   instance-wide topup feature flag.
   """
   topupEnabled: Boolean!
+
+  """
+  Whether virtual card entry points should be shown to the
+  user. Controlled by the instance-wide virtual card feature flag.
+  """
+  virtualCardEnabled: Boolean!
 }
 
 type GraphQLApplicationError implements Error
@@ -2270,6 +2276,13 @@ type Mutation
   userUpdateLanguage(input: UserUpdateLanguageInput!): UserUpdateLanguagePayload!
   userUpdateNpub(input: UserUpdateNpubInput!): UserUpdateNpubPayload!
   userUpdateUsername(input: UserUpdateUsernameInput!): UserUpdateUsernamePayload! @deprecated(reason: "Username will be moved to @Handle in Accounts. Also SetUsername naming should be used instead of UpdateUsername to reflect the idempotency of Handles")
+  virtualCardFreeze(input: VirtualCardFreezeInput!): VirtualCardPayload!
+  virtualCardIdentityLink: VirtualCardLinkPayload!
+  virtualCardIssue: VirtualCardPayload!
+  virtualCardReveal: VirtualCardLinkPayload!
+  virtualCardStart(input: VirtualCardStartInput!): VirtualCardPayload!
+  virtualCardTestAddMoney(input: VirtualCardTestMoneyInput!): VirtualCardPayload!
+  virtualCardTestPurchase(input: VirtualCardTestPurchaseInput!): VirtualCardPayload!
 
   """
   Deletes one payment split from a wallet. Splits already triggered still pay out.
@@ -2832,6 +2845,7 @@ type Query
   transactionDetails(input: TransactionDetailsInput!): TransactionDetailsPayload!
   userDefaultWalletId(username: Username!): WalletId! @deprecated(reason: "will be migrated to AccountDefaultWalletId")
   usernameAvailable(username: Username!): Boolean
+  virtualCard: VirtualCardState!
 }
 
 type Quiz
@@ -3647,6 +3661,165 @@ type UserUpdateUsernamePayload
 {
   errors: [Error!]!
   user: User
+}
+
+type VirtualCard
+  @join__type(graph: PUBLIC)
+{
+  brand: String!
+  expMonth: Int
+  expYear: Int
+  id: ID!
+  last4: String
+  status: VirtualCardStatus!
+}
+
+type VirtualCardBalance
+  @join__type(graph: PUBLIC)
+{
+  availableCents: Int!
+  currency: String!
+  pendingCents: Int!
+}
+
+enum VirtualCardDeclineReason
+  @join__type(graph: PUBLIC)
+{
+  BLOCKED @join__enumValue(graph: PUBLIC)
+  CARD_FROZEN @join__enumValue(graph: PUBLIC)
+  NOT_ENOUGH_MONEY @join__enumValue(graph: PUBLIC)
+  OTHER @join__enumValue(graph: PUBLIC)
+}
+
+input VirtualCardFreezeInput
+  @join__type(graph: PUBLIC)
+{
+  frozen: Boolean!
+}
+
+type VirtualCardLinkPayload
+  @join__type(graph: PUBLIC)
+{
+  errors: [Error!]!
+  expiresAt: Timestamp
+  url: String
+}
+
+type VirtualCardPayload
+  @join__type(graph: PUBLIC)
+{
+  errors: [Error!]!
+  state: VirtualCardState
+}
+
+type VirtualCardPurchase
+  @join__type(graph: PUBLIC)
+{
+  amountCents: Int!
+  createdAt: Timestamp!
+  currency: String!
+  declineReason: VirtualCardDeclineReason
+  id: ID!
+  isCredit: Boolean!
+  merchant: String!
+  status: VirtualCardPurchaseStatus!
+}
+
+enum VirtualCardPurchaseStatus
+  @join__type(graph: PUBLIC)
+{
+  DECLINED @join__enumValue(graph: PUBLIC)
+  FAILED @join__enumValue(graph: PUBLIC)
+  PENDING @join__enumValue(graph: PUBLIC)
+  SETTLED @join__enumValue(graph: PUBLIC)
+  VOIDED @join__enumValue(graph: PUBLIC)
+}
+
+input VirtualCardStartInput
+  @join__type(graph: PUBLIC)
+{
+  acceptTerms: Boolean!
+  legalName: String!
+  termsVersion: String!
+}
+
+type VirtualCardState
+  @join__type(graph: PUBLIC)
+{
+  balance: VirtualCardBalance
+  card: VirtualCard
+  purchases: [VirtualCardPurchase!]!
+  step: VirtualCardStep!
+  terms: VirtualCardTerms
+  testTools: Boolean!
+}
+
+enum VirtualCardStatus
+  @join__type(graph: PUBLIC)
+{
+  ACTIVE @join__enumValue(graph: PUBLIC)
+  CLOSED @join__enumValue(graph: PUBLIC)
+  FROZEN @join__enumValue(graph: PUBLIC)
+  PROCESSING @join__enumValue(graph: PUBLIC)
+}
+
+enum VirtualCardStep
+  @join__type(graph: PUBLIC)
+{
+  ACTIVE @join__enumValue(graph: PUBLIC)
+  CLOSED @join__enumValue(graph: PUBLIC)
+  FROZEN @join__enumValue(graph: PUBLIC)
+  IDENTITY_NEEDED @join__enumValue(graph: PUBLIC)
+  IDENTITY_PENDING @join__enumValue(graph: PUBLIC)
+  IDENTITY_REJECTED @join__enumValue(graph: PUBLIC)
+  ISSUING @join__enumValue(graph: PUBLIC)
+  NOT_STARTED @join__enumValue(graph: PUBLIC)
+  OFF @join__enumValue(graph: PUBLIC)
+  READY @join__enumValue(graph: PUBLIC)
+}
+
+type VirtualCardTerms
+  @join__type(graph: PUBLIC)
+{
+  documents: [VirtualCardTermsDocument!]!
+  version: String!
+}
+
+type VirtualCardTermsDocument
+  @join__type(graph: PUBLIC)
+{
+  kind: VirtualCardTermsKind!
+  url: String!
+}
+
+enum VirtualCardTermsKind
+  @join__type(graph: PUBLIC)
+{
+  E_SIGN @join__enumValue(graph: PUBLIC)
+  OTHER @join__enumValue(graph: PUBLIC)
+  PRIVACY @join__enumValue(graph: PUBLIC)
+  USER_TERMS @join__enumValue(graph: PUBLIC)
+}
+
+enum VirtualCardTestMerchant
+  @join__type(graph: PUBLIC)
+{
+  COFFEE @join__enumValue(graph: PUBLIC)
+  GROCERIES @join__enumValue(graph: PUBLIC)
+  TAXI @join__enumValue(graph: PUBLIC)
+}
+
+input VirtualCardTestMoneyInput
+  @join__type(graph: PUBLIC)
+{
+  amountCents: Int!
+}
+
+input VirtualCardTestPurchaseInput
+  @join__type(graph: PUBLIC)
+{
+  amountCents: Int!
+  merchant: VirtualCardTestMerchant!
 }
 
 """

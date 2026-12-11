@@ -1,0 +1,49 @@
+{
+  "address": {
+    "line1": "100 Test Street",
+    "city": "Miami",
+    "state": "FL",
+    "postalCode": "33101",
+    "country": "US"
+  },
+  "agreementConsents": [
+    {
+      "acceptanceMethod": "CLICK_TO_ACCEPT",
+      "acceptedAt": "2026-12-11T04:56:11Z",
+      "ipAddress": "203.0.113.10",
+      "termsVersion": "V1",
+      "type": "LIGHTSPARK_END_USER_TERMS"
+    },
+    {
+      "acceptanceMethod": "CLICK_TO_ACCEPT",
+      "acceptedAt": "2026-12-11T04:56:11Z",
+      "ipAddress": "203.0.113.10",
+      "termsVersion": "V1",
+      "type": "LIGHTSPARK_E_SIGN_CONSENT"
+    },
+    {
+      "acceptanceMethod": "CLICK_TO_ACCEPT",
+      "acceptedAt": "2026-12-11T04:56:11Z",
+      "ipAddress": "203.0.113.10",
+      "termsVersion": "V1",
+      "type": "LIGHTSPARK_PRIVACY_POLICY"
+    }
+  ],
+  "birthDate": "1990-01-15",
+  "createdAt": "2026-12-11T04:56:24.258082Z",
+  "customerType": "INDIVIDUAL",
+  "endUserTermsConsent": {
+    "acceptanceMethod": "CLICK_TO_ACCEPT",
+    "acceptedAt": "2026-12-11T04:56:11Z",
+    "ipAddress": "203.0.113.10",
+    "termsVersion": "V1"
+  },
+  "fullName": "Test Cardholder",
+  "id": "Customer:00000000-0000-0000-0000-000000000001",
+  "idType": "SSN",
+  "isDeleted": false,
+  "kycStatus": "APPROVED",
+  "nationality": "US",
+  "platformCustomerId": "flash-account-0001",
+  "updatedAt": "2026-12-11T04:56:24.366541Z"
+}

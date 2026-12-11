@@ -41,6 +41,7 @@ import {
 } from "@graphql/error"
 import { baseLogger } from "@services/logger"
 import { isBankAccountValidationReason } from "@services/frappe/errors"
+import { classifyGridError, type VirtualCardErrorCode } from "@services/grid/errors"
 
 const assertUnreachable = (x: unknown): never => {
   throw new Error(`This should never compile with ${x}`)
@@ -64,8 +65,37 @@ const bridgeGqlError = ({
 // branch on, plus a message that is safe to show as-is.
 const bankAccountGqlError = bridgeGqlError
 
-export const mapError = (error: ApplicationError): CustomApolloError => {
-  const errorName = error.name as ApplicationErrorKey
+type GridErrorName =
+  | "GridError"
+  | "GridApiError"
+  | "GridTimeoutError"
+  | "GridUnavailableError"
+  | "GridUnreadableResponseError"
+  | "GridDisabledError"
+  | "GridTestOnlyError"
+  | "GridNotReadyError"
+  | "GridInvalidInputError"
+  | "GridTermsOutdatedError"
+  | "GridCardExistsError"
+
+// Messages never name the provider, and never repeat what it answered.
+const VIRTUAL_CARD_ERROR_MESSAGES: Record<VirtualCardErrorCode, string> = {
+  VIRTUAL_CARD_DISABLED: "The card is not available on this account",
+  VIRTUAL_CARD_NOT_READY: "The card is not ready yet",
+  VIRTUAL_CARD_TERMS_NEEDED: "Please review and accept the current card terms",
+  VIRTUAL_CARD_IDENTITY_NEEDED: "Please complete identity verification first",
+  VIRTUAL_CARD_LIMIT: "You already have a card",
+  VIRTUAL_CARD_INVALID_STATE: "The card cannot do that right now",
+  VIRTUAL_CARD_UNAVAILABLE: "The card is temporarily unavailable, please try again later",
+  VIRTUAL_CARD_TEST_ONLY: "This is only available in a test environment",
+  VIRTUAL_CARD_INVALID_INPUT: "Some of the details are not valid",
+}
+
+const virtualCardGqlError = (code: VirtualCardErrorCode): CustomApolloError =>
+  bridgeGqlError({ code, message: VIRTUAL_CARD_ERROR_MESSAGES[code] })
+
+export const mapError = (error: Error): CustomApolloError => {
+  const errorName = error.name as ApplicationErrorKey | GridErrorName
   let message = ""
   switch (errorName) {
     case "WithdrawalLimitsExceededError":
@@ -933,6 +963,38 @@ export const mapError = (error: ApplicationError): CustomApolloError => {
       message = error.message || "Bridge API error"
       return bridgeGqlError({ code: "BRIDGE_ERROR", message })
 
+    case "GridDisabledError":
+      return virtualCardGqlError("VIRTUAL_CARD_DISABLED")
+
+    case "GridNotReadyError":
+      return virtualCardGqlError("VIRTUAL_CARD_NOT_READY")
+
+    case "GridTermsOutdatedError":
+      return virtualCardGqlError("VIRTUAL_CARD_TERMS_NEEDED")
+
+    case "GridCardExistsError":
+      return virtualCardGqlError("VIRTUAL_CARD_LIMIT")
+
+    case "GridTestOnlyError":
+      return virtualCardGqlError("VIRTUAL_CARD_TEST_ONLY")
+
+    case "GridInvalidInputError":
+      return virtualCardGqlError("VIRTUAL_CARD_INVALID_INPUT")
+
+    case "GridTimeoutError":
+    case "GridUnavailableError":
+    case "GridUnreadableResponseError":
+      return virtualCardGqlError("VIRTUAL_CARD_UNAVAILABLE")
+
+    // A provider 4xx can still be a known user-facing condition, so each
+    // answer goes through the same classifier the app uses.
+    case "GridApiError":
+      return virtualCardGqlError(classifyGridError(error))
+
+    // After every subclass, so the base class is never the one matched.
+    case "GridError":
+      return virtualCardGqlError("VIRTUAL_CARD_UNAVAILABLE")
+
     // ----------
     // Unhandled below here
     // ----------
@@ -1324,7 +1386,7 @@ export const apolloErrorResponse = (e: CustomApolloError): { errors: IError[] } 
   }
 }
 
-export const mapAndParseErrorForGqlResponse = (err: ApplicationError): IError => {
+export const mapAndParseErrorForGqlResponse = (err: Error): IError => {
   const mappedError = mapError(err)
   return {
     message: mappedError.message,

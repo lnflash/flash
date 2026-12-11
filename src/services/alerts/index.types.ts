@@ -18,6 +18,8 @@ export type AlertSource =
   | "bridge-funds-request"
   // The cron watcher that polls Bridge customer statuses (ENG-889).
   | "bridge-customer-status"
+  // The Grid card API client (ENG-927).
+  | "grid-api"
 
 export interface BridgeAlert {
   dedupKey: string

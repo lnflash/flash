@@ -1,0 +1,22 @@
+{
+  "brand": "VISA",
+  "cardCapabilities": {
+    "supports3dSecurePassword": false,
+    "supportsDigitalWalletTokenization": true,
+    "supportsPanReveal": true,
+    "supportsVelocityLimits": true
+  },
+  "createdAt": "2026-12-11T04:56:34.014567Z",
+  "currency": "USD",
+  "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+  "expMonth": 12,
+  "expYear": 2031,
+  "form": "VIRTUAL",
+  "fundingSource": "InternalAccount:00000000-0000-0000-0000-000000000003",
+  "id": "Card:00000000-0000-0000-0000-000000000001",
+  "last4": "1111",
+  "maxNetworkRiskScore": null,
+  "pinStatus": "NOT_SET",
+  "status": "FROZEN",
+  "updatedAt": "2026-12-11T04:56:50.556481Z"
+}

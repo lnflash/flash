@@ -22,7 +22,7 @@ import { fromObjectId } from "@services/mongoose/utils"
 import { AccountRoles } from "@domain/accounts"
 
 import { baseLogger } from "../logger"
-import { Account } from "../mongoose/schema"
+import { Account, GRID_MODEL_NAMES } from "../mongoose/schema"
 
 export const ledgerAdmin = lazyLoadLedgerAdmin({
   bankOwnerWalletResolver: async () => {
@@ -98,6 +98,9 @@ export const setupMongoConnection = async (syncIndexes = false) => {
     mongoose.set("runValidators", true)
     if (syncIndexes) {
       for (const model in mongoose.models) {
+        // Grid's collections get their indexes on first use (ensureGridIndexes), so an
+        // environment with grid.enabled false never creates them.
+        if (GRID_MODEL_NAMES.has(model)) continue
         baseLogger.info({ model }, "Syncing indexes")
         await mongoose.models[model].syncIndexes()
       }

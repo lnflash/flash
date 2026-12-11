@@ -122,6 +122,12 @@ bridge:
       external_account: "<replace>"
     timestampSkewMs: 300000
 
+grid:
+  enabled: false # flags-off baseline; enable per environment via config overrides
+  sandboxTools: false
+  webhook:
+    publicKey: "" # real key injected via config overrides; never commit a real key
+
 # See Foreign Exchange Rates: https://www.firstglobal-bank.com/
 exchangeRates:
   USD:

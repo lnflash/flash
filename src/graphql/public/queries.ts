@@ -35,6 +35,7 @@ import InvitePreviewQuery from "./root/query/invite-preview"
 import CashoutRateQuery from "./root/query/cashout-rate"
 import MyReferralsQuery from "./root/query/my-referrals"
 import SearchUsernamesQuery from "./root/query/search-usernames"
+import VirtualCardQuery from "./root/query/virtual-card"
 
 import { posOnChain } from "./pos-on-chain"
 import { posUsdt } from "./pos-usdt"
@@ -79,6 +80,7 @@ export const queryFields = {
       cashoutRate: CashoutRateQuery,
       myReferrals: MyReferralsQuery,
       searchUsernames: SearchUsernamesQuery,
+      virtualCard: VirtualCardQuery,
     },
     atWalletLevel: {
       onChainTxFee: OnChainTxFeeQuery,

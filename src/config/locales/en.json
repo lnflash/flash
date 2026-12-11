@@ -148,6 +148,16 @@
         "title": "Payment split turned off",
         "body": "We could not send a {{amount}} payment split because the recipient's account is no longer active. We turned this split off. The money is still in your wallet."
       }
+    },
+    "virtualCard": {
+      "purchase": {
+        "title": "Card",
+        "body": "{{amount}} at {{{merchant}}}"
+      },
+      "declined": {
+        "title": "Card declined",
+        "body": "{{amount}} at {{{merchant}}} was declined"
+      }
     }
   }
 }

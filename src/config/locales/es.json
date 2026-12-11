@@ -144,6 +144,16 @@
         "title": "División de pago desactivada",
         "body": "No pudimos enviar una división de pago de {{amount}} porque la cuenta del destinatario ya no está activa. Desactivamos esta división. El dinero sigue en tu billetera."
       }
+    },
+    "virtualCard": {
+      "purchase": {
+        "title": "Tarjeta",
+        "body": "{{amount}} en {{{merchant}}}"
+      },
+      "declined": {
+        "title": "Tarjeta rechazada",
+        "body": "{{amount}} en {{{merchant}}} fue rechazado"
+      }
     }
   }
 }

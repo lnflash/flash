@@ -1,6 +1,7 @@
 import {
   BridgeConfig,
   Cashout,
+  GridConfig,
   NETWORK,
   Topup,
   getFeesConfig,
@@ -46,6 +47,7 @@ const GlobalsQuery = GT.Field({
       topupEnabled: Topup.Enabled,
       cashoutEnabled: Cashout.Enabled,
       bridgeEnabled: BridgeConfig.enabled,
+      virtualCardEnabled: GridConfig.enabled,
       referralRewardEnabled: getReferralRewardConfig().enabled,
       fygaroTopup: fygaroSettings
         ? {

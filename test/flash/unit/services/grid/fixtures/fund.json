@@ -1,0 +1,32 @@
+{
+  "balance": {
+    "amount": 5000,
+    "currency": {
+      "code": "USD",
+      "decimals": 2,
+      "name": "US Dollar",
+      "symbol": "$"
+    }
+  },
+  "cardCapabilities": {
+    "supports3dSecurePassword": false,
+    "supportsDigitalWalletTokenization": true,
+    "supportsPanReveal": true,
+    "supportsVelocityLimits": true
+  },
+  "createdAt": "2026-12-11T04:56:25.594392Z",
+  "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+  "id": "InternalAccount:00000000-0000-0000-0000-000000000003",
+  "status": "ACTIVE",
+  "totalBalance": {
+    "amount": 5000,
+    "currency": {
+      "code": "USD",
+      "decimals": 2,
+      "name": "US Dollar",
+      "symbol": "$"
+    }
+  },
+  "type": "INTERNAL_FIAT",
+  "updatedAt": "2026-12-11T04:56:38.623872Z"
+}

@@ -25,11 +25,12 @@ import {
   isApiKeySessionId,
 } from "@domain/api-keys"
 import { parseUnknownDomainErrorFromUnknown } from "@domain/shared"
+import { gridWebhookRouter } from "@services/grid/webhook/router"
 
 import { MAXIMUM_QUERY_COMPLEXITY, createComplexityPlugin } from "./plugins/complexity"
 
 import authRouter from "./authorization"
-import consentLogRouter, { redactConsentBodyForLog } from "./consent-log"
+import consentLogRouter, { redactBodyForLog, redactUrlForLog } from "./consent-log"
 import kratosCallback from "./event-handlers/kratos"
 import { apiKeyRateLimitMiddleware } from "./middlewares/api-key-rate-limit"
 import healthzHandler from "./middlewares/healthz"
@@ -165,10 +166,12 @@ export const startApolloServer = async ({
           // pino-http evaluates customProps again at response finish, after
           // the consent router's express.json() has populated req.body — so
           // the raw invite token would land in the access logs without this
-          // redaction. Guarded by tests in
-          // test/flash/unit/servers/consent-log.spec.ts.
+          // redaction. The same helper drops the card webhook body and the
+          // variables of any virtualCard operation (the legal name). Guarded by
+          // test/flash/unit/servers/consent-log.spec.ts and
+          // test/flash/unit/services/grid/webhook/log-redaction.spec.ts.
           // @ts-ignore-next-line no-implicit-any error
-          "body": redactConsentBodyForLog(res, req.body),
+          "body": redactBodyForLog(req, res, req.body),
           // @ts-ignore-next-line no-implicit-any error
           "token.sub": req["token"]?.sub,
           // @ts-ignore-next-line no-implicit-any error
@@ -192,7 +195,7 @@ export const startApolloServer = async ({
         req: (req) => ({
           id: req.id,
           method: req.method,
-          url: req.url,
+          url: redactUrlForLog(req.url),
           remoteAddress: req.remoteAddress,
           // headers: req.headers,
         }),
@@ -208,6 +211,9 @@ export const startApolloServer = async ({
   // raw invite token never reaches the logs.
   if (type === "main") {
     app.use("/consent", consentLogRouter)
+    // Card provider webhook (ENG-927): signed events only, answers 503 while
+    // grid.enabled is false. Public, so before the JWT middleware.
+    app.use("/webhooks/card", gridWebhookRouter)
   }
 
   const secret = jwksRsa.expressJwtSecret(getJwksArgs()) as GetVerificationKey // https://github.com/auth0/express-jwt/issues/288#issuecomment-1122524366
