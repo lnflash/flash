@@ -53,6 +53,11 @@ const Globals = GT.Object({
       description: dedent`Whether Bridge (international bank transfer) entry points
         should be shown to the user. Controlled by the instance-wide bridge feature flag.`,
     },
+    virtualCardEnabled: {
+      type: GT.NonNull(GT.Boolean),
+      description: dedent`Whether virtual card entry points should be shown to the
+        user. Controlled by the instance-wide virtual card feature flag.`,
+    },
     referralRewardEnabled: {
       type: GT.NonNull(GT.Boolean),
       description: dedent`Whether referral-reward entry points (e.g. the "invite a

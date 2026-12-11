@@ -86,6 +86,13 @@ import BankAccountAddMutation from "./root/mutation/bank-account-add"
 import BankAccountUpdateMutation from "./root/mutation/bank-account-update"
 import BankAccountSetDefaultMutation from "./root/mutation/bank-account-set-default"
 import BankAccountDeleteMutation from "./root/mutation/bank-account-delete"
+import VirtualCardStartMutation from "./root/mutation/virtual-card-start"
+import VirtualCardIdentityLinkMutation from "./root/mutation/virtual-card-identity-link"
+import VirtualCardIssueMutation from "./root/mutation/virtual-card-issue"
+import VirtualCardRevealMutation from "./root/mutation/virtual-card-reveal"
+import VirtualCardFreezeMutation from "./root/mutation/virtual-card-freeze"
+import VirtualCardTestAddMoneyMutation from "./root/mutation/virtual-card-test-add-money"
+import VirtualCardTestPurchaseMutation from "./root/mutation/virtual-card-test-purchase"
 
 import { posOnChain } from "./pos-on-chain"
 import { posUsdt } from "./pos-usdt"
@@ -172,6 +179,14 @@ export const mutationFields = {
       apiKeyCreate: ApiKeyCreateMutation,
       apiKeyRevoke: ApiKeyRevokeMutation,
       apiKeyRotate: ApiKeyRotateMutation,
+
+      virtualCardStart: VirtualCardStartMutation,
+      virtualCardIdentityLink: VirtualCardIdentityLinkMutation,
+      virtualCardIssue: VirtualCardIssueMutation,
+      virtualCardReveal: VirtualCardRevealMutation,
+      virtualCardFreeze: VirtualCardFreezeMutation,
+      virtualCardTestAddMoney: VirtualCardTestAddMoneyMutation,
+      virtualCardTestPurchase: VirtualCardTestPurchaseMutation,
     },
 
     atWalletLevel: {

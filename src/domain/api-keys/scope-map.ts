@@ -28,6 +28,9 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     bridgeExternalAccounts: "BLOCKED",
     bridgeWithdrawalRequest: "BLOCKED",
     bridgeWithdrawals: "BLOCKED",
+    // The card (ENG-927): identity, the card number page and the card's money.
+    // Session only, like the Bridge rail.
+    virtualCard: "BLOCKED",
     apiKeys: "BLOCKED",
     onChainTxFee: "read:wallet",
     onChainUsdTxFee: "read:wallet",
@@ -70,6 +73,13 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     bridgeRequestWithdrawal: "BLOCKED",
     bridgeInitiateWithdrawal: "BLOCKED",
     bridgeCancelWithdrawalRequest: "BLOCKED",
+    virtualCardStart: "BLOCKED",
+    virtualCardIdentityLink: "BLOCKED",
+    virtualCardIssue: "BLOCKED",
+    virtualCardReveal: "BLOCKED",
+    virtualCardFreeze: "BLOCKED",
+    virtualCardTestAddMoney: "BLOCKED",
+    virtualCardTestPurchase: "BLOCKED",
     // Mints a payment link that charges a card. Interactive-session only, in
     // the same family as the cashout and Bridge money-movement mutations.
     fygaroCheckoutCreate: "BLOCKED",

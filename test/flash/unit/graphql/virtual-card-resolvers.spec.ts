@@ -1,0 +1,416 @@
+const mockGetVirtualCardState = jest.fn()
+const mockStartVirtualCard = jest.fn()
+const mockCreateIdentityLink = jest.fn()
+const mockIssueVirtualCard = jest.fn()
+const mockRevealVirtualCard = jest.fn()
+const mockFreezeVirtualCard = jest.fn()
+const mockTestAddMoney = jest.fn()
+const mockTestPurchase = jest.fn()
+
+jest.mock("@app/virtual-card", () => ({
+  getVirtualCardState: (...args: unknown[]) => mockGetVirtualCardState(...args),
+  startVirtualCard: (...args: unknown[]) => mockStartVirtualCard(...args),
+  createIdentityLink: (...args: unknown[]) => mockCreateIdentityLink(...args),
+  issueVirtualCard: (...args: unknown[]) => mockIssueVirtualCard(...args),
+  revealVirtualCard: (...args: unknown[]) => mockRevealVirtualCard(...args),
+  freezeVirtualCard: (...args: unknown[]) => mockFreezeVirtualCard(...args),
+  testAddMoney: (...args: unknown[]) => mockTestAddMoney(...args),
+  testPurchase: (...args: unknown[]) => mockTestPurchase(...args),
+}))
+
+jest.mock("@services/fygaro/webhook-server/fygaro-settings", () => ({
+  getFygaroSettings: async () => undefined,
+}))
+
+// Only the card flag matters to this surface. Everything else in the config
+// module is the real thing, so the globals query resolves normally.
+jest.mock("@config", () => {
+  const actual = jest.requireActual<typeof import("@config")>("@config")
+  return {
+    ...actual,
+    GridConfig: { ...actual.GridConfig, enabled: true },
+  }
+})
+
+import { GridConfig } from "@config"
+import { GridNotReadyError, GridTestOnlyError } from "@services/grid/errors"
+import GlobalsQuery from "@graphql/public/root/query/globals"
+import VirtualCardQuery from "@graphql/public/root/query/virtual-card"
+import VirtualCardStartMutation from "@graphql/public/root/mutation/virtual-card-start"
+import VirtualCardIdentityLinkMutation from "@graphql/public/root/mutation/virtual-card-identity-link"
+import VirtualCardIssueMutation from "@graphql/public/root/mutation/virtual-card-issue"
+import VirtualCardRevealMutation from "@graphql/public/root/mutation/virtual-card-reveal"
+import VirtualCardFreezeMutation from "@graphql/public/root/mutation/virtual-card-freeze"
+import VirtualCardTestAddMoneyMutation from "@graphql/public/root/mutation/virtual-card-test-add-money"
+import VirtualCardTestPurchaseMutation from "@graphql/public/root/mutation/virtual-card-test-purchase"
+import { VirtualCardTerms } from "@graphql/public/types/object/virtual-card"
+
+type Resolved = {
+  errors?: Array<{ code?: string; message?: string }>
+  state?: unknown
+  url?: unknown
+  expiresAt?: unknown
+  virtualCardEnabled?: boolean
+}
+
+type Resolve = (
+  source: null,
+  args: Record<string, unknown>,
+  context: Record<string, unknown>,
+) => Promise<Resolved>
+
+const ACCOUNT = { id: "account-id" } as never
+const IP = "203.0.113.7"
+const EXPIRES_AT = new Date("2026-12-11T12:00:00.000Z")
+
+// The app's shape, metadata included: each document carries the provider's own
+// document type and served version, which the public type must not expose.
+const STATE = {
+  step: "READY",
+  card: {
+    id: "card-id",
+    status: "ACTIVE",
+    last4: "4242",
+    expMonth: 12,
+    expYear: 2030,
+    brand: "VISA",
+  },
+  balance: { availableCents: 5000, pendingCents: 0, currency: "USD" },
+  purchases: [],
+  terms: {
+    version: "terms-v1",
+    documents: [
+      {
+        kind: "USER_TERMS",
+        url: "https://terms.example.com/user",
+        type: "provider_end_user_terms",
+        version: "2026-01",
+      },
+      {
+        kind: "E_SIGN",
+        url: "https://terms.example.com/e-sign",
+        type: "provider_e_sign_consent",
+        version: "2026-01",
+      },
+      {
+        kind: "PRIVACY",
+        url: "https://terms.example.com/privacy",
+        type: "provider_privacy_policy",
+        version: "2026-02",
+      },
+    ],
+  },
+  testTools: false,
+}
+
+const authContext = () => ({ domainAccount: ACCOUNT, ip: IP })
+
+const resolve = (
+  field: unknown,
+  args: Record<string, unknown> = {},
+  context: Record<string, unknown> = authContext(),
+) => (field as { resolve: Resolve }).resolve(null, args, context)
+
+const allMocks = [
+  mockGetVirtualCardState,
+  mockStartVirtualCard,
+  mockCreateIdentityLink,
+  mockIssueVirtualCard,
+  mockRevealVirtualCard,
+  mockFreezeVirtualCard,
+  mockTestAddMoney,
+  mockTestPurchase,
+]
+
+const expectOnlyCalled = (called: jest.Mock) => {
+  for (const mock of allMocks) {
+    if (mock === called) expect(mock).toHaveBeenCalledTimes(1)
+    else expect(mock).not.toHaveBeenCalled()
+  }
+}
+
+const mockGridConfig = GridConfig as unknown as { enabled: boolean }
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  mockGridConfig.enabled = true
+})
+
+describe("globals.virtualCardEnabled", () => {
+  it("reflects the instance-wide virtual card flag", async () => {
+    const result = await resolve(GlobalsQuery)
+
+    expect(result.virtualCardEnabled).toBe(true)
+    expect(result.virtualCardEnabled).toBe(GridConfig.enabled)
+    expect(typeof result.virtualCardEnabled).toBe("boolean")
+  })
+
+  it("follows the flag when it is switched off", async () => {
+    mockGridConfig.enabled = false
+
+    const result = await resolve(GlobalsQuery)
+
+    expect(result.virtualCardEnabled).toBe(false)
+  })
+})
+
+describe("virtualCard query", () => {
+  it("passes the authenticated account to the app and returns its state", async () => {
+    mockGetVirtualCardState.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardQuery)
+
+    expectOnlyCalled(mockGetVirtualCardState)
+    expect(mockGetVirtualCardState).toHaveBeenCalledWith(ACCOUNT)
+    expect(result).toBe(STATE)
+  })
+
+  it("throws the mapped error instead of returning an error payload", async () => {
+    mockGetVirtualCardState.mockResolvedValue(new GridNotReadyError("not ready"))
+
+    await expect(resolve(VirtualCardQuery)).rejects.toMatchObject({
+      message: "The card is not ready yet",
+      extensions: { code: "VIRTUAL_CARD_NOT_READY" },
+    })
+  })
+})
+
+describe("virtualCard terms", () => {
+  type TermsDocument = { kind: string; url: string }
+
+  const documentsOf = (terms: unknown): TermsDocument[] => {
+    const field = VirtualCardTerms.getFields().documents as unknown as {
+      resolve: (parent: unknown) => TermsDocument[]
+    }
+    return field.resolve(terms)
+  }
+
+  it("returns the three served documents as kind and url only", async () => {
+    mockGetVirtualCardState.mockResolvedValue(STATE)
+
+    const state = (await resolve(VirtualCardQuery)) as unknown as { terms: unknown }
+    const documents = documentsOf(state.terms)
+
+    expect(documents).toHaveLength(3)
+    expect(documents).toEqual([
+      { kind: "USER_TERMS", url: "https://terms.example.com/user" },
+      { kind: "E_SIGN", url: "https://terms.example.com/e-sign" },
+      { kind: "PRIVACY", url: "https://terms.example.com/privacy" },
+    ])
+    for (const document of documents) {
+      expect(Object.keys(document).sort()).toEqual(["kind", "url"])
+    }
+  })
+
+  it("never exposes the provider's internal document metadata", async () => {
+    mockGetVirtualCardState.mockResolvedValue(STATE)
+
+    const state = (await resolve(VirtualCardQuery)) as unknown as { terms: unknown }
+    const serialized = JSON.stringify(documentsOf(state.terms))
+
+    expect(serialized).not.toMatch(/grid|lightspark|bridge/i)
+    expect(serialized).not.toContain("provider_")
+  })
+})
+
+describe("virtualCardStart", () => {
+  const input = {
+    legalName: "Ada Lovelace",
+    termsVersion: "terms-v1",
+    acceptTerms: true,
+  }
+
+  it("passes the input, the account and the request IP to the app", async () => {
+    mockStartVirtualCard.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardStartMutation, { input })
+
+    expectOnlyCalled(mockStartVirtualCard)
+    expect(mockStartVirtualCard).toHaveBeenCalledWith({
+      account: ACCOUNT,
+      legalName: "Ada Lovelace",
+      termsVersion: "terms-v1",
+      acceptTerms: true,
+      ip: IP,
+    })
+    expect(result).toEqual({ errors: [], state: STATE })
+  })
+
+  it("returns the mapped error and no state on failure", async () => {
+    mockStartVirtualCard.mockResolvedValue(new GridTestOnlyError("test only"))
+
+    const result = await resolve(VirtualCardStartMutation, { input })
+
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({
+        code: "VIRTUAL_CARD_TEST_ONLY",
+        message: "This is only available in a test environment",
+      }),
+    ])
+  })
+})
+
+describe("virtualCardIdentityLink", () => {
+  it("returns the link the app built", async () => {
+    mockCreateIdentityLink.mockResolvedValue({
+      url: "https://example.com/kyc",
+      expiresAt: EXPIRES_AT,
+    })
+
+    const result = await resolve(VirtualCardIdentityLinkMutation)
+
+    expectOnlyCalled(mockCreateIdentityLink)
+    expect(mockCreateIdentityLink).toHaveBeenCalledWith(ACCOUNT)
+    expect(result).toEqual({
+      errors: [],
+      url: "https://example.com/kyc",
+      expiresAt: EXPIRES_AT,
+    })
+  })
+
+  it("returns a payload error when the app fails", async () => {
+    mockCreateIdentityLink.mockResolvedValue(new GridNotReadyError("no link"))
+
+    const result = await resolve(VirtualCardIdentityLinkMutation)
+
+    expect(result.url).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_NOT_READY" }),
+    ])
+  })
+})
+
+describe("virtualCardIssue", () => {
+  it("returns the issued state", async () => {
+    mockIssueVirtualCard.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardIssueMutation)
+
+    expectOnlyCalled(mockIssueVirtualCard)
+    expect(mockIssueVirtualCard).toHaveBeenCalledWith(ACCOUNT)
+    expect(result).toEqual({ errors: [], state: STATE })
+  })
+
+  it("returns a payload error when issuing fails", async () => {
+    mockIssueVirtualCard.mockResolvedValue(new GridNotReadyError("not approved"))
+
+    const result = await resolve(VirtualCardIssueMutation)
+
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_NOT_READY" }),
+    ])
+  })
+})
+
+describe("virtualCardReveal", () => {
+  it("returns the reveal link and its expiry", async () => {
+    mockRevealVirtualCard.mockResolvedValue({
+      url: "https://example.com/reveal",
+      expiresAt: EXPIRES_AT,
+    })
+
+    const result = await resolve(VirtualCardRevealMutation)
+
+    expectOnlyCalled(mockRevealVirtualCard)
+    expect(mockRevealVirtualCard).toHaveBeenCalledWith(ACCOUNT)
+    expect(result).toEqual({
+      errors: [],
+      url: "https://example.com/reveal",
+      expiresAt: EXPIRES_AT,
+    })
+  })
+
+  it("returns a payload error when the card cannot be revealed", async () => {
+    mockRevealVirtualCard.mockResolvedValue(new GridNotReadyError("no card"))
+
+    const result = await resolve(VirtualCardRevealMutation)
+
+    expect(result.url).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_NOT_READY" }),
+    ])
+  })
+})
+
+describe("virtualCardFreeze", () => {
+  it("passes the requested frozen state to the app", async () => {
+    mockFreezeVirtualCard.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardFreezeMutation, { input: { frozen: true } })
+
+    expectOnlyCalled(mockFreezeVirtualCard)
+    expect(mockFreezeVirtualCard).toHaveBeenCalledWith({ account: ACCOUNT, frozen: true })
+    expect(result).toEqual({ errors: [], state: STATE })
+  })
+
+  it("returns a payload error when the status change fails", async () => {
+    mockFreezeVirtualCard.mockResolvedValue(new GridNotReadyError("no card"))
+
+    const result = await resolve(VirtualCardFreezeMutation, { input: { frozen: false } })
+
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_NOT_READY" }),
+    ])
+  })
+})
+
+describe("virtualCardTestAddMoney", () => {
+  it("passes the amount to the app", async () => {
+    mockTestAddMoney.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardTestAddMoneyMutation, {
+      input: { amountCents: 2500 },
+    })
+
+    expectOnlyCalled(mockTestAddMoney)
+    expect(mockTestAddMoney).toHaveBeenCalledWith({ account: ACCOUNT, amountCents: 2500 })
+    expect(result).toEqual({ errors: [], state: STATE })
+  })
+
+  it("returns a payload error outside a test environment", async () => {
+    mockTestAddMoney.mockResolvedValue(new GridTestOnlyError("off"))
+
+    const result = await resolve(VirtualCardTestAddMoneyMutation, {
+      input: { amountCents: 2500 },
+    })
+
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_TEST_ONLY" }),
+    ])
+  })
+})
+
+describe("virtualCardTestPurchase", () => {
+  it("passes the amount and merchant to the app", async () => {
+    mockTestPurchase.mockResolvedValue(STATE)
+
+    const result = await resolve(VirtualCardTestPurchaseMutation, {
+      input: { amountCents: 900, merchant: "COFFEE" },
+    })
+
+    expectOnlyCalled(mockTestPurchase)
+    expect(mockTestPurchase).toHaveBeenCalledWith({
+      account: ACCOUNT,
+      amountCents: 900,
+      merchant: "COFFEE",
+    })
+    expect(result).toEqual({ errors: [], state: STATE })
+  })
+
+  it("returns a payload error outside a test environment", async () => {
+    mockTestPurchase.mockResolvedValue(new GridTestOnlyError("off"))
+
+    const result = await resolve(VirtualCardTestPurchaseMutation, {
+      input: { amountCents: 900, merchant: "COFFEE" },
+    })
+
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([
+      expect.objectContaining({ code: "VIRTUAL_CARD_TEST_ONLY" }),
+    ])
+  })
+})
