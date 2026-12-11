@@ -18,8 +18,8 @@ export type GridCardStatusUpdate = {
   reason: string
 }
 
-// The contract every flow uses. `GridHttpClient` implements it against Grid; the test fake
-// (test/flash/unit/services/grid/fake-grid.ts) implements it in memory.
+// The contract every flow uses. `GridHttpClient` implements it against Grid; an in-memory
+// test double under test/flash/unit/services/grid/ implements it for the unit tests.
 export interface GridApi {
   getAgreements(): Promise<GridAgreement[] | GridError>
   createCustomer(
