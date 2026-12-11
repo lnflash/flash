@@ -31,7 +31,9 @@ export const tracedCreateCustomer = (
 
 // Plain async functions over one client, so the span wrapper (which walks own keys) sees every
 // method; a class instance keeps its methods on the prototype. Every other method's first
-// argument is an id or an object of ids.
+// argument is an id or an object of ids, except listCardTransactions, whose first argument
+// also carries the page size and the provider's opaque page cursor, so the cursor appears in
+// span attributes. That is acceptable; app/virtual-card/purchases.ts says why.
 export const traced = (client: GridApi & GridSandboxApi): GridClientApi => ({
   ...wrapAsyncFunctionsToRunInSpan({
     namespace: NAMESPACE,

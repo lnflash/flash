@@ -81,3 +81,15 @@ export const VirtualCardState = GT.Object({
     testTools: { type: GT.NonNull(GT.Boolean) },
   }),
 })
+
+export const VirtualCardPurchasePage = GT.Object({
+  name: "VirtualCardPurchasePage",
+  fields: () => ({
+    purchases: { type: GT.NonNullList(VirtualCardPurchase) },
+    nextCursor: {
+      type: GT.String,
+      description: "Null when there is no older page.",
+      resolve: (parent) => parent.nextCursor ?? null,
+    },
+  }),
+})

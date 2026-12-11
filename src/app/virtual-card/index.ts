@@ -1,6 +1,7 @@
 export * from "./terms"
 export * from "./email"
 export * from "./get-state"
+export * from "./purchases"
 export * from "./start"
 export * from "./identity-link"
 export * from "./issue"

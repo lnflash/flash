@@ -6,6 +6,7 @@ const mockRevealVirtualCard = jest.fn()
 const mockFreezeVirtualCard = jest.fn()
 const mockTestAddMoney = jest.fn()
 const mockTestPurchase = jest.fn()
+const mockListVirtualCardPurchases = jest.fn()
 
 jest.mock("@app/virtual-card", () => ({
   getVirtualCardState: (...args: unknown[]) => mockGetVirtualCardState(...args),
@@ -16,6 +17,8 @@ jest.mock("@app/virtual-card", () => ({
   freezeVirtualCard: (...args: unknown[]) => mockFreezeVirtualCard(...args),
   testAddMoney: (...args: unknown[]) => mockTestAddMoney(...args),
   testPurchase: (...args: unknown[]) => mockTestPurchase(...args),
+  listVirtualCardPurchases: (...args: unknown[]) => mockListVirtualCardPurchases(...args),
+  PURCHASE_PAGE_DEFAULT: 20,
 }))
 
 jest.mock("@services/fygaro/webhook-server/fygaro-settings", () => ({
@@ -33,9 +36,16 @@ jest.mock("@config", () => {
 })
 
 import { GridConfig } from "@config"
-import { GridNotReadyError, GridTestOnlyError } from "@services/grid/errors"
+import { apiKeyScopeForField } from "@domain/api-keys/scope-map"
+import {
+  GridInvalidInputError,
+  GridNotReadyError,
+  GridTestOnlyError,
+  GridUnavailableError,
+} from "@services/grid/errors"
 import GlobalsQuery from "@graphql/public/root/query/globals"
 import VirtualCardQuery from "@graphql/public/root/query/virtual-card"
+import VirtualCardPurchasesQuery from "@graphql/public/root/query/virtual-card-purchases"
 import VirtualCardStartMutation from "@graphql/public/root/mutation/virtual-card-start"
 import VirtualCardIdentityLinkMutation from "@graphql/public/root/mutation/virtual-card-identity-link"
 import VirtualCardIssueMutation from "@graphql/public/root/mutation/virtual-card-issue"
@@ -120,6 +130,7 @@ const allMocks = [
   mockFreezeVirtualCard,
   mockTestAddMoney,
   mockTestPurchase,
+  mockListVirtualCardPurchases,
 ]
 
 const expectOnlyCalled = (called: jest.Mock) => {
@@ -412,5 +423,85 @@ describe("virtualCardTestPurchase", () => {
     expect(result.errors).toEqual([
       expect.objectContaining({ code: "VIRTUAL_CARD_TEST_ONLY" }),
     ])
+  })
+})
+
+describe("virtualCardPurchases query", () => {
+  const PAGE = {
+    purchases: [
+      {
+        id: "tx-1",
+        merchant: "Blue Mountain Coffee",
+        amountCents: 450,
+        currency: "USD",
+        isCredit: false,
+        status: "SETTLED",
+        createdAt: EXPIRES_AT,
+      },
+    ],
+    nextCursor: "cursor-2",
+  }
+
+  it("passes the account, page size and cursor to the app and returns its page", async () => {
+    mockListVirtualCardPurchases.mockResolvedValue(PAGE)
+
+    const result = await resolve(VirtualCardPurchasesQuery, {
+      first: 5,
+      after: "cursor-1",
+    })
+
+    expectOnlyCalled(mockListVirtualCardPurchases)
+    expect(mockListVirtualCardPurchases).toHaveBeenCalledWith({
+      account: ACCOUNT,
+      first: 5,
+      after: "cursor-1",
+    })
+    expect(result).toBe(PAGE)
+  })
+
+  it("an explicit null page size or cursor reads the first page at the default size", async () => {
+    mockListVirtualCardPurchases.mockResolvedValue({ purchases: [] })
+
+    await resolve(VirtualCardPurchasesQuery, { first: null, after: null })
+
+    expect(mockListVirtualCardPurchases).toHaveBeenCalledWith({
+      account: ACCOUNT,
+      first: 20,
+      after: undefined,
+    })
+  })
+
+  it("declares the page size default and a nullable cursor", () => {
+    const field = VirtualCardPurchasesQuery as unknown as {
+      args: Record<string, { defaultValue?: unknown }>
+    }
+    expect(field.args.first.defaultValue).toBe(20)
+    expect(field.args.after.defaultValue).toBeUndefined()
+  })
+
+  it("throws the mapped error for a page size out of range", async () => {
+    mockListVirtualCardPurchases.mockResolvedValue(
+      new GridInvalidInputError("The page size is out of range"),
+    )
+
+    await expect(resolve(VirtualCardPurchasesQuery, { first: 51 })).rejects.toMatchObject(
+      { extensions: { code: "VIRTUAL_CARD_INVALID_INPUT" } },
+    )
+  })
+
+  it("throws a provider error mapped as the state query maps it", async () => {
+    mockListVirtualCardPurchases.mockResolvedValue(new GridUnavailableError("down"))
+    mockGetVirtualCardState.mockResolvedValue(new GridUnavailableError("down"))
+
+    const page = await resolve(VirtualCardPurchasesQuery).catch((error) => error)
+    const state = await resolve(VirtualCardQuery).catch((error) => error)
+
+    expect(page.extensions.code).toBe(state.extensions.code)
+    expect(page.message).toBe(state.message)
+  })
+
+  it("is blocked for API keys like the other card fields", () => {
+    expect(apiKeyScopeForField.virtualCardPurchases).toBe("BLOCKED")
+    expect(apiKeyScopeForField.virtualCard).toBe("BLOCKED")
   })
 })
