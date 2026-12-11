@@ -1,0 +1,4 @@
+{
+  "code": "INVALID_INPUT",
+  "reason": "Customer email is required when the platform supports Spark token embedded wallets."
+}

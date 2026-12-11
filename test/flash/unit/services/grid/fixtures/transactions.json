@@ -1,0 +1,71 @@
+{
+  "data": [
+    {
+      "accountId": "InternalAccount:00000000-0000-0000-0000-000000000003",
+      "authorizedAmount": {
+        "amount": 450,
+        "currency": {
+          "code": "USD",
+          "decimals": 2,
+          "name": "US Dollar",
+          "symbol": "$"
+        }
+      },
+      "authorizedAt": "2026-12-11T04:56:51Z",
+      "cardDeclinedReason": "CARD_NOT_ACTIVE",
+      "cardId": "Card:00000000-0000-0000-0000-000000000001",
+      "createdAt": "2026-12-11T04:56:51.681191Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "description": "Blue Mountain Coffee003",
+      "direction": "DEBIT",
+      "fees": [],
+      "id": "Transaction:00000000-0000-0000-0000-000000000001",
+      "issuerTransactionToken": "fake-issuer-token-0002",
+      "merchant": {
+        "city": "NEW YORK",
+        "country": "US",
+        "descriptor": "Blue Mountain Coffee003",
+        "mcc": "5814",
+        "state": "NY"
+      },
+      "platformCustomerId": "flash-account-0001",
+      "status": "DECLINED",
+      "type": "CARD",
+      "updatedAt": "2026-12-11T04:56:51.839630Z"
+    },
+    {
+      "accountId": "InternalAccount:00000000-0000-0000-0000-000000000003",
+      "authorizedAmount": {
+        "amount": 450,
+        "currency": {
+          "code": "USD",
+          "decimals": 2,
+          "name": "US Dollar",
+          "symbol": "$"
+        }
+      },
+      "authorizedAt": "2026-12-11T04:56:46Z",
+      "cardId": "Card:00000000-0000-0000-0000-000000000001",
+      "createdAt": "2026-12-11T04:56:46.209403Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "description": "Blue Mountain Coffee",
+      "direction": "DEBIT",
+      "fees": [],
+      "id": "Transaction:00000000-0000-0000-0000-000000000002",
+      "issuerTransactionToken": "fake-issuer-token-0001",
+      "merchant": {
+        "city": "NEW YORK",
+        "country": "US",
+        "descriptor": "Blue Mountain Coffee",
+        "mcc": "5814",
+        "state": "NY"
+      },
+      "platformCustomerId": "flash-account-0001",
+      "status": "AUTHORIZED",
+      "type": "CARD",
+      "updatedAt": "2026-12-11T04:56:47.311496Z"
+    }
+  ],
+  "hasMore": false,
+  "totalCount": 2
+}

@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "type": "LIGHTSPARK_END_USER_TERMS",
+      "url": "https://www.lightspark.com/legal/grid/enduserterms",
+      "version": "V1"
+    },
+    {
+      "type": "LIGHTSPARK_E_SIGN_CONSENT",
+      "url": "https://www.lightspark.com/legal/grid/enduserterms#e-sign-consent",
+      "version": "V1"
+    },
+    {
+      "type": "LIGHTSPARK_PRIVACY_POLICY",
+      "url": "https://www.lightspark.com/legal/privacy-policy",
+      "version": "V1"
+    }
+  ]
+}

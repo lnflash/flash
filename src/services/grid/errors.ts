@@ -1,0 +1,75 @@
+import { DomainError, ErrorLevel } from "@domain/shared"
+
+export class GridError extends DomainError {
+  readonly level: ErrorLevel = ErrorLevel.Warn
+}
+
+// A non-2xx answer from Grid. The message carries the status and Grid's code only, never
+// `reason` text that might echo input, never `details`, never a body.
+export class GridApiError extends GridError {
+  readonly status: number
+  readonly code: string
+  readonly reason: string
+
+  constructor({
+    status,
+    code,
+    reason,
+  }: {
+    status: number
+    code: string
+    reason: string
+  }) {
+    super(`Grid API error ${status} ${code}`)
+    this.status = status
+    this.code = code
+    this.reason = reason
+  }
+}
+
+export class GridTimeoutError extends GridError {}
+export class GridUnavailableError extends GridError {}
+export class GridUnreadableResponseError extends GridError {}
+export class GridDisabledError extends GridError {}
+export class GridTestOnlyError extends GridError {}
+export class GridNotReadyError extends GridError {}
+export class GridInvalidInputError extends GridError {}
+export class GridTermsOutdatedError extends GridError {}
+export class GridCardExistsError extends GridError {}
+
+export const VirtualCardErrorCode = {
+  Disabled: "VIRTUAL_CARD_DISABLED",
+  NotReady: "VIRTUAL_CARD_NOT_READY",
+  TermsNeeded: "VIRTUAL_CARD_TERMS_NEEDED",
+  IdentityNeeded: "VIRTUAL_CARD_IDENTITY_NEEDED",
+  Limit: "VIRTUAL_CARD_LIMIT",
+  InvalidState: "VIRTUAL_CARD_INVALID_STATE",
+  Unavailable: "VIRTUAL_CARD_UNAVAILABLE",
+  TestOnly: "VIRTUAL_CARD_TEST_ONLY",
+  InvalidInput: "VIRTUAL_CARD_INVALID_INPUT",
+} as const
+
+export type VirtualCardErrorCode =
+  (typeof VirtualCardErrorCode)[keyof typeof VirtualCardErrorCode]
+
+const TERMS_CODES = new Set(["CARDHOLDER_AGREEMENT_NOT_ACCEPTED"])
+const IDENTITY_CODES = new Set(["CARDHOLDER_KYC_NOT_APPROVED", "CARDHOLDER_INFO_MISSING"])
+const LIMIT_CODES = new Set(["CARD_LIMIT_REACHED", "CARDHOLDER_HOLDS_CARD"])
+
+// PLAN section 4. A Grid 400 INVALID_INPUT is our bug, not the user's: UNAVAILABLE.
+export const classifyGridError = (e: Error): VirtualCardErrorCode => {
+  if (e instanceof GridDisabledError) return VirtualCardErrorCode.Disabled
+  if (e instanceof GridTestOnlyError) return VirtualCardErrorCode.TestOnly
+  if (e instanceof GridNotReadyError) return VirtualCardErrorCode.NotReady
+  if (e instanceof GridInvalidInputError) return VirtualCardErrorCode.InvalidInput
+  if (e instanceof GridTermsOutdatedError) return VirtualCardErrorCode.TermsNeeded
+  if (e instanceof GridCardExistsError) return VirtualCardErrorCode.Limit
+  if (e instanceof GridApiError) {
+    if (TERMS_CODES.has(e.code)) return VirtualCardErrorCode.TermsNeeded
+    if (IDENTITY_CODES.has(e.code)) return VirtualCardErrorCode.IdentityNeeded
+    if (LIMIT_CODES.has(e.code)) return VirtualCardErrorCode.Limit
+    if (e.status === 409) return VirtualCardErrorCode.InvalidState
+    return VirtualCardErrorCode.Unavailable
+  }
+  return VirtualCardErrorCode.Unavailable
+}

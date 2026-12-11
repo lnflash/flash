@@ -1,0 +1,62 @@
+import { GridError } from "./errors"
+import {
+  GridAgreement,
+  GridCard,
+  GridCardTransaction,
+  GridCreateCustomerRequest,
+  GridCustomer,
+  GridInternalAccount,
+  GridKycLink,
+  GridPage,
+  GridRevealResult,
+  GridSimulateResult,
+} from "./types"
+
+export type GridCardStatusUpdate = {
+  status: "ACTIVE" | "FROZEN" | "CLOSED"
+  substatus: string
+  reason: string
+}
+
+// The contract every flow uses. `GridHttpClient` implements it against Grid; the test fake
+// (test/flash/unit/services/grid/fake-grid.ts) implements it in memory.
+export interface GridApi {
+  getAgreements(): Promise<GridAgreement[] | GridError>
+  createCustomer(
+    req: GridCreateCustomerRequest,
+    idempotencyKey: string,
+  ): Promise<GridCustomer | GridError>
+  getCustomer(customerId: string): Promise<GridCustomer | GridError>
+  createKycLink(customerId: string): Promise<GridKycLink | GridError>
+  listInternalAccounts(args: {
+    customerId: string
+  }): Promise<GridPage<GridInternalAccount> | GridError>
+  createCard(
+    args: { customerId: string; fundingSource: string },
+    idempotencyKey: string,
+  ): Promise<GridCard | GridError>
+  getCard(cardId: string): Promise<GridCard | GridError>
+  updateCardStatus(
+    cardId: string,
+    update: GridCardStatusUpdate,
+  ): Promise<GridCard | GridError>
+  revealCard(cardId: string): Promise<GridRevealResult | GridError>
+  listCardTransactions(args: {
+    cardId: string
+    limit: number
+    cursor?: string
+  }): Promise<GridPage<GridCardTransaction> | GridError>
+}
+
+// Sandbox only. Grid answers 404 on /sandbox/* with a production key.
+export interface GridSandboxApi {
+  fundInternalAccount(
+    accountId: string,
+    amountCents: number,
+    idempotencyKey: string,
+  ): Promise<GridInternalAccount | GridError>
+  simulateAuthorization(
+    cardId: string,
+    args: { amountCents: number; descriptor: string; mcc: string },
+  ): Promise<GridSimulateResult | GridError>
+}

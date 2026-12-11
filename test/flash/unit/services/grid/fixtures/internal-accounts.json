@@ -1,0 +1,122 @@
+{
+  "data": [
+    {
+      "balance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDT",
+          "decimals": 6,
+          "name": "Tether",
+          "symbol": "usdt"
+        }
+      },
+      "createdAt": "2026-12-11T04:56:27.044146Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "id": "InternalAccount:00000000-0000-0000-0000-000000000001",
+      "status": "ACTIVE",
+      "totalBalance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDT",
+          "decimals": 6,
+          "name": "Tether",
+          "symbol": "usdt"
+        }
+      },
+      "type": "INTERNAL_CRYPTO",
+      "updatedAt": "2026-12-11T04:56:27.044146Z"
+    },
+    {
+      "balance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDC",
+          "decimals": 6,
+          "name": "USD Coin",
+          "symbol": "usdc"
+        }
+      },
+      "createdAt": "2026-12-11T04:56:25.644597Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "id": "InternalAccount:00000000-0000-0000-0000-000000000002",
+      "status": "ACTIVE",
+      "totalBalance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDC",
+          "decimals": 6,
+          "name": "USD Coin",
+          "symbol": "usdc"
+        }
+      },
+      "type": "INTERNAL_CRYPTO",
+      "updatedAt": "2026-12-11T04:56:25.644597Z"
+    },
+    {
+      "balance": {
+        "amount": 0,
+        "currency": {
+          "code": "USD",
+          "decimals": 2,
+          "name": "US Dollar",
+          "symbol": "$"
+        }
+      },
+      "cardCapabilities": {
+        "supports3dSecurePassword": false,
+        "supportsDigitalWalletTokenization": true,
+        "supportsPanReveal": true,
+        "supportsVelocityLimits": true
+      },
+      "createdAt": "2026-12-11T04:56:25.594392Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "id": "InternalAccount:00000000-0000-0000-0000-000000000003",
+      "status": "ACTIVE",
+      "totalBalance": {
+        "amount": 0,
+        "currency": {
+          "code": "USD",
+          "decimals": 2,
+          "name": "US Dollar",
+          "symbol": "$"
+        }
+      },
+      "type": "INTERNAL_FIAT",
+      "updatedAt": "2026-12-11T04:56:25.594392Z"
+    },
+    {
+      "balance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDL",
+          "decimals": 6,
+          "name": "Lightspark USD",
+          "symbol": "USDL"
+        }
+      },
+      "cardCapabilities": {
+        "supports3dSecurePassword": false,
+        "supportsDigitalWalletTokenization": true,
+        "supportsPanReveal": true,
+        "supportsVelocityLimits": true
+      },
+      "createdAt": "2026-12-11T04:56:24.550061Z",
+      "customerId": "Customer:00000000-0000-0000-0000-000000000001",
+      "id": "InternalAccount:00000000-0000-0000-0000-000000000004",
+      "status": "ACTIVE",
+      "totalBalance": {
+        "amount": 0,
+        "currency": {
+          "code": "USDL",
+          "decimals": 6,
+          "name": "Lightspark USD",
+          "symbol": "USDL"
+        }
+      },
+      "type": "EMBEDDED_WALLET",
+      "updatedAt": "2026-12-11T04:56:25.775982Z"
+    }
+  ],
+  "hasMore": false,
+  "totalCount": 4
+}
