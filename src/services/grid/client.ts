@@ -191,6 +191,21 @@ export class GridHttpClient implements GridApi, GridSandboxApi {
     })
   }
 
+  listCards({
+    customerId,
+    limit,
+  }: {
+    customerId: string
+    limit: number
+  }): Promise<GridPage<GridCard> | GridError> {
+    return this.request<GridPage<GridCard>>({
+      method: "GET",
+      path: "/cards",
+      query: { customerId, limit },
+      retry: "retry",
+    })
+  }
+
   updateCardStatus(
     cardId: string,
     { status, substatus, reason }: GridCardStatusUpdate,

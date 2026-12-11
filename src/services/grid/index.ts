@@ -1,5 +1,5 @@
 import { GridConfig } from "@config"
-import { wrapAsyncFunctionsToRunInSpan } from "@services/tracing"
+import { wrapAsyncFunctionsToRunInSpan, wrapAsyncToRunInSpan } from "@services/tracing"
 
 import { GridApi, GridSandboxApi } from "./api"
 import { GridHttpClient } from "./client"
@@ -8,15 +8,35 @@ export * from "./api"
 
 type GridClientApi = GridApi & GridSandboxApi
 
+const NAMESPACE = "services.grid"
+
+// The span wrapper turns every key of a function's first argument into a span attribute
+// (tracing.ts resolveFunctionSpanOptions), and spans leave the server. The customer request
+// carries the legal name, email, birth date and identifier, so it is never a first
+// argument: the traced function takes the idempotency key first (an account id only) and
+// the request second, which the wrapper does not read.
+export const tracedCreateCustomer = (
+  client: Pick<GridApi, "createCustomer">,
+): GridApi["createCustomer"] => {
+  const traced = wrapAsyncToRunInSpan({
+    namespace: NAMESPACE,
+    fnName: "createCustomer",
+    fn: async (
+      idempotencyKey: string,
+      request: Parameters<GridApi["createCustomer"]>[0],
+    ) => client.createCustomer(request, idempotencyKey),
+  })
+  return (request, idempotencyKey) => traced(idempotencyKey, request)
+}
+
 // Plain async functions over one client, so the span wrapper (which walks own keys) sees every
-// method; a class instance keeps its methods on the prototype.
-const traced = (client: GridHttpClient): GridClientApi =>
-  wrapAsyncFunctionsToRunInSpan({
-    namespace: "services.grid",
+// method; a class instance keeps its methods on the prototype. Every other method's first
+// argument is an id or an object of ids.
+export const traced = (client: GridApi & GridSandboxApi): GridClientApi => ({
+  ...wrapAsyncFunctionsToRunInSpan({
+    namespace: NAMESPACE,
     fns: {
       getAgreements: async () => client.getAgreements(),
-      createCustomer: async (...args: Parameters<GridApi["createCustomer"]>) =>
-        client.createCustomer(...args),
       getCustomer: async (...args: Parameters<GridApi["getCustomer"]>) =>
         client.getCustomer(...args),
       createKycLink: async (...args: Parameters<GridApi["createKycLink"]>) =>
@@ -27,6 +47,8 @@ const traced = (client: GridHttpClient): GridClientApi =>
       createCard: async (...args: Parameters<GridApi["createCard"]>) =>
         client.createCard(...args),
       getCard: async (...args: Parameters<GridApi["getCard"]>) => client.getCard(...args),
+      listCards: async (...args: Parameters<GridApi["listCards"]>) =>
+        client.listCards(...args),
       updateCardStatus: async (...args: Parameters<GridApi["updateCardStatus"]>) =>
         client.updateCardStatus(...args),
       revealCard: async (...args: Parameters<GridApi["revealCard"]>) =>
@@ -41,7 +63,9 @@ const traced = (client: GridHttpClient): GridClientApi =>
         ...args: Parameters<GridSandboxApi["simulateAuthorization"]>
       ) => client.simulateAuthorization(...args),
     },
-  })
+  }),
+  createCustomer: tracedCreateCustomer(client),
+})
 
 let client: GridClientApi | undefined
 

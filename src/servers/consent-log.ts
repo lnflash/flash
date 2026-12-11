@@ -174,32 +174,53 @@ export const redactConsentBodyForLog = (
 
 const WEBHOOK_CARD_PATH = "/webhooks/card"
 
-const redactVirtualCardVariables = (body: unknown): unknown => {
+// Variable keys whose presence anywhere in a GraphQL body's `variables` drops the whole
+// `variables` from the access log. Keyed on the data, not the query text: the app sends
+// persisted queries, whose first request carries only a hash and the operation name.
+const SENSITIVE_VARIABLE_KEYS = new Set(["legalname"])
+const CARD_OPERATION = /virtualcard|visacard/i
+const MAX_DEPTH = 8
+
+const hasSensitiveKey = (value: unknown, depth = 0): boolean => {
+  if (depth > MAX_DEPTH || typeof value !== "object" || value === null) return false
+  if (Array.isArray(value)) return value.some((item) => hasSensitiveKey(item, depth + 1))
+  return Object.entries(value as Record<string, unknown>).some(
+    ([key, item]) =>
+      SENSITIVE_VARIABLE_KEYS.has(key.toLowerCase()) || hasSensitiveKey(item, depth + 1),
+  )
+}
+
+const redactCardVariables = (body: unknown): unknown => {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return body
-  const query = (body as { query?: unknown }).query
-  if (typeof query !== "string" || !query.includes("virtualCard")) return body
+  const { query, operationName, variables } = body as Record<string, unknown>
+  if (variables === undefined) return body
+  const cardOperation =
+    (typeof query === "string" && CARD_OPERATION.test(query)) ||
+    (typeof operationName === "string" && CARD_OPERATION.test(operationName))
+  if (!cardOperation && !hasSensitiveKey(variables)) return body
   return { ...(body as Record<string, unknown>), variables: "[redacted]" }
 }
 
 // The access-log body for every request (graphql-server.ts customProps). Keeps the consent
 // rule above as it is; drops the card webhook body entirely (a signed provider event); and
-// for any GraphQL operation naming `virtualCard` replaces `variables` (the start mutation
-// carries the legal name). Batched GraphQL bodies are checked entry by entry. Every other
-// body comes back unchanged.
+// replaces a GraphQL body's `variables` when any key inside them is a sensitive one (the
+// start mutation's `legalName`) or the query or operation name is a card operation. Batched
+// GraphQL bodies are checked entry by entry. Every other body comes back unchanged.
 export const redactBodyForLog = (
   req: { originalUrl?: string; url?: string },
   res: { locals?: { consentLogIp?: unknown } },
   body: unknown,
 ): unknown => {
-  const url = req.originalUrl ?? req.url ?? ""
+  // Express matches routes case-insensitively, so the redaction does too.
+  const url = (req.originalUrl ?? req.url ?? "").toLowerCase()
   if (url.startsWith(WEBHOOK_CARD_PATH)) return undefined
   const consentChecked = redactConsentBodyForLog(res, body)
   if (consentChecked !== body) return consentChecked
   if (Array.isArray(body)) {
-    const entries = body.map(redactVirtualCardVariables)
+    const entries = body.map(redactCardVariables)
     return entries.some((entry, i) => entry !== body[i]) ? entries : body
   }
-  return redactVirtualCardVariables(body)
+  return redactCardVariables(body)
 }
 
 export default consentLogRouter

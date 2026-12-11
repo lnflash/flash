@@ -6,7 +6,11 @@ import { GrpcInstrumentation } from "@opentelemetry/instrumentation-grpc"
 import { HttpInstrumentation } from "@opentelemetry/instrumentation-http"
 import { IORedisInstrumentation } from "@opentelemetry/instrumentation-ioredis"
 import { MongoDBInstrumentation } from "@opentelemetry/instrumentation-mongodb"
-import { Span as SdkSpan, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base"
+import {
+  ReadableSpan,
+  Span as SdkSpan,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions"
 
@@ -231,7 +235,38 @@ const provider = new NodeTracerProvider({
     }),
   ),
 })
-class SpanProcessorWrapper extends SimpleSpanProcessor {
+// Attribute keys that carry the card holder's personal data. The GraphQL instrumentation runs
+// with allowValues, so every request variable becomes `graphql.variables.<path>`; and the
+// function span wrapper turns a first argument's keys into `code.function.params.<key>`.
+// Matched by the last path segment. ENG-927.
+const SENSITIVE_ATTRIBUTE_LEAF =
+  /(^|\.)(legalName|fullName|birthDate|identifier|panEmbedUrl|kycUrl)$/i
+// With allowValues the query text keeps inline literals: an inline legal name would ride in
+// `graphql.source`.
+const SENSITIVE_SOURCE = /\blegalName\s*:\s*"/i
+export const REDACTED_ATTRIBUTE = "[redacted]"
+
+export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
+  for (const key of Object.keys(attributes)) {
+    const value = attributes[key]
+    if (SENSITIVE_ATTRIBUTE_LEAF.test(key) && value !== undefined && value !== null) {
+      if (typeof value !== "boolean") attributes[key] = REDACTED_ATTRIBUTE
+    } else if (
+      key === "graphql.source" &&
+      typeof value === "string" &&
+      SENSITIVE_SOURCE.test(value)
+    ) {
+      attributes[key] = REDACTED_ATTRIBUTE
+    }
+  }
+}
+
+export class SpanProcessorWrapper extends SimpleSpanProcessor {
+  onEnd(span: ReadableSpan) {
+    scrubSensitiveSpanAttributes(span.attributes as Attributes)
+    super.onEnd(span)
+  }
+
   onStart(span: SdkSpan, parentContext: Context) {
     const ctx = context.active()
     if (ctx) {
@@ -377,7 +412,7 @@ export const asyncRunInSpan = <F extends () => ReturnType<F>>(
   return ret
 }
 
-const resolveFunctionSpanOptions = ({
+export const resolveFunctionSpanOptions = ({
   namespace,
   functionName,
   functionArgs,

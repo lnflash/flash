@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "crypto"
 
 import {
   parseSignatureHeader,
+  publicKeyParses,
   verifyGridSignature,
 } from "@services/grid/webhook/verify-signature"
 
@@ -92,6 +93,18 @@ describe("verifyGridSignature", () => {
     ]) {
       expect(verifyGridSignature({ raw, header, publicKeyPem: VECTOR_PEM })).toBe(false)
     }
+  })
+})
+
+describe("publicKeyParses", () => {
+  it("is true for the vector key in either form and false otherwise", () => {
+    expect(publicKeyParses(VECTOR_PEM)).toBe(true)
+    expect(publicKeyParses(VECTOR_KEY_BODY)).toBe(true)
+    expect(publicKeyParses("")).toBe(false)
+    expect(
+      publicKeyParses("-----BEGIN PUBLIC KEY-----\\nAAAA\\n-----END PUBLIC KEY-----"),
+    ).toBe(false)
+    expect(publicKeyParses("not a key")).toBe(false)
   })
 })
 

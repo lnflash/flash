@@ -36,6 +36,12 @@ export interface GridApi {
     idempotencyKey: string,
   ): Promise<GridCard | GridError>
   getCard(cardId: string): Promise<GridCard | GridError>
+  // The customer's cards, newest first. Used only to recover a stale issue reservation, so
+  // a reservation is never re-posted while the customer already holds a live card.
+  listCards(args: {
+    customerId: string
+    limit: number
+  }): Promise<GridPage<GridCard> | GridError>
   updateCardStatus(
     cardId: string,
     update: GridCardStatusUpdate,

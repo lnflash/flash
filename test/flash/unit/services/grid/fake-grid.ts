@@ -627,6 +627,20 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     return cardView(card)
   }
 
+  const listCards = async (args: {
+    customerId: string
+    limit: number
+  }): Promise<GridPage<GridCard> | GridError> => {
+    calls.push({ method: "listCards", args: [args] })
+    if (!customers.has(args.customerId)) return notFound()
+    const rows = Array.from(cards.values())
+      .filter((card) => card.customerId === args.customerId)
+      .reverse()
+    const limit = args.limit > 0 ? args.limit : 0
+    const data = rows.slice(0, limit).map(cardView)
+    return pageOf(data, data.length < rows.length, rows.length, String(data.length))
+  }
+
   const updateCardStatus = async (
     cardId: string,
     update: GridCardStatusUpdate,
@@ -808,6 +822,7 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     listInternalAccounts,
     createCard,
     getCard,
+    listCards,
     updateCardStatus,
     revealCard,
     listCardTransactions,

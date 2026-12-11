@@ -1,5 +1,12 @@
 import { redactBodyForLog } from "@servers/consent-log"
 
+// consent-log's router imports the rate limiter and the consent repository, whose Redis and
+// Mongo clients would keep jest from exiting. The helper under test uses neither.
+jest.mock("@services/rate-limit", () => ({ consumeLimiter: jest.fn() }))
+jest.mock("@services/mongoose/models/consent-log", () => ({
+  ConsentLogRepository: { create: jest.fn() },
+}))
+
 const LEGAL_NAME = "Ada Q Cardholder"
 
 describe("redactBodyForLog", () => {
@@ -42,6 +49,34 @@ describe("redactBodyForLog", () => {
     const logged = redactBodyForLog({ originalUrl: "/graphql" }, {}, body)
     expect(JSON.stringify(logged)).not.toContain(LEGAL_NAME)
     expect(JSON.stringify(logged)).toContain('"a":1')
+  })
+
+  it("drops the variables of a persisted-query start that carries only a hash", () => {
+    const body = {
+      operationName: "VisaCardStart",
+      variables: {
+        input: { legalName: LEGAL_NAME, termsVersion: "abc", acceptTerms: true },
+      },
+      extensions: { persistedQuery: { version: 1, sha256Hash: "f".repeat(64) } },
+    }
+    const logged = redactBodyForLog({ originalUrl: "/graphql" }, {}, body)
+    expect(JSON.stringify(logged)).not.toContain(LEGAL_NAME)
+    expect(logged).toEqual({ ...body, variables: "[redacted]" })
+  })
+
+  it("drops variables holding a legal name whatever the operation is called", () => {
+    const body = {
+      operationName: "SomethingElse",
+      variables: { nested: [{ deeper: { LegalName: LEGAL_NAME } }] },
+    }
+    const logged = redactBodyForLog({ originalUrl: "/graphql" }, {}, body)
+    expect(JSON.stringify(logged)).not.toContain(LEGAL_NAME)
+  })
+
+  it("drops the webhook body whatever the case of the path", () => {
+    expect(
+      redactBodyForLog({ originalUrl: "/WEBHOOKS/Card" }, {}, { secret: "x" }),
+    ).toBeUndefined()
   })
 
   it("returns another GraphQL body unchanged", () => {

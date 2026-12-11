@@ -1,9 +1,9 @@
-import { gridApi } from "@services/grid"
 import { GridNotReadyError } from "@services/grid/errors"
-import { attachCardId } from "@services/mongoose/grid-cards"
+import { findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 
-import { checkEnabled, loadCardholder, virtualCardLogger, withCardLock } from "./common"
+import { checkEnabled, loadCardholder, withCardLock } from "./common"
 import { VirtualCardState, buildVirtualCardState } from "./get-state"
+import { createOrAdoptCard, reservedAtOf } from "./issue-card"
 import { reserveIssue } from "./reserve-issue"
 
 // PLAN section 2 step 4. The reservation guarantees one card per account; the lock only
@@ -11,6 +11,7 @@ import { reserveIssue } from "./reserve-issue"
 // reuses its key, so the provider returns the same card.
 export const issueVirtualCard = async (
   account: Account,
+  now: Date = new Date(),
 ): Promise<VirtualCardState | Error> => {
   const enabled = checkEnabled()
   if (enabled instanceof Error) return enabled
@@ -25,35 +26,21 @@ export const issueVirtualCard = async (
     const reservation = await reserveIssue(account.id)
     if (reservation instanceof Error) return reservation
 
-    const card = await gridApi().createCard(
-      { customerId: cardholder.customerId, fundingSource: cardholder.internalAccountId },
-      reservation.issueKey,
-    )
-    if (card instanceof Error) {
-      virtualCardLogger.warn(
-        {
-          accountId: account.id,
-          outcome: "create-card-failed",
-          reused: reservation.reused,
-          errorName: card.name,
-        },
-        "virtual card",
-      )
-      return card
+    // A reused reservation may be old: its age decides whether the provider is asked
+    // for the customer's cards before the key is posted again.
+    let reservedAt: Date | undefined = now
+    if (reservation.reused) {
+      const row = await findLiveCardByAccountId(account.id)
+      if (row instanceof Error) return row
+      reservedAt = row === undefined ? undefined : reservedAtOf(row)
     }
-
-    const attached = await attachCardId(reservation.issueKey, card)
-    if (attached instanceof Error) return attached
-    virtualCardLogger.info(
-      {
-        accountId: account.id,
-        cardId: card.id,
-        outcome: "issued",
-        reused: reservation.reused,
-      },
-      "virtual card",
-    )
-    return card
+    return createOrAdoptCard({
+      accountId: account.id,
+      cardholder,
+      issueKey: reservation.issueKey,
+      reservedAt,
+      now,
+    })
   })
   if (issued instanceof Error) return issued
 

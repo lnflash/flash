@@ -92,7 +92,14 @@ const applyTransactionEvent = async (
     })
   } catch (error) {
     // A push is best effort: it must never make the router retry an already applied event.
-    logger.warn({ eventId: envelope.id, error }, "grid card push failed")
+    // The error's name only: a whole error object can carry request or response text.
+    logger.warn(
+      {
+        eventId: envelope.id,
+        errorName: error instanceof Error ? error.name : "unknown",
+      },
+      "grid card push failed",
+    )
   }
   return true
 }

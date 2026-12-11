@@ -11,6 +11,7 @@ import { applyCardUpdate, findLiveCardByAccountId } from "@services/mongoose/gri
 import { IGridCardholderRecord, IGridCardRecord } from "@services/mongoose/schema"
 
 import { findUsdAccount, hasCardId, loadCardholder } from "./common"
+import { isPermanentRefusal, recoverPendingIssue } from "./issue-card"
 import { VirtualCardCurrentTerms, currentTerms } from "./terms"
 import { displayMerchant } from "./test-merchants"
 
@@ -278,12 +279,26 @@ export const buildVirtualCardState = async (
   if (row instanceof Error) return row
   if (row === undefined) return { step: "READY", purchases: [], testTools: testTools() }
 
+  let knownCard = options.knownCard
   if (!hasCardId(row)) {
-    // Our reservation, before the provider answered: tapping issue again reuses its key.
-    return { step: "ISSUING", purchases: [], testTools: testTools() }
+    // Our reservation with no card from the provider: an issue call timed out or died
+    // before attach. Repair it now with the stored key (the same steps as issue, under the
+    // same lock). A busy lock or a passing fault stays ISSUING and the next read tries
+    // again; a refusal that will not change shows READY, so the user can tap issue and see
+    // why.
+    const recovered = await recoverPendingIssue({ accountId: account.id })
+    if (recovered === undefined || recovered instanceof Error) {
+      const step =
+        recovered instanceof Error && isPermanentRefusal(recovered) ? "READY" : "ISSUING"
+      return { step, purchases: [], testTools: testTools() }
+    }
+    knownCard = recovered
   }
 
-  const card = await readCard(row, options.knownCard)
+  const card = await readCard(
+    { ...row, cardId: knownCard?.id ?? (row.cardId as string) },
+    knownCard,
+  )
   const { step, status } = cardStepAndStatus(card.status)
   const [balance, purchases] = await Promise.all([
     readBalance(cardholder),

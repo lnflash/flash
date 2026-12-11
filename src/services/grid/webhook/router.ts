@@ -10,7 +10,7 @@ import {
 } from "@services/mongoose/grid-webhook-events"
 
 import { dispatchGridEvent } from "./dispatch"
-import { verifyGridSignature } from "./verify-signature"
+import { publicKeyParses, verifyGridSignature } from "./verify-signature"
 
 const logger = baseLogger.child({ module: "grid-webhook" })
 
@@ -60,7 +60,11 @@ export const handleGridWebhook = async ({
     publicKeyPem: GridConfig.webhook.publicKey,
   })
   if (!verified) {
-    logger.warn({ outcome: "bad-signature" }, "grid webhook refused")
+    if (!publicKeyParses(GridConfig.webhook.publicKey)) {
+      logger.error({ outcome: "webhook-key-unusable" }, "grid webhook refused")
+    } else {
+      logger.warn({ outcome: "bad-signature" }, "grid webhook refused")
+    }
     return 401
   }
 

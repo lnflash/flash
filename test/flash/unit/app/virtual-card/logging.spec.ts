@@ -85,6 +85,12 @@ jest.mock("@services/grid", () => {
   }
 })
 
+// The push sender pulls in the notification stack, whose Redis client would keep jest from
+// exiting; no flow here sends a push.
+jest.mock("@app/virtual-card/send-push", () => ({
+  sendVirtualCardPushBestEffort: jest.fn(),
+}))
+
 jest.mock("@services/lock", () => ({
   redlock: ({ asyncFn }: { asyncFn: (signal: unknown) => Promise<unknown> }) =>
     asyncFn(undefined),

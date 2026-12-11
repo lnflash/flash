@@ -59,6 +59,10 @@ export const claimEvent = async ({
     if (reclaimed) return "reclaimed"
 
     const row = await GridWebhookEvent.findOne({ eventId: { $eq: eventId } })
+    // The insert saw a row, so someone held it a moment ago; it is gone now because its
+    // holder released it after a failed dispatch. We hold nothing: answer in-flight, and
+    // Grid's retry inserts a fresh claim. Never "claimed" without a row behind it.
+    if (!row) return "in-flight"
     return claimOutcome(row, now)
   } catch (error) {
     return toError(error)
@@ -68,10 +72,11 @@ export const claimEvent = async ({
 export const markEventDone = async (eventId: string): Promise<true | Error> => {
   try {
     await ensureGridIndexes()
-    await GridWebhookEvent.updateOne(
+    const result = await GridWebhookEvent.updateOne(
       { eventId: { $eq: eventId } },
       { $set: { state: "done" } },
     )
+    if (result.matchedCount === 0) return new Error("No claim row to mark done")
     return true
   } catch (error) {
     return toError(error)

@@ -85,6 +85,12 @@ jest.mock("@services/grid", () => {
   }
 })
 
+// The push sender pulls in the notification stack, whose Redis client would keep jest from
+// exiting; no flow here sends a push.
+jest.mock("@app/virtual-card/send-push", () => ({
+  sendVirtualCardPushBestEffort: jest.fn(),
+}))
+
 jest.mock("@services/lock", () => ({
   redlock: ({ asyncFn }: { asyncFn: (signal: unknown) => Promise<unknown> }) =>
     asyncFn(undefined),
@@ -376,7 +382,6 @@ describe("virtual card flows", () => {
     expect(mockEnv.cards.rows).toHaveLength(1)
     expect(mockEnv.cards.rows[0]).toMatchObject({ status: "PENDING", live: true })
     expect(mockEnv.cards.rows[0].cardId).toBeUndefined()
-    expect(ok(await getVirtualCardState(ACCOUNT)).step).toBe("ISSUING")
 
     const inserts = () =>
       mockEnv.cards.calls.filter((call) => call.method === "insertPending").length
@@ -396,6 +401,67 @@ describe("virtual card flows", () => {
     expect(mockEnv.cards.rows).toHaveLength(1)
     expect(mockEnv.cards.rows[0].cardId).toBe(cardId)
     expect(state.step).toBe("ACTIVE")
+  })
+
+  it("a timed-out issue is recovered by the next state read with the same key", async () => {
+    const fake = setup()
+    ok(await start())
+    fake.failNextCreateCardAfterCommit()
+    expect(await issueVirtualCard(ACCOUNT)).toBeInstanceOf(GridTimeoutError)
+
+    const state = ok(await getVirtualCardState(ACCOUNT))
+    expect(state.step).toBe("ACTIVE")
+    const creates = callsOf(fake, "createCard")
+    expect(creates.map((call) => call.args[1])).toEqual([
+      "flash-card-acct-1-1",
+      "flash-card-acct-1-1",
+    ])
+    // A fresh reservation re-posts its key; it does not ask for the customer's cards.
+    expect(callsOf(fake, "listCards")).toHaveLength(0)
+    expect(mockEnv.cards.rows).toHaveLength(1)
+    expect(mockEnv.cards.rows[0].cardId).toBe(state.card?.id)
+    expect(await issueVirtualCard(ACCOUNT)).toBeInstanceOf(GridCardExistsError)
+  })
+
+  it("a stale reservation adopts the live card the provider already holds", async () => {
+    const fake = setup()
+    ok(await start())
+    fake.failNextCreateCardAfterCommit()
+    expect(await issueVirtualCard(ACCOUNT)).toBeInstanceOf(GridTimeoutError)
+    mockEnv.cards.rows[0].createdAt = new Date(Date.now() - 10 * 60 * 1000)
+
+    const state = ok(await issueVirtualCard(ACCOUNT))
+    expect(state.step).toBe("ACTIVE")
+    expect(callsOf(fake, "listCards")).toHaveLength(1)
+    // No second POST /cards: the card the first call made is adopted.
+    expect(callsOf(fake, "createCard")).toHaveLength(1)
+    expect(mockEnv.cards.rows[0].cardId).toBe("Card:00000000-0000-0000-0000-000000000001")
+  })
+
+  it("a stale reservation with no card at the provider is issued once with its stored key", async () => {
+    const fake = setup()
+    ok(await start())
+    ok(await mockEnv.cards.store.insertPending("acct-1", "flash-card-acct-1-1"))
+    mockEnv.cards.rows[0].createdAt = new Date(Date.now() - 10 * 60 * 1000)
+
+    const state = ok(await getVirtualCardState(ACCOUNT))
+    expect(state.step).toBe("ACTIVE")
+    expect(callsOf(fake, "listCards")).toHaveLength(1)
+    const creates = callsOf(fake, "createCard")
+    expect(creates.map((call) => call.args[1])).toEqual(["flash-card-acct-1-1"])
+    expect(mockEnv.cards.rows[0].cardId).toBe(state.card?.id)
+  })
+
+  it("a reservation the provider refuses for good shows READY, not ISSUING", async () => {
+    const fake = setup()
+    ok(await start())
+    ok(await mockEnv.cards.store.insertPending("acct-1", "flash-card-acct-1-1"))
+    mockEnv.holders.rows[0].internalAccountId = "InternalAccount:unknown"
+
+    const state = ok(await getVirtualCardState(ACCOUNT))
+    expect(state.step).toBe("READY")
+    expect(callsOf(fake, "createCard")).toHaveLength(1)
+    expect(mockEnv.cards.rows[0].cardId).toBeUndefined()
   })
 
   it("two issue calls at once give one card", async () => {

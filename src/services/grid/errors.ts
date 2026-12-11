@@ -5,11 +5,13 @@ export class GridError extends DomainError {
 }
 
 // A non-2xx answer from Grid. The message carries the status and Grid's code only, never
-// `reason` text that might echo input, never `details`, never a body.
+// `reason` text that might echo input, never `details`, never a body. `reason` stays
+// readable but is not enumerable, so a logger, serializer or error tracker that copies an
+// error's own properties never copies it.
 export class GridApiError extends GridError {
   readonly status: number
   readonly code: string
-  readonly reason: string
+  declare readonly reason: string
 
   constructor({
     status,
@@ -23,7 +25,12 @@ export class GridApiError extends GridError {
     super(`Grid API error ${status} ${code}`)
     this.status = status
     this.code = code
-    this.reason = reason
+    Object.defineProperty(this, "reason", {
+      value: reason,
+      enumerable: false,
+      writable: false,
+      configurable: false,
+    })
   }
 }
 

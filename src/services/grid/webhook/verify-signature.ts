@@ -40,6 +40,18 @@ const toPem = (publicKey: string): string => {
   return `-----BEGIN PUBLIC KEY-----\n${lines.join("\n")}\n-----END PUBLIC KEY-----\n`
 }
 
+// True when the configured key is non-empty and parses as a public key. A key that does not
+// parse makes every genuine event fail the signature, so the router names that cause.
+export const publicKeyParses = (publicKeyPem: string): boolean => {
+  try {
+    if (typeof publicKeyPem !== "string" || publicKeyPem.trim().length === 0) return false
+    createPublicKey(toPem(publicKeyPem))
+    return true
+  } catch {
+    return false
+  }
+}
+
 // ECDSA P-256 over SHA-256 of the raw request bytes, DER signature. False on any failure.
 export const verifyGridSignature = ({
   raw,
