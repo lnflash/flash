@@ -7,6 +7,8 @@ import {
   freezeVirtualCard,
   getVirtualCardState,
   issueVirtualCard,
+  listVirtualCardPurchases,
+  PURCHASE_CURSOR_MAX_LENGTH,
   revealVirtualCard,
   startVirtualCard,
   termsVersionOf,
@@ -21,6 +23,7 @@ import {
   GridApiError,
   GridCardExistsError,
   GridDisabledError,
+  GridInvalidInputError,
   GridNotReadyError,
   GridTermsOutdatedError,
   GridTestOnlyError,
@@ -1067,6 +1070,200 @@ describe("start when the provider is slow or the customer already exists (ENG-92
     expect(consents.every((c) => c.ipAddress === IP)).toBe(true)
     expect(consents.map((c) => c.acceptedAt.toISOString())).toEqual(
       first.agreementConsents.map((c) => new Date(c.acceptedAt).toISOString()),
+    )
+  })
+})
+
+describe("purchase history pages (ENG-927)", () => {
+  const OTHER = {
+    id: "acct-2",
+    level: 2,
+    kratosUserId: "kratos-2",
+  } as unknown as Account
+
+  const startFor = async (account: Account) =>
+    startVirtualCard({
+      account,
+      legalName: LEGAL_NAME,
+      termsVersion: await termsVersion(),
+      acceptTerms: true,
+      ip: IP,
+    })
+
+  const cardWithPurchases = async (account: Account, count: number) => {
+    ok(await startFor(account))
+    ok(await issueVirtualCard(account))
+    ok(await testAddMoney({ account, amountCents: 10000 }))
+    for (let i = 0; i < count; i++) {
+      clockMs += 1000
+      ok(await testPurchase({ account, amountCents: 100 + i, merchant: "COFFEE" }))
+    }
+  }
+
+  const listCalls = (fake: FakeGrid) =>
+    callsOf(fake, "listCardTransactions").map(
+      (call) => call.args[0] as { cardId: string; limit: number; cursor?: string },
+    )
+
+  it("pages through the whole history, newest first, until there is no next cursor", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 5)
+    const cardId = mockEnv.cards.rows[0].cardId
+
+    const first = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 2 }))
+    expect(first.purchases.map((p) => p.amountCents)).toEqual([104, 103])
+    expect(first.purchases[0]).toMatchObject({
+      merchant: "Blue Mountain Coffee",
+      currency: "USD",
+      isCredit: false,
+      status: "PENDING",
+    })
+    expect(first.nextCursor).toEqual(expect.any(String))
+
+    const second = ok(
+      await listVirtualCardPurchases({
+        account: ACCOUNT,
+        first: 2,
+        after: first.nextCursor,
+      }),
+    )
+    expect(second.purchases.map((p) => p.amountCents)).toEqual([102, 101])
+    expect(second.nextCursor).toEqual(expect.any(String))
+
+    const last = ok(
+      await listVirtualCardPurchases({
+        account: ACCOUNT,
+        first: 2,
+        after: second.nextCursor,
+      }),
+    )
+    expect(last.purchases.map((p) => p.amountCents)).toEqual([100])
+    expect(last.nextCursor).toBeUndefined()
+
+    expect(listCalls(fake).slice(-3)).toEqual([
+      { cardId, limit: 2 },
+      { cardId, limit: 2, cursor: first.nextCursor },
+      { cardId, limit: 2, cursor: second.nextCursor },
+    ])
+  })
+
+  it("reads 20 by default and a short history fits one page with no cursor", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 3)
+
+    const page = ok(await listVirtualCardPurchases({ account: ACCOUNT }))
+    expect(page.purchases).toHaveLength(3)
+    expect(page).not.toHaveProperty("nextCursor")
+    expect(listCalls(fake).pop()?.limit).toBe(20)
+  })
+
+  it("keeps the page size between 1 and 50 and the cursor short", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 1)
+    const before = listCalls(fake).length
+
+    for (const first of [0, -1, 51, 1000, 1.5, Number.NaN]) {
+      expect(await listVirtualCardPurchases({ account: ACCOUNT, first })).toBeInstanceOf(
+        GridInvalidInputError,
+      )
+    }
+    for (const after of ["", "x".repeat(PURCHASE_CURSOR_MAX_LENGTH + 1)]) {
+      expect(await listVirtualCardPurchases({ account: ACCOUNT, after })).toBeInstanceOf(
+        GridInvalidInputError,
+      )
+    }
+    expect(listCalls(fake)).toHaveLength(before)
+
+    const smallest = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 1 }))
+    expect(smallest.purchases).toHaveLength(1)
+    const largest = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 50 }))
+    expect(largest.purchases).toHaveLength(1)
+    const longest = "x".repeat(PURCHASE_CURSOR_MAX_LENGTH)
+    ok(await listVirtualCardPurchases({ account: ACCOUNT, after: longest }))
+    expect(
+      listCalls(fake)
+        .map((call) => call.limit)
+        .slice(-3),
+    ).toEqual([1, 50, 20])
+  })
+
+  it("no cardholder, no approved identity, or no issued card yet is an empty page", async () => {
+    const fake = setup()
+    expect(ok(await listVirtualCardPurchases({ account: ACCOUNT }))).toEqual({
+      purchases: [],
+    })
+
+    ok(await start())
+    expect(ok(await listVirtualCardPurchases({ account: ACCOUNT }))).toEqual({
+      purchases: [],
+    })
+
+    mockEnv.holders.rows[0].kycStatus = "PENDING"
+    expect(ok(await listVirtualCardPurchases({ account: ACCOUNT }))).toEqual({
+      purchases: [],
+    })
+    expect(callsOf(fake, "listCardTransactions")).toHaveLength(0)
+  })
+
+  it("the feature off answers an empty page, as the state read answers OFF", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 2)
+    const before = listCalls(fake).length
+
+    mockConfig.enabled = false
+    expect(ok(await getVirtualCardState(ACCOUNT)).step).toBe("OFF")
+    expect(ok(await listVirtualCardPurchases({ account: ACCOUNT }))).toEqual({
+      purchases: [],
+    })
+    expect(listCalls(fake)).toHaveLength(before)
+  })
+
+  it("an account below the card level gets no card, so an empty page, as the state read shows no purchases", async () => {
+    const fake = setup()
+    mockConfig.minAccountLevel = 3
+    expect(await start()).toBeInstanceOf(GridNotReadyError)
+
+    expect(ok(await getVirtualCardState(ACCOUNT)).purchases).toEqual([])
+    expect(ok(await listVirtualCardPurchases({ account: ACCOUNT }))).toEqual({
+      purchases: [],
+    })
+    expect(callsOf(fake, "listCardTransactions")).toHaveLength(0)
+  })
+
+  it("another account never reads this card, even with its cursor", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 3)
+    const mine = mockEnv.cards.rows[0].cardId
+    const page = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 1 }))
+    const before = listCalls(fake).length
+
+    // No card of its own: an empty page and no provider read at all.
+    expect(
+      ok(await listVirtualCardPurchases({ account: OTHER, after: page.nextCursor })),
+    ).toEqual({ purchases: [] })
+    expect(listCalls(fake)).toHaveLength(before)
+
+    // With its own card, every read names its own card only.
+    await cardWithPurchases(OTHER, 1)
+    const theirs = mockEnv.cards.rows.find((row) => row.cardId !== mine)?.cardId
+    expect(theirs).toBeDefined()
+    const own = ok(await listVirtualCardPurchases({ account: OTHER }))
+    expect(own.purchases.map((p) => p.amountCents)).toEqual([100])
+    ok(await listVirtualCardPurchases({ account: OTHER, after: page.nextCursor }))
+    const otherReads = listCalls(fake).slice(before)
+    expect(otherReads.length).toBeGreaterThan(0)
+    for (const call of otherReads) expect(call.cardId).toBe(theirs)
+  })
+
+  it("a provider failure is returned, for the resolver to map as the state read's errors", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 1)
+    mockEnv.api = {
+      ...fake,
+      listCardTransactions: async () => new GridUnavailableError("down"),
+    }
+    expect(await listVirtualCardPurchases({ account: ACCOUNT })).toBeInstanceOf(
+      GridUnavailableError,
     )
   })
 })

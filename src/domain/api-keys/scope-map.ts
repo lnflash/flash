@@ -31,6 +31,7 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     // The card (ENG-927): identity, the card number page and the card's money.
     // Session only, like the Bridge rail.
     virtualCard: "BLOCKED",
+    virtualCardPurchases: "BLOCKED",
     apiKeys: "BLOCKED",
     onChainTxFee: "read:wallet",
     onChainUsdTxFee: "read:wallet",
