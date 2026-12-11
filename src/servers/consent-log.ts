@@ -172,4 +172,34 @@ export const redactConsentBodyForLog = (
   body: unknown,
 ) => (res.locals?.consentLogIp !== undefined ? "[consent body redacted]" : body)
 
+const WEBHOOK_CARD_PATH = "/webhooks/card"
+
+const redactVirtualCardVariables = (body: unknown): unknown => {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body
+  const query = (body as { query?: unknown }).query
+  if (typeof query !== "string" || !query.includes("virtualCard")) return body
+  return { ...(body as Record<string, unknown>), variables: "[redacted]" }
+}
+
+// The access-log body for every request (graphql-server.ts customProps). Keeps the consent
+// rule above as it is; drops the card webhook body entirely (a signed provider event); and
+// for any GraphQL operation naming `virtualCard` replaces `variables` (the start mutation
+// carries the legal name). Batched GraphQL bodies are checked entry by entry. Every other
+// body comes back unchanged.
+export const redactBodyForLog = (
+  req: { originalUrl?: string; url?: string },
+  res: { locals?: { consentLogIp?: unknown } },
+  body: unknown,
+): unknown => {
+  const url = req.originalUrl ?? req.url ?? ""
+  if (url.startsWith(WEBHOOK_CARD_PATH)) return undefined
+  const consentChecked = redactConsentBodyForLog(res, body)
+  if (consentChecked !== body) return consentChecked
+  if (Array.isArray(body)) {
+    const entries = body.map(redactVirtualCardVariables)
+    return entries.some((entry, i) => entry !== body[i]) ? entries : body
+  }
+  return redactVirtualCardVariables(body)
+}
+
 export default consentLogRouter

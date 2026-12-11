@@ -1,4 +1,4 @@
-import { GridWebhookEvent, IGridWebhookEventRecord } from "./schema"
+import { GridWebhookEvent, IGridWebhookEventRecord, ensureGridIndexes } from "./schema"
 
 export type ClaimOutcome = "claimed" | "reclaimed" | "done" | "in-flight"
 
@@ -33,6 +33,7 @@ export const claimEvent = async ({
   now: Date
 }): Promise<ClaimOutcome | Error> => {
   try {
+    await ensureGridIndexes()
     try {
       await GridWebhookEvent.create({
         eventId,
@@ -66,6 +67,7 @@ export const claimEvent = async ({
 
 export const markEventDone = async (eventId: string): Promise<true | Error> => {
   try {
+    await ensureGridIndexes()
     await GridWebhookEvent.updateOne(
       { eventId: { $eq: eventId } },
       { $set: { state: "done" } },
@@ -78,6 +80,7 @@ export const markEventDone = async (eventId: string): Promise<true | Error> => {
 
 export const releaseEvent = async (eventId: string): Promise<true | Error> => {
   try {
+    await ensureGridIndexes()
     await GridWebhookEvent.deleteOne({ eventId: { $eq: eventId } })
     return true
   } catch (error) {

@@ -1,6 +1,11 @@
 import { RepositoryError } from "@domain/errors"
 
-import { GridCardholder, IGridCardholderConsent, IGridCardholderRecord } from "./schema"
+import {
+  GridCardholder,
+  IGridCardholderConsent,
+  IGridCardholderRecord,
+  ensureGridIndexes,
+} from "./schema"
 import { parseRepositoryError } from "./utils"
 
 export type CreateCardholderInput = {
@@ -15,6 +20,7 @@ export const createCardholder = async (
   data: CreateCardholderInput,
 ): Promise<IGridCardholderRecord | Error> => {
   try {
+    await ensureGridIndexes()
     return await GridCardholder.create({
       ...data,
       consents: data.consents ?? [],
@@ -53,6 +59,7 @@ export const updateCardholderKyc = async (
   kycStatus: string,
 ): Promise<IGridCardholderRecord | Error> => {
   try {
+    await ensureGridIndexes()
     const record = await GridCardholder.findOneAndUpdate(
       { customerId: { $eq: customerId } },
       { $set: { kycStatus, updatedAt: new Date() } },

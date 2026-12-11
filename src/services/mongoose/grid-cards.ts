@@ -1,4 +1,4 @@
-import { GridCard as GridCardModel, IGridCardRecord } from "./schema"
+import { GridCard as GridCardModel, IGridCardRecord, ensureGridIndexes } from "./schema"
 
 export type GridCardUpdate = {
   status: string
@@ -81,6 +81,7 @@ export const insertPending = async (
   issueKey: string,
 ): Promise<IGridCardRecord | DuplicateKeyError | Error> => {
   try {
+    await ensureGridIndexes()
     return await GridCardModel.create({
       accountId,
       issueKey,
@@ -108,6 +109,7 @@ export const applyCardUpdate = async (
   card: GridCardUpdate,
 ): Promise<boolean | Error> => {
   try {
+    await ensureGridIndexes()
     const updatedAt = new Date(card.updatedAt)
     const row = await GridCardModel.findOneAndUpdate(
       {
@@ -141,6 +143,7 @@ export const attachCardId = async (
   card: GridCardSnapshot,
 ): Promise<IGridCardRecord | Error> => {
   try {
+    await ensureGridIndexes()
     const existing = await GridCardModel.findOne({ issueKey: { $eq: issueKey } })
     if (!existing) return new Error("Card row not found")
 
