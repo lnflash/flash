@@ -39,6 +39,9 @@ export const traced = (client: GridApi & GridSandboxApi): GridClientApi => ({
       getAgreements: async () => client.getAgreements(),
       getCustomer: async (...args: Parameters<GridApi["getCustomer"]>) =>
         client.getCustomer(...args),
+      listCustomersByPlatformId: async (
+        ...args: Parameters<GridApi["listCustomersByPlatformId"]>
+      ) => client.listCustomersByPlatformId(...args),
       createKycLink: async (...args: Parameters<GridApi["createKycLink"]>) =>
         client.createKycLink(...args),
       listInternalAccounts: async (

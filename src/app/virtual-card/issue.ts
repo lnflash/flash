@@ -1,7 +1,7 @@
 import { GridNotReadyError } from "@services/grid/errors"
 import { findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 
-import { checkEnabled, loadCardholder, withCardLock } from "./common"
+import { checkEnabled, dollarAccountIdOf, loadCardholder, withCardLock } from "./common"
 import { VirtualCardState, buildVirtualCardState } from "./get-state"
 import { createOrAdoptCard, reservedAtOf } from "./issue-card"
 import { reserveIssue } from "./reserve-issue"
@@ -22,6 +22,10 @@ export const issueVirtualCard = async (
     if (cardholder === undefined || cardholder.kycStatus !== "APPROVED") {
       return new GridNotReadyError("Not ready to issue")
     }
+    // Before the reservation, so a dollar account the provider has not added yet leaves
+    // nothing behind.
+    const fundingSource = await dollarAccountIdOf(cardholder)
+    if (fundingSource instanceof Error) return fundingSource
 
     const reservation = await reserveIssue(account.id)
     if (reservation instanceof Error) return reservation
@@ -40,6 +44,7 @@ export const issueVirtualCard = async (
       issueKey: reservation.issueKey,
       reservedAt,
       now,
+      fundingSource,
     })
   })
   if (issued instanceof Error) return issued

@@ -1,17 +1,23 @@
 import { GridConfig } from "@config"
 import { gridApi } from "@services/grid"
+import { GridApi } from "@services/grid/api"
 import {
+  GridApiError,
   GridInvalidInputError,
   GridNotReadyError,
   GridTermsOutdatedError,
   GridUnavailableError,
 } from "@services/grid/errors"
-import { GridConsent, GridCreateCustomerRequest } from "@services/grid/types"
+import {
+  GridConsent,
+  GridCreateCustomerRequest,
+  GridCustomer,
+} from "@services/grid/types"
 import { createCardholder } from "@services/mongoose/grid-cardholders"
 
 import {
   checkEnabled,
-  findUsdAccount,
+  findDollarAccountId,
   loadCardholder,
   virtualCardLogger,
   withCardLock,
@@ -80,6 +86,67 @@ export const buildCreateCustomerRequest = ({
 
 export const customerIdempotencyKey = (accountId: string) => `flash-cust-${accountId}`
 
+// The provider adds a new customer's accounts a moment after the create answers. These
+// pauses (3 seconds in all) cover the normal case, so the first tap usually ends READY; when
+// they do not, the row is saved without the account and the next state read, issue or test
+// money finds it (`dollarAccountIdOf`).
+export const DOLLAR_ACCOUNT_WAITS_MS = [500, 1000, 1500]
+
+const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+// Undefined when the account is still missing after the waits or a read failed: neither
+// stops the start.
+export const waitForDollarAccountId = async (
+  customerId: string,
+  sleep: (ms: number) => Promise<void>,
+): Promise<string | undefined> => {
+  for (const pause of [0, ...DOLLAR_ACCOUNT_WAITS_MS]) {
+    if (pause > 0) await sleep(pause)
+    const found = await findDollarAccountId(customerId)
+    if (typeof found === "string") return found
+  }
+  return undefined
+}
+
+// The provider refuses a second create for the same platformCustomerId with 409 (its
+// idempotency key does not replay the first answer). A start that created the customer but
+// saved no row is finished by adopting that customer: only one whose platformCustomerId is
+// exactly this account's id, and only when there is exactly one.
+export const createOrAdoptCustomer = async ({
+  api,
+  request,
+  accountId,
+}: {
+  api: GridApi
+  request: GridCreateCustomerRequest
+  accountId: string
+}): Promise<{ customer: GridCustomer; adopted: boolean } | Error> => {
+  const created = await api.createCustomer(request, customerIdempotencyKey(accountId))
+  if (!(created instanceof GridApiError && created.status === 409)) {
+    return created instanceof Error ? created : { customer: created, adopted: false }
+  }
+
+  const page = await api.listCustomersByPlatformId(accountId)
+  if (page instanceof Error) return page
+  const matches = page.data.filter(
+    (customer) =>
+      customer.platformCustomerId === accountId && customer.isDeleted !== true,
+  )
+  if (matches.length !== 1) {
+    virtualCardLogger.warn(
+      { accountId, outcome: "customer-not-adopted", matches: matches.length },
+      "virtual card",
+    )
+    return new GridUnavailableError("No single existing customer to adopt")
+  }
+  const customer = matches[0]
+  virtualCardLogger.info({ accountId, outcome: "customer-adopted" }, "virtual card")
+  if (customer.fullName !== request.fullName) {
+    virtualCardLogger.warn({ accountId, outcome: "adopted-name-differs" }, "virtual card")
+  }
+  return { customer, adopted: true }
+}
+
 export const startVirtualCard = async ({
   account,
   legalName,
@@ -87,6 +154,7 @@ export const startVirtualCard = async ({
   acceptTerms,
   ip,
   now = () => new Date(),
+  sleep = sleepFor,
 }: {
   account: Account
   legalName: string
@@ -94,6 +162,7 @@ export const startVirtualCard = async ({
   acceptTerms: boolean
   ip: string | undefined
   now?: () => Date
+  sleep?: (ms: number) => Promise<void>
 }): Promise<VirtualCardState | Error> => {
   const enabled = checkEnabled()
   if (enabled instanceof Error) return enabled
@@ -131,20 +200,25 @@ export const startVirtualCard = async ({
       acceptedAt: now().toISOString(),
       testIdentity: GridConfig.testIdentity,
     })
-    const customer = await api.createCustomer(request, customerIdempotencyKey(account.id))
-    if (customer instanceof Error) return customer
+    const result = await createOrAdoptCustomer({ api, request, accountId: account.id })
+    if (result instanceof Error) return result
+    const { customer, adopted } = result
+    // An adopted customer keeps the consents the provider recorded on the first attempt,
+    // so our record and the provider's agree.
+    const consents =
+      adopted && (customer.agreementConsents?.length ?? 0) > 0
+        ? customer.agreementConsents
+        : request.agreementConsents
 
-    const accounts = await api.listInternalAccounts({ customerId: customer.id })
-    if (accounts instanceof Error) return accounts
-    const usd = findUsdAccount(accounts)
-    if (usd === undefined) return new GridUnavailableError("No dollar account")
-
+    // The row is saved once the customer exists, with or without the dollar account: a
+    // start that saved nothing would leave a customer only a retry could find.
+    const internalAccountId = await waitForDollarAccountId(customer.id, sleep)
     const saved = await createCardholder({
       accountId: account.id,
       customerId: customer.id,
-      internalAccountId: usd.id,
+      internalAccountId,
       kycStatus: customer.kycStatus,
-      consents: request.agreementConsents.map((consent) => ({
+      consents: consents.map((consent) => ({
         type: consent.type,
         termsVersion: consent.termsVersion,
         acceptedAt: new Date(consent.acceptedAt),

@@ -5,7 +5,12 @@ import { attachCardId, findLiveCardByAccountId } from "@services/mongoose/grid-c
 import { IGridCardholderRecord, IGridCardRecord } from "@services/mongoose/schema"
 
 import { hasCardId } from "./reserve-issue"
-import { loadCardholder, virtualCardLogger, withCardLock } from "./common"
+import {
+  dollarAccountIdOf,
+  loadCardholder,
+  virtualCardLogger,
+  withCardLock,
+} from "./common"
 
 // A reservation older than this may outlive the provider's memory of its idempotency key
 // (its retention is not documented). Longer than a whole create call with its retries.
@@ -23,12 +28,15 @@ export const createOrAdoptCard = async ({
   issueKey,
   reservedAt,
   now,
+  fundingSource,
 }: {
   accountId: string
   cardholder: IGridCardholderRecord
   issueKey: string
   reservedAt: Date | undefined
   now: Date
+  // The dollar account when the caller has just resolved it; otherwise it is resolved here.
+  fundingSource?: string
 }): Promise<GridCard | Error> => {
   const api = gridApi()
   let card: GridCard | Error | undefined
@@ -45,10 +53,14 @@ export const createOrAdoptCard = async ({
   }
   const adopted = card !== undefined
   if (card === undefined) {
-    card = await api.createCard(
-      { customerId: cardholder.customerId, fundingSource: cardholder.internalAccountId },
-      issueKey,
-    )
+    const funding = fundingSource ?? (await dollarAccountIdOf(cardholder))
+    card =
+      funding instanceof Error
+        ? funding
+        : await api.createCard(
+            { customerId: cardholder.customerId, fundingSource: funding },
+            issueKey,
+          )
   }
   if (card instanceof Error) {
     virtualCardLogger.warn(

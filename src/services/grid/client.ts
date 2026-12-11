@@ -148,6 +148,21 @@ export class GridHttpClient implements GridApi, GridSandboxApi {
     })
   }
 
+  // GET /customers?platformCustomerId=: the customers the provider holds under our account id.
+  async listCustomersByPlatformId(
+    platformCustomerId: string,
+  ): Promise<GridPage<GridCustomer> | GridError> {
+    const page = await this.request<GridPage<GridCustomer>>({
+      method: "GET",
+      path: "/customers",
+      query: { platformCustomerId },
+      retry: "retry",
+    })
+    if (page instanceof Error) return page
+    if (!Array.isArray(page.data)) return new GridUnreadableResponseError("customers")
+    return page
+  }
+
   createKycLink(customerId: string): Promise<GridKycLink | GridError> {
     return this.request<GridKycLink>({
       method: "POST",

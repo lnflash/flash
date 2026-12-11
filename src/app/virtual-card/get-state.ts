@@ -1,6 +1,12 @@
 import { GridConfig } from "@config"
 import { gridApi, gridSandboxTools } from "@services/grid"
 import {
+  GridApiError,
+  GridNotReadyError,
+  GridTimeoutError,
+  GridUnavailableError,
+} from "@services/grid/errors"
+import {
   GridCard,
   GridCardStatus,
   GridCardTransaction,
@@ -10,7 +16,13 @@ import { updateCardholderKyc } from "@services/mongoose/grid-cardholders"
 import { applyCardUpdate, findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 import { IGridCardholderRecord, IGridCardRecord } from "@services/mongoose/schema"
 
-import { findUsdAccount, hasCardId, loadCardholder } from "./common"
+import {
+  dollarAccountIdOf,
+  findUsdAccount,
+  hasCardId,
+  loadCardholder,
+  virtualCardLogger,
+} from "./common"
 import { isPermanentRefusal, recoverPendingIssue } from "./issue-card"
 import { VirtualCardCurrentTerms, currentTerms } from "./terms"
 import { displayMerchant } from "./test-merchants"
@@ -251,6 +263,29 @@ const readCard = async (
   }
 }
 
+// How long after the cardholder row is saved a missing dollar account still counts as the
+// provider's short delay.
+export const DOLLAR_ACCOUNT_WAIT_MS = 10 * 60 * 1000
+
+const isDollarAccountWait = (error: Error): boolean =>
+  error instanceof GridNotReadyError ||
+  error instanceof GridTimeoutError ||
+  error instanceof GridUnavailableError
+
+// createdAt is required on the row and set on every create, so it is always usable; a row
+// that somehow lacks a valid one keeps the wait rather than failing a cardholder at once.
+const dollarAccountOutcome = (
+  error: Error,
+  cardholder: IGridCardholderRecord,
+): "dollar-account-pending" | "dollar-account-missing" | "dollar-account-failed" => {
+  if (!isDollarAccountWait(error)) return "dollar-account-failed"
+  const created = new Date(cardholder.createdAt).getTime()
+  if (Number.isFinite(created) && Date.now() - created > DOLLAR_ACCOUNT_WAIT_MS) {
+    return "dollar-account-missing"
+  }
+  return "dollar-account-pending"
+}
+
 export const buildVirtualCardState = async (
   account: Account,
   options: { knownCard?: GridCard } = {},
@@ -280,7 +315,31 @@ export const buildVirtualCardState = async (
 
   const row = await findLiveCardByAccountId(account.id)
   if (row instanceof Error) return row
-  if (row === undefined) return { step: "READY", purchases: [], testTools: testTools() }
+  if (row === undefined) {
+    // A card needs the dollar account, which the provider adds a moment after the customer.
+    // While it is not there yet (or the provider is slow or down) this is a short wait; the
+    // next read tries again. Any other fault is returned as the rest of this read does, and
+    // a wait past DOLLAR_ACCOUNT_WAIT_MS from the row's creation ends in an error.
+    const funding = await dollarAccountIdOf(cardholder)
+    if (funding instanceof Error) {
+      const outcome = dollarAccountOutcome(funding, cardholder)
+      const log = {
+        accountId: account.id,
+        outcome,
+        errorName: funding.name,
+        status: funding instanceof GridApiError ? funding.status : undefined,
+      }
+      if (outcome === "dollar-account-missing") {
+        // Past the provider's usual delay: an error, so it reaches the alerts.
+        virtualCardLogger.error(log, "virtual card")
+        return new GridUnavailableError("The dollar account is still missing")
+      }
+      virtualCardLogger.warn(log, "virtual card")
+      if (outcome === "dollar-account-failed") return funding
+      return { step: "IDENTITY_PENDING", purchases: [], testTools: testTools() }
+    }
+    return { step: "READY", purchases: [], testTools: testTools() }
+  }
 
   let knownCard = options.knownCard
   if (!hasCardId(row)) {

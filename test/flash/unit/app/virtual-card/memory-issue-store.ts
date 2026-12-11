@@ -164,6 +164,16 @@ export const createMemoryCardholders = () => {
       row.updatedAt = new Date()
       return { ...row }
     },
+    async setCardholderDollarAccount(customerId: string, internalAccountId: string) {
+      const row = rows.find((r) => r.customerId === customerId)
+      if (!row) return new CouldNotFindError("Cardholder not found")
+      // Like the repository: an id already stored is kept.
+      if (!row.internalAccountId) {
+        row.internalAccountId = internalAccountId
+        row.updatedAt = new Date()
+      }
+      return { ...row }
+    },
   }
 }
 

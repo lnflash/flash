@@ -97,6 +97,8 @@ jest.mock("@services/mongoose/grid-cardholders", () => ({
     mockEnv.holders.findCardholderByCustomerId(id),
   updateCardholderKyc: (id: string, status: string) =>
     mockEnv.holders.updateCardholderKyc(id, status),
+  setCardholderDollarAccount: (id: string, accountId: string) =>
+    mockEnv.holders.setCardholderDollarAccount(id, accountId),
 }))
 
 jest.mock("@services/mongoose/grid-cards", () => {

@@ -255,6 +255,26 @@ describe("GridHttpClient", () => {
     })
   })
 
+  it("looks a customer up by platformCustomerId and refuses a page without data", async () => {
+    const customer = fixture("customer.json")
+    const { client, calls } = setup([
+      { status: 200, body: { data: [customer], hasMore: false, totalCount: 1 } },
+      { status: 200, body: { hasMore: false } },
+    ])
+    expect(await client.listCustomersByPlatformId("acct:1")).toEqual({
+      data: [customer],
+      hasMore: false,
+      totalCount: 1,
+    })
+    const url = new URL(calls[0].url)
+    expect(calls[0].init.method).toBe("GET")
+    expect(url.pathname.endsWith("/customers")).toBe(true)
+    expect(url.searchParams.get("platformCustomerId")).toBe("acct:1")
+    const unreadable = await client.listCustomersByPlatformId("acct:1")
+    expect(unreadable).toBeInstanceOf(Error)
+    expect((unreadable as Error).name).toBe("GridUnreadableResponseError")
+  })
+
   it("each method returns the fixture's shape", async () => {
     const agreements = fixture("agreements.json") as GridAgreementList
     const accounts = fixture("internal-accounts.json") as GridPage<GridInternalAccount>
