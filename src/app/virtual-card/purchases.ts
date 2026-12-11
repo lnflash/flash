@@ -1,16 +1,21 @@
 import { GridConfig } from "@config"
 import { gridApi } from "@services/grid"
-import { GridInvalidInputError } from "@services/grid/errors"
+import { GridInvalidInputError, GridUnavailableError } from "@services/grid/errors"
 import { findLiveCardByAccountId } from "@services/mongoose/grid-cards"
 
-import { hasCardId, loadCardholder } from "./common"
+import { hasCardId, loadCardholder, virtualCardLogger } from "./common"
 import { VirtualCardPurchase, toPurchase } from "./get-state"
 
 export const PURCHASE_PAGE_DEFAULT = 20
 export const PURCHASE_PAGE_MIN = 1
 export const PURCHASE_PAGE_MAX = 50
-// The provider's cursor is opaque. It is passed through as is, never logged, and refused
-// past this length so a caller cannot push an arbitrary payload to the provider.
+// The provider's cursor is opaque. It is passed through as is, kept out of log lines, and
+// refused past this length so a caller cannot push an arbitrary payload to the provider. It
+// does appear in trace span attributes: the grid span wrapper records the keys of
+// listCardTransactions' first argument, and the GraphQL instrumentation records the query
+// variables. That is acceptable: a cursor is not personal data, and it reads nothing without
+// the caller's own session, since the card id comes from the caller's stored row and every
+// returned row is checked against that card.
 export const PURCHASE_CURSOR_MAX_LENGTH = 512
 
 export type VirtualCardPurchasePage = {
@@ -64,6 +69,14 @@ export const listVirtualCardPurchases = async ({
     ...(after === undefined ? {} : { cursor: after }),
   })
   if (page instanceof Error) return page
+
+  // The provider decides how a cursor and the card id combine, so a cursor taken from another
+  // card's listing must not be able to widen the read. Every row must name the caller's own
+  // card; one that does not fails the whole page rather than returning a partial one.
+  if (page.data.some((transaction) => transaction.cardId !== row.cardId)) {
+    virtualCardLogger.error({ outcome: "history-foreign-card-row" }, "virtual card")
+    return new GridUnavailableError("The purchase history could not be read")
+  }
 
   const result: VirtualCardPurchasePage = { purchases: page.data.map(toPurchase) }
   if (page.hasMore && typeof page.nextCursor === "string" && page.nextCursor.length > 0) {

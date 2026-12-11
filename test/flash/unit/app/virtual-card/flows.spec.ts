@@ -17,7 +17,7 @@ import {
   TEST_MERCHANTS,
   VirtualCardState,
 } from "@app/virtual-card"
-import { dollarAccountIdOf } from "@app/virtual-card/common"
+import { dollarAccountIdOf, virtualCardLogger } from "@app/virtual-card/common"
 import { GridApi } from "@services/grid/api"
 import {
   GridApiError,
@@ -1253,6 +1253,83 @@ describe("purchase history pages (ENG-927)", () => {
     const otherReads = listCalls(fake).slice(before)
     expect(otherReads.length).toBeGreaterThan(0)
     for (const call of otherReads) expect(call.cardId).toBe(theirs)
+  })
+
+  it("a row naming another card fails the whole page, even when the provider lets a cursor win", async () => {
+    const fake = setup()
+    await cardWithPurchases(ACCOUNT, 3)
+    const mine = mockEnv.cards.rows[0].cardId
+    if (typeof mine !== "string") throw new Error("the card has no id")
+    const page = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 1 }))
+    await cardWithPurchases(OTHER, 1)
+    const theirs = mockEnv.cards.rows.find((row) => row.cardId !== mine)?.cardId
+
+    // The provider this guards against: a cursor carries its own card filter and beats the
+    // card id the server sends.
+    mockEnv.api = {
+      ...fake,
+      listCardTransactions: async (
+        args: Parameters<GridApi["listCardTransactions"]>[0],
+      ) =>
+        fake.listCardTransactions(
+          args.cursor === undefined ? args : { ...args, cardId: mine },
+        ),
+    }
+    const logged = jest
+      .spyOn(virtualCardLogger, "error")
+      .mockImplementation(() => undefined)
+    try {
+      const replayed = await listVirtualCardPurchases({
+        account: OTHER,
+        after: page.nextCursor,
+      })
+      expect(replayed).toBeInstanceOf(GridUnavailableError)
+      expect(replayed).not.toHaveProperty("purchases")
+      expect(logged).toHaveBeenCalledTimes(1)
+      expect(logged).toHaveBeenCalledWith(
+        { outcome: "history-foreign-card-row" },
+        "virtual card",
+      )
+
+      // One foreign row among the caller's own still refuses the page: no partial page.
+      mockEnv.api = {
+        ...fake,
+        listCardTransactions: async (
+          args: Parameters<GridApi["listCardTransactions"]>[0],
+        ) => {
+          const own = await fake.listCardTransactions(args)
+          const foreign = await fake.listCardTransactions({ ...args, cardId: mine })
+          if (own instanceof Error || foreign instanceof Error) return own
+          return { ...own, data: [...own.data, foreign.data[0]] }
+        },
+      }
+      expect(await listVirtualCardPurchases({ account: OTHER })).toBeInstanceOf(
+        GridUnavailableError,
+      )
+      expect(logged).toHaveBeenCalledTimes(2)
+    } finally {
+      logged.mockRestore()
+    }
+
+    // Each account's own walk is untouched by the check.
+    mockEnv.api = fake
+    const first = ok(await listVirtualCardPurchases({ account: ACCOUNT, first: 2 }))
+    expect(first.purchases.map((p) => p.amountCents)).toEqual([102, 101])
+    const second = ok(
+      await listVirtualCardPurchases({
+        account: ACCOUNT,
+        first: 2,
+        after: first.nextCursor,
+      }),
+    )
+    expect(second.purchases.map((p) => p.amountCents)).toEqual([100])
+    expect(second.nextCursor).toBeUndefined()
+    expect(theirs).toBeDefined()
+    expect(
+      ok(await listVirtualCardPurchases({ account: OTHER })).purchases.map(
+        (p) => p.amountCents,
+      ),
+    ).toEqual([100])
   })
 
   it("a provider failure is returned, for the resolver to map as the state read's errors", async () => {
