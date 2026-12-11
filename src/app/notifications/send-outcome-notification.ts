@@ -35,6 +35,9 @@ export type OutcomeNotificationArgs = {
   // {{amount}}. Formatting stays with the caller because each flow knows what
   // its number means (gross vs net, which currency).
   amountArg: string
+  // Further `${phraseBase}.body` placeholders beyond {{amount}} (e.g. the card
+  // push's {{merchant}}). A placeholder with no value renders as empty text.
+  bodyArgs?: Record<string, string>
   // Merged into the FCM `data` payload alongside `type`. Keys are conventional
   // across flows: `amount` is MAJOR units ("56.52"), `currency` an ISO code.
   extraData?: Record<string, string>
@@ -52,6 +55,7 @@ const sendOutcomeNotification = async ({
   phraseBase,
   dataType,
   amountArg,
+  bodyArgs,
   extraData,
 }: OutcomeNotificationArgs): Promise<true | ApplicationError> => {
   const accountId = checkedToAccountId(accountIdRaw)
@@ -66,7 +70,13 @@ const sendOutcomeNotification = async ({
   const locale = getLanguageOrDefault(user.language)
 
   const title = i18n.__({ phrase: `${phraseBase}.title`, locale })
-  const body = i18n.__({ phrase: `${phraseBase}.body`, locale }, { amount: amountArg })
+  const body = i18n.__(
+    { phrase: `${phraseBase}.body`, locale },
+    {
+      ...bodyArgs,
+      amount: amountArg,
+    },
+  )
 
   const result = await PushNotificationsService().sendFilteredNotification({
     deviceTokens: user.deviceTokens,

@@ -807,4 +807,38 @@ describe("virtual card flows", () => {
     expect(state.step).toBe("ACTIVE")
     expect(state.purchases).toEqual([])
   })
+
+  it("a card read failure shows the stored FROZEN card from a Mongoose-like document", async () => {
+    const fake = setup()
+    ok(await start())
+    ok(await issueVirtualCard(ACCOUNT))
+    ok(await freezeVirtualCard({ account: ACCOUNT, frozen: true }))
+    const stored = mockEnv.cards.rows[0]
+    expect(stored.status).toBe("FROZEN")
+    expect(stored.last4).toBeDefined()
+
+    // The real repository returns a document whose fields are prototype getters, so a
+    // spread of it keeps none of them. The memory store's plain copies hid that.
+    mockEnv.cards.findLiveCardByAccountId = async () => asDocument(stored)
+    mockEnv.api = {
+      ...fake,
+      getCard: async () => new GridUnavailableError("down"),
+    }
+    const state = ok(await getVirtualCardState(ACCOUNT))
+    expect(state.step).toBe("FROZEN")
+    expect(state.card?.status).toBe("FROZEN")
+    expect(state.card?.last4).toBe(stored.last4)
+  })
 })
+
+// Like a Mongoose document: the schema fields are getters on the prototype and not own
+// enumerable properties.
+const asDocument = <T extends object>(plain: T): T => {
+  const getters: PropertyDescriptorMap = {}
+  for (const [key, value] of Object.entries(plain)) {
+    getters[key] = { get: () => value, enumerable: false }
+  }
+  const doc = Object.create(Object.defineProperties({}, getters)) as T
+  expect({ ...doc }).toEqual({})
+  return doc
+}

@@ -194,12 +194,22 @@ const redactCardVariables = (body: unknown): unknown => {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return body
   const { query, operationName, variables } = body as Record<string, unknown>
   if (variables === undefined) return body
+  // Apollo also accepts `variables` as a JSON string: judge it by its text.
+  const sensitive =
+    typeof variables === "string"
+      ? /legalname/i.test(variables)
+      : hasSensitiveKey(variables)
   const cardOperation =
     (typeof query === "string" && CARD_OPERATION.test(query)) ||
     (typeof operationName === "string" && CARD_OPERATION.test(operationName))
-  if (!cardOperation && !hasSensitiveKey(variables)) return body
+  if (!cardOperation && !sensitive) return body
   return { ...(body as Record<string, unknown>), variables: "[redacted]" }
 }
+
+// The access-log url: a GraphQL GET carries its variables in the query string, so the
+// query string is dropped for /graphql.
+export const redactUrlForLog = (url: string | undefined): string | undefined =>
+  url !== undefined && /^\/graphql(\?|$)/i.test(url) ? url.split("?")[0] : url
 
 // The access-log body for every request (graphql-server.ts customProps). Keeps the consent
 // rule above as it is; drops the card webhook body entirely (a signed provider event); and

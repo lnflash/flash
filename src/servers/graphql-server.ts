@@ -30,7 +30,7 @@ import { gridWebhookRouter } from "@services/grid/webhook/router"
 import { MAXIMUM_QUERY_COMPLEXITY, createComplexityPlugin } from "./plugins/complexity"
 
 import authRouter from "./authorization"
-import consentLogRouter, { redactBodyForLog } from "./consent-log"
+import consentLogRouter, { redactBodyForLog, redactUrlForLog } from "./consent-log"
 import kratosCallback from "./event-handlers/kratos"
 import { apiKeyRateLimitMiddleware } from "./middlewares/api-key-rate-limit"
 import healthzHandler from "./middlewares/healthz"
@@ -195,7 +195,7 @@ export const startApolloServer = async ({
         req: (req) => ({
           id: req.id,
           method: req.method,
-          url: req.url,
+          url: redactUrlForLog(req.url),
           remoteAddress: req.remoteAddress,
           // headers: req.headers,
         }),

@@ -111,6 +111,22 @@ describe("span export", () => {
     expect(finished.attributes["graphql.variables.input.termsVersion"]).toBe("abc")
   })
 
+  it("redacts a GraphQL error message that echoes the legal name", () => {
+    const echoed =
+      'Variable "$input" got invalid value { legalName: "Ada Q Cardholder", x: 1 }'
+    const attributes: Record<string, string> = {
+      "graphql.error.message": echoed,
+      "graphql.error.0.message": echoed,
+      "graphql.error.1.message": "Not authorized",
+    }
+    scrubSensitiveSpanAttributes(attributes)
+    expect(attributes).toEqual({
+      "graphql.error.message": REDACTED_ATTRIBUTE,
+      "graphql.error.0.message": REDACTED_ATTRIBUTE,
+      "graphql.error.1.message": "Not authorized",
+    })
+  })
+
   it("leaves other attributes alone", () => {
     const attributes = {
       "graphql.variables.input.amountCents": 450,

@@ -222,8 +222,10 @@ const readPurchases = async (cardId: string): Promise<VirtualCardPurchase[]> => 
 
 // The card as the provider has it now, written back (newer `updatedAt` only). `knownCard` is
 // the card a write just returned (issue, freeze): it is used as is, with no further card read.
-const rowFacts = (row: IGridCardRecord & { cardId: string }): CardFacts => {
-  const facts: CardFacts = { id: row.cardId, status: row.status }
+// `row` may be a Mongoose document: its fields are prototype getters, so read them by
+// name and never spread it (a spread keeps none of them).
+const rowFacts = (cardId: string, row: IGridCardRecord): CardFacts => {
+  const facts: CardFacts = { id: cardId, status: row.status }
   if (row.last4 !== undefined && row.last4 !== null) facts.last4 = row.last4
   if (row.expMonth !== undefined && row.expMonth !== null) facts.expMonth = row.expMonth
   if (row.expYear !== undefined && row.expYear !== null) facts.expYear = row.expYear
@@ -232,11 +234,12 @@ const rowFacts = (row: IGridCardRecord & { cardId: string }): CardFacts => {
 
 // A read failure shows the stored row rather than failing the whole state.
 const readCard = async (
-  row: IGridCardRecord & { cardId: string },
+  cardId: string,
+  row: IGridCardRecord,
   knownCard: GridCard | undefined,
 ): Promise<CardFacts> => {
-  const card = knownCard ?? (await gridApi().getCard(row.cardId))
-  if (card instanceof Error) return rowFacts(row)
+  const card = knownCard ?? (await gridApi().getCard(cardId))
+  if (card instanceof Error) return rowFacts(cardId, row)
   await applyCardUpdate(card.id, card)
   return {
     id: card.id,
@@ -295,10 +298,7 @@ export const buildVirtualCardState = async (
     knownCard = recovered
   }
 
-  const card = await readCard(
-    { ...row, cardId: knownCard?.id ?? (row.cardId as string) },
-    knownCard,
-  )
+  const card = await readCard(knownCard?.id ?? (row.cardId as string), row, knownCard)
   const { step, status } = cardStepAndStatus(card.status)
   const [balance, purchases] = await Promise.all([
     readBalance(cardholder),

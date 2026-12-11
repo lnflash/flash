@@ -152,11 +152,11 @@
     "virtualCard": {
       "purchase": {
         "title": "Card",
-        "body": "{{amount}} at {{merchant}}"
+        "body": "{{amount}} at {{{merchant}}}"
       },
       "declined": {
         "title": "Card declined",
-        "body": "{{amount}} at {{merchant}} was declined"
+        "body": "{{amount}} at {{{merchant}}} was declined"
       }
     }
   }

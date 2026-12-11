@@ -8,7 +8,21 @@ const mockEnv = {
   updateCardholderKyc: jest.fn(),
   applyCardUpdate: jest.fn(),
   sendOutcome: jest.fn(),
+  logInfo: jest.fn(),
 }
+
+jest.mock("@services/logger", () => {
+  const logger = {
+    info: (...args: unknown[]) => mockEnv.logInfo(...args),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+    trace: jest.fn(),
+    fatal: jest.fn(),
+    child: () => logger,
+  }
+  return { baseLogger: logger }
+})
 
 jest.mock("@services/grid", () => ({
   gridApi: () => mockEnv.api,
@@ -90,8 +104,16 @@ beforeEach(() => {
   mockEnv.sendOutcome.mockResolvedValue(undefined)
 })
 
+const holdCustomer = () =>
+  mockEnv.findCardholderByCustomerId.mockResolvedValue({
+    accountId: "acct-1",
+    customerId: "Customer:00000000-0000-0000-0000-000000000001",
+    kycStatus: "PENDING",
+  })
+
 describe("dispatchGridEvent", () => {
   it("kyc events store the status read from Grid", async () => {
+    holdCustomer()
     const result = await dispatchGridEvent(
       envelope("CUSTOMER.KYC_STATUS_CHANGED", {
         id: "Customer:00000000-0000-0000-0000-000000000001",
@@ -110,6 +132,7 @@ describe("dispatchGridEvent", () => {
   })
 
   it("a late PENDING event cannot undo APPROVED", async () => {
+    holdCustomer()
     await dispatchGridEvent(
       envelope("CUSTOMER.KYC_STATUS_CHANGED", {
         id: "Customer:00000000-0000-0000-0000-000000000001",
@@ -128,6 +151,7 @@ describe("dispatchGridEvent", () => {
   })
 
   it("a failed customer read returns an error", async () => {
+    holdCustomer()
     const failure = new Error("customer read failed")
     mockEnv.api.getCustomer.mockResolvedValue(failure)
 
@@ -139,6 +163,56 @@ describe("dispatchGridEvent", () => {
 
     expect(result).toBe(failure)
     expect(mockEnv.updateCardholderKyc).not.toHaveBeenCalled()
+  })
+
+  it("a kyc event for a customer we do not hold is acknowledged with type and id only", async () => {
+    const result = await dispatchGridEvent(
+      envelope("CUSTOMER.KYC_STATUS_CHANGED", {
+        id: "Customer:00000000-0000-0000-0000-000000000009",
+        kycStatus: "APPROVED",
+        legalName: "Ada Q Cardholder",
+      }),
+    )
+
+    expect(result).toBe(true)
+    expect(mockEnv.api.getCustomer).not.toHaveBeenCalled()
+    expect(mockEnv.updateCardholderKyc).not.toHaveBeenCalled()
+    expect(mockEnv.logInfo).toHaveBeenCalledTimes(1)
+    expect(mockEnv.logInfo.mock.calls[0][0]).toEqual({
+      eventType: "CUSTOMER.KYC_STATUS_CHANGED",
+      eventId: "Webhook:00000000-0000-0000-0000-000000000001",
+    })
+  })
+
+  it("a cardholder gone before the kyc write is still acknowledged", async () => {
+    holdCustomer()
+    mockEnv.updateCardholderKyc.mockResolvedValue(new CouldNotFindError("gone"))
+
+    const result = await dispatchGridEvent(
+      envelope("CUSTOMER.KYC_STATUS_CHANGED", {
+        id: "Customer:00000000-0000-0000-0000-000000000001",
+      }),
+    )
+
+    expect(result).toBe(true)
+    expect(mockEnv.logInfo.mock.calls[0][0]).toEqual({
+      eventType: "CUSTOMER.KYC_STATUS_CHANGED",
+      eventId: "Webhook:00000000-0000-0000-0000-000000000001",
+    })
+  })
+
+  it("a cardholder read failure on a kyc event returns an error", async () => {
+    const failure = new Error("database down")
+    mockEnv.findCardholderByCustomerId.mockResolvedValue(failure)
+
+    const result = await dispatchGridEvent(
+      envelope("CUSTOMER.KYC_STATUS_CHANGED", {
+        id: "Customer:00000000-0000-0000-0000-000000000001",
+      }),
+    )
+
+    expect(result).toBe(failure)
+    expect(mockEnv.api.getCustomer).not.toHaveBeenCalled()
   })
 
   it("a newer card status is applied", async () => {

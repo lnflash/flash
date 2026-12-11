@@ -148,11 +148,11 @@
     "virtualCard": {
       "purchase": {
         "title": "Tarjeta",
-        "body": "{{amount}} en {{merchant}}"
+        "body": "{{amount}} en {{{merchant}}}"
       },
       "declined": {
         "title": "Tarjeta rechazada",
-        "body": "{{amount}} en {{merchant}} fue rechazado"
+        "body": "{{amount}} en {{{merchant}}} fue rechazado"
       }
     }
   }

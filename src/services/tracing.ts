@@ -244,6 +244,8 @@ const SENSITIVE_ATTRIBUTE_LEAF =
 // With allowValues the query text keeps inline literals: an inline legal name would ride in
 // `graphql.source`.
 const SENSITIVE_SOURCE = /\blegalName\s*:\s*"/i
+// A coercion error echoes the variable's value: `Variable "$input" got invalid value { legalName: … }`.
+const ERROR_MESSAGE_ATTRIBUTE = /^graphql\.error(\.\d+)?\.message$/
 export const REDACTED_ATTRIBUTE = "[redacted]"
 
 export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
@@ -255,6 +257,12 @@ export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
       key === "graphql.source" &&
       typeof value === "string" &&
       SENSITIVE_SOURCE.test(value)
+    ) {
+      attributes[key] = REDACTED_ATTRIBUTE
+    } else if (
+      ERROR_MESSAGE_ATTRIBUTE.test(key) &&
+      typeof value === "string" &&
+      /legalName/i.test(value)
     ) {
       attributes[key] = REDACTED_ATTRIBUTE
     }

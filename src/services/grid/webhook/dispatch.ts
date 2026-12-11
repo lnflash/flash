@@ -47,9 +47,23 @@ const asTransaction = (data: unknown): GridCardTransaction | undefined => {
   return data as unknown as GridCardTransaction
 }
 
-const applyKycEvent = async (data: unknown): Promise<true | Error> => {
-  const customerId = idOf(data)
+// An event for a customer we do not hold (a provider-side customer with no cardholder row)
+// is acknowledged, never retried: no retry can make the row appear. Type and id only.
+const unknownCustomer = (envelope: GridWebhookEnvelope): true => {
+  logger.info(
+    { eventType: envelope.type, eventId: envelope.id },
+    "grid webhook event for an unknown customer",
+  )
+  return true
+}
+
+const applyKycEvent = async (envelope: GridWebhookEnvelope): Promise<true | Error> => {
+  const customerId = idOf(envelope.data)
   if (customerId === undefined) return true
+
+  const cardholder = await findCardholderByCustomerId(customerId)
+  if (cardholder instanceof CouldNotFindError) return unknownCustomer(envelope)
+  if (cardholder instanceof Error) return cardholder
 
   // The event is only a nudge: read the status Grid reports now, never the one in the
   // payload, so a late event cannot undo a newer status.
@@ -57,6 +71,7 @@ const applyKycEvent = async (data: unknown): Promise<true | Error> => {
   if (customer instanceof Error) return customer
 
   const stored = await updateCardholderKyc(customerId, customer.kycStatus)
+  if (stored instanceof CouldNotFindError) return unknownCustomer(envelope)
   if (stored instanceof Error) return stored
   return true
 }
@@ -79,10 +94,7 @@ const applyTransactionEvent = async (
   if (transaction === undefined) return true
 
   const cardholder = await findCardholderByCustomerId(transaction.customerId)
-  if (cardholder instanceof CouldNotFindError) {
-    logger.info({ eventId: envelope.id }, "grid webhook event for an unknown customer")
-    return true
-  }
+  if (cardholder instanceof CouldNotFindError) return unknownCustomer(envelope)
   if (cardholder instanceof Error) return cardholder
 
   try {
@@ -110,7 +122,7 @@ export const dispatchGridEvent = async (
   envelope: GridWebhookEnvelope,
 ): Promise<true | Error> => {
   if (envelope.type.startsWith("CUSTOMER.KYC")) {
-    return applyKycEvent(envelope.data)
+    return applyKycEvent(envelope)
   }
 
   switch (envelope.type) {

@@ -1,4 +1,4 @@
-import { redactBodyForLog } from "@servers/consent-log"
+import { redactBodyForLog, redactUrlForLog } from "@servers/consent-log"
 
 // consent-log's router imports the rate limiter and the consent repository, whose Redis and
 // Mongo clients would keep jest from exiting. The helper under test uses neither.
@@ -104,5 +104,21 @@ describe("redactBodyForLog", () => {
   it("returns bodies that are not objects unchanged", () => {
     expect(redactBodyForLog({ originalUrl: "/graphql" }, {}, undefined)).toBeUndefined()
     expect(redactBodyForLog({ originalUrl: "/graphql" }, {}, "text")).toBe("text")
+  })
+
+  it("drops string-typed variables that carry a legal name", () => {
+    const body = {
+      operationName: "Other",
+      variables: JSON.stringify({ input: { legalName: LEGAL_NAME } }),
+    }
+    const logged = redactBodyForLog({ originalUrl: "/graphql" }, {}, body)
+    expect(JSON.stringify(logged)).not.toContain(LEGAL_NAME)
+  })
+
+  it("drops the query string of a GraphQL GET and keeps other urls", () => {
+    const query = encodeURIComponent(JSON.stringify({ input: { legalName: LEGAL_NAME } }))
+    expect(redactUrlForLog(`/graphql?variables=${query}`)).toBe("/graphql")
+    expect(redactUrlForLog("/graphql")).toBe("/graphql")
+    expect(redactUrlForLog("/healthz?x=1")).toBe("/healthz?x=1")
   })
 })

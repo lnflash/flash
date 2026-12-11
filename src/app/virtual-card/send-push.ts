@@ -28,6 +28,7 @@ export const sendVirtualCardPushBestEffort = async ({
       : "notification.virtualCard.purchase",
     dataType: "virtual_card",
     amountArg: amount,
+    bodyArgs: { merchant },
     extraData: { merchant },
     logMessage: declined
       ? "Failed to send card declined push notification"
