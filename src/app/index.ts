@@ -67,3 +67,5 @@ export const {
   CashWalletCutover,
   ApiKeys,
 } = allFunctions
+
+export * as VirtualCard from "./virtual-card"

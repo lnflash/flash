@@ -1,4 +1,4 @@
-import { RepositoryError } from "@domain/errors"
+import { CouldNotFindError } from "@domain/errors"
 
 import {
   GridCardholder,
@@ -37,7 +37,7 @@ export const findCardholderByAccountId = async (
 ): Promise<IGridCardholderRecord | Error> => {
   try {
     const record = await GridCardholder.findOne({ accountId: { $eq: accountId } })
-    return record || new RepositoryError("Cardholder not found")
+    return record || new CouldNotFindError("Cardholder not found")
   } catch (error) {
     return parseRepositoryError(error)
   }
@@ -48,7 +48,7 @@ export const findCardholderByCustomerId = async (
 ): Promise<IGridCardholderRecord | Error> => {
   try {
     const record = await GridCardholder.findOne({ customerId: { $eq: customerId } })
-    return record || new RepositoryError("Cardholder not found")
+    return record || new CouldNotFindError("Cardholder not found")
   } catch (error) {
     return parseRepositoryError(error)
   }
@@ -65,7 +65,7 @@ export const updateCardholderKyc = async (
       { $set: { kycStatus, updatedAt: new Date() } },
       { new: true },
     )
-    return record || new RepositoryError("Cardholder not found")
+    return record || new CouldNotFindError("Cardholder not found")
   } catch (error) {
     return parseRepositoryError(error)
   }
