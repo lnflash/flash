@@ -129,6 +129,16 @@ export interface IGridCardLoadRefundRecord {
   at?: Date
 }
 
+export interface IGridCardLoadLateOutcomeRecord {
+  step: string
+  outcome: string
+  fromState: GridCardLoadState
+  paymentHash?: string
+  transactionId?: string
+  reference?: string
+  at: Date
+}
+
 export interface IGridCardLoadRecord {
   loadId: string
   accountId: string
@@ -151,6 +161,9 @@ export interface IGridCardLoadRecord {
   debit?: IGridCardLoadDebitRecord
   credit?: IGridCardLoadCreditRecord
   refund?: IGridCardLoadRefundRecord
+  // Outcomes of money calls whose write lost to another actor that had already moved the
+  // load on. Kept beside the load; they never change its state.
+  lateOutcomes?: IGridCardLoadLateOutcomeRecord[]
   createdAt: Date
   updatedAt: Date
 }
@@ -1466,6 +1479,18 @@ const GridCardLoadSchema = new Schema<IGridCardLoadRecord>(
       transactionId: { type: String },
       at: { type: Date },
     },
+    lateOutcomes: [
+      {
+        _id: false,
+        step: { type: String },
+        outcome: { type: String },
+        fromState: { type: String, enum: [...GRID_CARD_LOAD_STATES] },
+        paymentHash: { type: String },
+        transactionId: { type: String },
+        reference: { type: String },
+        at: { type: Date },
+      },
+    ],
   },
   { ...GRID_SCHEMA_OPTIONS, timestamps: true },
 )

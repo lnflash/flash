@@ -31,7 +31,12 @@ import {
   transitionCardLoad,
 } from "@services/mongoose/grid-card-loads"
 
-import { dollarAccountIdOf, loadIssuedCard, withCardLock } from "../common"
+import {
+  CardLockSignal,
+  dollarAccountIdOf,
+  loadIssuedCard,
+  withCardLock,
+} from "../common"
 import { buildVirtualCardState, VirtualCardState } from "../get-state"
 
 import {
@@ -57,7 +62,10 @@ export type IssuedCardRef = {
 }
 
 export type LoadDeps = AdvanceDeps & {
-  lock: <T>(accountId: AccountId, fn: () => Promise<T>) => Promise<T | Error>
+  lock: <T>(
+    accountId: AccountId,
+    fn: (signal: CardLockSignal) => Promise<T>,
+  ) => Promise<T | Error>
   findIssuedCard: (accountId: AccountId) => Promise<IssuedCardRef | Error>
   getCardStatus: (cardId: string) => Promise<string | Error>
   newLoadId: () => string
@@ -222,12 +230,15 @@ export const loadVirtualCard = async ({
   const cash = await cashRule(deps, accountId, amountCents)
   if (cash instanceof Error) return cash
 
-  // 3 to 8, under the account's card lock, held to the end.
-  const locked = await deps.lock<Locked>(accountId, async () => {
+  // 3 to 8, under the account's card lock, held to the end. The result is kept outside the
+  // lock: a lock error after the work ran (the release found the lock expired) must not
+  // hide what the work did.
+  let ran: Locked | undefined
+  const locked = await deps.lock<Locked>(accountId, async (signal) => {
     try {
-      return {
+      ran = {
         value: await underLock({
-          deps,
+          deps: { ...deps, signal },
           account,
           amountCents,
           clientKey,
@@ -235,10 +246,24 @@ export const loadVirtualCard = async ({
           dollarAccountId,
         }),
       }
-    } catch {
-      return { value: new GridUnavailableError("The load stopped") }
+    } catch (err) {
+      cardLoadLogger().error(
+        { accountId, errorName: err instanceof Error ? err.name : "unknown" },
+        "card load stopped by an error",
+      )
+      ran = { value: new GridUnavailableError("The load stopped") }
     }
+    return ran
   })
+  if (ran !== undefined) {
+    if (locked instanceof Error) {
+      cardLoadLogger().warn(
+        { accountId, errorName: locked.name },
+        "card load lock error after the work ran",
+      )
+    }
+    return ran.value
+  }
   if (locked instanceof Error) return new CardLoadBusyError("Another load is running")
   return locked.value
 }

@@ -46,8 +46,6 @@ const reviewed = async (h: LoadHarness, from: From): Promise<CardLoad> => {
     h.rail.next("rejected")
     h.ibex.nextPay("pending")
     h.ibex.nextPay("failed")
-    h.ibex.nextPay("failed")
-    h.ibex.nextPay("failed")
   }
   if (from === "DEBITED") h.store.failTransition((t) => t.set.state === "CREDITING")
   const result = await loadVirtualCard({
@@ -67,8 +65,23 @@ const reviewed = async (h: LoadHarness, from: From): Promise<CardLoad> => {
   return load
 }
 
-const resolve = (h: LoadHarness, loadId: string, outcome: CardLoadOutcome) =>
-  resolveCardLoad({ loadId, outcome, deps: h.deps })
+const resolve = (
+  h: LoadHarness,
+  loadId: string,
+  outcome: CardLoadOutcome,
+  paymentHash?: string,
+) => resolveCardLoad({ loadId, outcome, paymentHash, deps: h.deps })
+
+// Sets every refund invoice's expiry, relative to the harness clock.
+const expireRefunds = (h: LoadHarness, loadId: string, msFromNow: number) => {
+  const load = h.store.get(loadId) as CardLoad
+  h.store.tamper(loadId, {
+    "refund.invoices": (load.refund?.invoices ?? []).map((invoice) => ({
+      ...invoice,
+      expiresAt: new Date(h.clock.now.getTime() + msFromNow),
+    })),
+  })
+}
 
 const counts = (h: LoadHarness) => ({
   mints: h.ibex.counts.mints,
@@ -81,10 +94,7 @@ describe("resolveCardLoad: outcomes per reviewFrom", () => {
     ["PENDING_DEBIT", ["credited", "not-credited", "refunded", "not-refunded"]],
     ["CREDITING", ["debited", "not-debited", "refunded", "not-refunded"]],
     ["REFUNDING", ["debited", "not-debited", "credited", "not-credited"]],
-    [
-      "DEBITED",
-      ["debited", "not-debited", "credited", "not-credited", "refunded", "not-refunded"],
-    ],
+    ["DEBITED", ["debited", "not-debited", "credited", "refunded", "not-refunded"]],
   ] as const)("from %s refuses %j and moves nothing", async (from, refused) => {
     const h = createLoadHarness()
     const load = await reviewed(h, from)
@@ -131,24 +141,41 @@ describe("resolveCardLoad: outcomes per reviewFrom", () => {
     expect(h.ibex.cents("w-user-usdt")).toBe(2000)
   })
 
-  it("REFUNDING refunded is REFUNDED with an ops event and moves nothing", async () => {
+  it("REFUNDING refunded needs a recorded invoice hash, then is REFUNDED and moves nothing", async () => {
     const h = createLoadHarness()
     const load = await reviewed(h, "REFUNDING")
     const before = counts(h)
-    expect(await resolve(h, load.loadId, "refunded")).toMatchObject({ state: "REFUNDED" })
+    expect(await resolve(h, load.loadId, "refunded")).toBeInstanceOf(
+      GridInvalidInputError,
+    )
+    expect(await resolve(h, load.loadId, "refunded", "f".repeat(64))).toBeInstanceOf(
+      GridInvalidInputError,
+    )
+    const hash = load.refund?.invoices?.[0].paymentHash as string
+    const done = await resolve(h, load.loadId, "refunded", hash)
+    expect(done).toMatchObject({ state: "REFUNDED" })
+    expect((done as CardLoad).refund?.invoices?.[0].payOutcome).toBe("succeeded")
     expect(counts(h)).toEqual(before)
     expect(h.events[h.events.length - 1]).toMatchObject({ phase: "refunded" })
   })
 
-  it("REFUNDING not-refunded allows one fresh invoice past the round limit", async () => {
+  it("REFUNDING not-refunded, every invoice expired, makes one fresh refund", async () => {
     const h = createLoadHarness()
     const load = await reviewed(h, "REFUNDING")
+    expireRefunds(h, load.loadId, -1000)
     const done = await resolve(h, load.loadId, "not-refunded")
     expect(done).toMatchObject({ state: "REFUNDED" })
-    expect(counts(h)).toEqual({ mints: 5, pays: 5, credits: 1 })
+    expect(counts(h)).toEqual({ mints: 3, pays: 3, credits: 1 })
     expect(h.ibex.cents("w-user-usdt")).toBe(2000)
   })
 
+  it("DEBITED not-credited refunds once: no credit was sent", async () => {
+    const h = createLoadHarness()
+    const load = await reviewed(h, "DEBITED")
+    const done = await resolve(h, load.loadId, "not-credited")
+    expect(done).toMatchObject({ state: "REFUNDED" })
+    expect(counts(h)).toEqual({ mints: 2, pays: 2, credits: 0 })
+  })
   it("refuses a load that is not waiting for review", async () => {
     const h = createLoadHarness()
     const result = await loadVirtualCard({
@@ -167,6 +194,117 @@ describe("resolveCardLoad: outcomes per reviewFrom", () => {
   it("refuses an unknown load", async () => {
     const h = createLoadHarness()
     expect(await resolve(h, "load-none", "credited")).toBeInstanceOf(CouldNotFindError)
+  })
+})
+
+describe("resolveCardLoad: the record outranks the person", () => {
+  type Guard = [
+    string,
+    From,
+    CardLoadOutcome,
+    Record<string, unknown> | undefined,
+    string,
+  ]
+  const guards: Guard[] = [
+    [
+      "not-debited after a recorded successful debit",
+      "PENDING_DEBIT",
+      "not-debited",
+      { "debit.payOutcome": "succeeded" },
+      "debit.payOutcome",
+    ],
+    [
+      "not-debited with a debit transaction id",
+      "PENDING_DEBIT",
+      "not-debited",
+      { "debit.transactionId": "ibex-tx-9" },
+      "debit.transactionId",
+    ],
+    [
+      "debited after a credit attempt",
+      "PENDING_DEBIT",
+      "debited",
+      { "credit.attempts": 1 },
+      "credit.attempts",
+    ],
+    [
+      "not-credited with a credit reference",
+      "CREDITING",
+      "not-credited",
+      { "credit.reference": "ref-1" },
+      "credit.reference",
+    ],
+    [
+      "not-credited from DEBITED after a credit attempt",
+      "DEBITED",
+      "not-credited",
+      { "credit.attempts": 1 },
+      "credit.attempts",
+    ],
+    [
+      "not-refunded with a refund invoice paid",
+      "REFUNDING",
+      "not-refunded",
+      { "refund.transactionId": "ibex-tx-8" },
+      "refund.transactionId",
+    ],
+    [
+      "not-refunded with an invoice not yet expired",
+      "REFUNDING",
+      "not-refunded",
+      undefined,
+      "refund.invoices.expiresAt",
+    ],
+  ]
+
+  it.each(guards)(
+    "refuses %s and moves nothing",
+    async (_name, from, outcome, facts, field) => {
+      const h = createLoadHarness()
+      const load = await reviewed(h, from)
+      if (from === "REFUNDING") expireRefunds(h, load.loadId, facts ? -1000 : 60 * 1000)
+      if (facts) h.store.tamper(load.loadId, facts)
+      const before = counts(h)
+      const refused = await resolve(h, load.loadId, outcome)
+      expect(refused).toBeInstanceOf(GridInvalidInputError)
+      expect((refused as Error).message).toContain(field)
+      expect(h.store.get(load.loadId)?.state).toBe("NEEDS_REVIEW")
+      expect(counts(h)).toEqual(before)
+    },
+  )
+
+  it("refuses not-debited after a lost write kept a successful debit", async () => {
+    const h = createLoadHarness()
+    h.store.failTransition((t) => t.set.state === "DEBITED")
+    const result = await loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    if (result instanceof Error) throw result
+    expect(result.load).toMatchObject({
+      state: "NEEDS_REVIEW",
+      reviewFrom: "PENDING_DEBIT",
+    })
+    expect(await resolve(h, result.load.loadId, "not-debited")).toBeInstanceOf(
+      GridInvalidInputError,
+    )
+    expect(h.store.get(result.load.loadId)?.state).toBe("NEEDS_REVIEW")
+  })
+
+  it("refuses not-refunded when a refund invoice is recorded paid", async () => {
+    const h = createLoadHarness()
+    const load = await reviewed(h, "REFUNDING")
+    expireRefunds(h, load.loadId, -1000)
+    const invoices = (h.store.get(load.loadId) as CardLoad).refund?.invoices ?? []
+    h.store.tamper(load.loadId, {
+      "refund.invoices": invoices.map((i) => ({ ...i, payOutcome: "succeeded" })),
+    })
+    expect(await resolve(h, load.loadId, "not-refunded")).toBeInstanceOf(
+      GridInvalidInputError,
+    )
+    expect(h.ibex.counts.pays).toBe(2)
   })
 })
 

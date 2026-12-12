@@ -72,6 +72,8 @@ describe("card load logging", () => {
       h.ibex.nextPay("pending")
       h.ibex.nextPay("failed")
       await load(h, `${SECRET_KEY}-2`)
+      h.clock.advance(3 * 60 * 1000)
+      await reconcileCardLoads({ now: h.clock.now, deps: h.deps })
       h.rail.next("timeout")
       const open = await load(h, `${SECRET_KEY}-3`)
       h.clock.advance(REVIEW_AFTER_MS + 60 * 1000)
@@ -98,6 +100,7 @@ describe("card load logging", () => {
         PHONE,
         "Authorization",
         "Bearer",
+        "Basic ",
         "preimage",
       ]) {
         expect(text).not.toContain(forbidden)

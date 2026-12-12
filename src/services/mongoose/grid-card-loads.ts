@@ -7,12 +7,16 @@ import {
 import {
   GridCardLoad as GridCardLoadModel,
   GridCardLoadState,
+  IGridCardLoadLateOutcomeRecord,
   IGridCardLoadRecord,
   ensureGridIndexes,
 } from "./schema"
 import { parseRepositoryError } from "./utils"
 
 export class CardLoadConflictError extends RepositoryError {}
+// The forced review found the load in another state than the caller saw: the outcome was
+// kept in `lateOutcomes` and the state left as it is.
+export class CardLoadLateOutcomeError extends RepositoryError {}
 
 type CardLoadDuplicateIndex = "clientKey" | "open"
 
@@ -76,8 +80,10 @@ export type CardLoadLease = {
 export type CardLoadReview = {
   loadId: string
   set: Record<string, unknown>
+  // The state the caller saw before its money call. The forced write matches only it.
   reviewFrom: GridCardLoadState
   reason: string
+  late: Omit<IGridCardLoadLateOutcomeRecord, "fromState">
 }
 
 export const insertCardLoad = async (
@@ -152,16 +158,21 @@ export const transitionCardLoad = async ({
   }
 }
 
+// After a money call whose compare-and-set lost. It moves the load to NEEDS_REVIEW only
+// while the load is still in the state the caller saw; when another actor has moved it on,
+// the outcome is pushed onto `lateOutcomes` and the state is left alone
+// (CardLoadLateOutcomeError).
 export const forceCardLoadReview = async ({
   loadId,
   set,
   reviewFrom,
   reason,
+  late,
 }: CardLoadReview): Promise<IGridCardLoadRecord | RepositoryError> => {
   try {
     await ensureGridIndexes()
     const row = await GridCardLoadModel.findOneAndUpdate(
-      { loadId: { $eq: loadId } },
+      { loadId: { $eq: loadId }, state: reviewFrom },
       {
         $set: {
           ...withoutManagedFields(set),
@@ -174,8 +185,14 @@ export const forceCardLoadReview = async ({
       },
       { new: true },
     )
-    if (!row) return new CouldNotFindError("Card load not found")
-    return row
+    if (row) return row
+    const kept = await GridCardLoadModel.findOneAndUpdate(
+      { loadId: { $eq: loadId } },
+      { $push: { lateOutcomes: { ...late, fromState: reviewFrom } } },
+      { new: true, timestamps: false },
+    )
+    if (!kept) return new CouldNotFindError("Card load not found")
+    return new CardLoadLateOutcomeError("Card load moved on; outcome kept beside it")
   } catch (error) {
     return toRepositoryError(error)
   }
@@ -200,7 +217,8 @@ export const takeCardLoadLease = async ({
         ],
       },
       { $set: { leaseUntil: until } },
-      { new: true },
+      // A lease is not a touch: the load stays due on the next round.
+      { new: true, timestamps: false },
     )
     if (!row) return new CardLoadConflictError("Card load lease is held")
     return row

@@ -4,6 +4,7 @@ jest.mock("@services/grid")
 import { DuplicateKeyForPersistError } from "@domain/errors"
 import {
   CardLoadConflictError,
+  CardLoadLateOutcomeError,
   forceCardLoadReview,
   insertCardLoad,
   sumCardLoadsSince,
@@ -127,6 +128,7 @@ describe("grid card load store", () => {
       set: { failureCode: "debit_timeout" },
       reviewFrom: "PENDING_DEBIT",
       reason: "lost_compare_and_set",
+      late: { step: "debit", outcome: "succeeded", at: new Date() },
     })
     expect(reviewed).not.toBeInstanceOf(Error)
     if (reviewed instanceof Error) throw reviewed
@@ -136,6 +138,25 @@ describe("grid card load store", () => {
     expect(reviewed.reviewFrom).toBe("PENDING_DEBIT")
     expect(reviewed.reviewReason).toBe("lost_compare_and_set")
     expect(reviewed.failureCode).toBe("debit_timeout")
+  })
+
+  it("keeps a late outcome beside a load that moved on, and leaves its state", async () => {
+    const accountId = newAccountId()
+    const first = await insert(cardLoad(accountId, "key-1"))
+    const late = await forceCardLoadReview({
+      loadId: first.loadId,
+      set: { "debit.payOutcome": "succeeded" },
+      reviewFrom: "CREDITING",
+      reason: "lost-write",
+      late: { step: "credit", outcome: "credited", at: new Date() },
+    })
+    expect(late).toBeInstanceOf(CardLoadLateOutcomeError)
+    const row = await GridCardLoadModel.findOne({ loadId: first.loadId })
+    expect(row?.state).toBe(first.state)
+    expect(row?.version).toBe(first.version)
+    expect(row?.lateOutcomes?.map((o) => [o.step, o.outcome, o.fromState])).toEqual([
+      ["credit", "credited", "CREDITING"],
+    ])
   })
 
   it("takes a lease only while none is held", async () => {

@@ -12,6 +12,7 @@ jest.mock("@config", () => ({
 
 import { loadStatusOf, startOfLoadDay } from "@app/virtual-card/load/gate"
 import { loadVirtualCard } from "@app/virtual-card/load/load"
+import { reconcileCardLoads } from "@app/virtual-card/load/reconcile"
 import {
   CardFrozenError,
   CardLoadBusyError,
@@ -49,6 +50,12 @@ const ok = async (h: LoadHarness, amountCents = 300, clientKey = KEY) => {
   const result = await run(h, amountCents, clientKey)
   if (result instanceof Error) throw result
   return result.load
+}
+
+const reconcileAfter = async (h: LoadHarness, minutes: number) => {
+  h.clock.advance(minutes * 60 * 1000)
+  const result = await reconcileCardLoads({ now: h.clock.now, deps: h.deps })
+  if (result instanceof Error) throw result
 }
 
 const moneyCounts = (h: LoadHarness) => ({
@@ -269,7 +276,15 @@ describe("loadVirtualCard", () => {
     h.ibex.nextPay("failed")
     h.ibex.nextPay("failed")
     h.ibex.nextPay("failed")
-    const load = await ok(h)
+    // One round per pass: the request makes the first, the reconciler the next two.
+    expect((await ok(h)).state).toBe("REFUNDING")
+    expect(h.ibex.counts).toEqual({ mints: 2, pays: 2 })
+    await reconcileAfter(h, 3)
+    expect(h.store.rows()[0].state).toBe("REFUNDING")
+    await reconcileAfter(h, 3)
+    expect(h.store.rows()[0].state).toBe("REFUNDING")
+    await reconcileAfter(h, 3)
+    const load = h.store.rows()[0]
     expect(load.state).toBe("NEEDS_REVIEW")
     expect(load.reviewFrom).toBe("REFUNDING")
     expect(load.reviewReason).toBe("refund-rounds")
@@ -293,7 +308,9 @@ describe("loadVirtualCard", () => {
     h.rail.next("rejected")
     h.ibex.nextPay("pending")
     h.ibex.nextPay("failed")
-    const load = await ok(h)
+    expect((await ok(h)).state).toBe("REFUNDING")
+    await reconcileAfter(h, 3)
+    const load = h.store.rows()[0]
     expect(load.state).toBe("REFUNDED")
     expect(load.refund?.invoices?.map((i) => i.payOutcome)).toEqual([
       "failed",
@@ -397,6 +414,65 @@ describe("compare-and-set around money calls", () => {
       }),
     ])
     expect(h.rail.funds).toHaveLength(0)
+  })
+})
+
+describe("the account lock", () => {
+  it("after the lock is lost, no further pay or credit is made", async () => {
+    const h = createLoadHarness()
+    const payInvoice = h.ibex.payInvoice
+    h.deps.cash = {
+      ...h.ibex,
+      payInvoice: async (args) => {
+        const answer = await payInvoice(args)
+        h.lock.abortAll()
+        return answer
+      },
+    }
+    const load = await ok(h)
+    expect(load.state).toBe("DEBITED")
+    expect(moneyCounts(h)).toEqual({ mints: 1, pays: 1, credits: 0 })
+  })
+
+  it("a lock lost before the debit means no debit pay", async () => {
+    const h = createLoadHarness()
+    const addInvoice = h.ibex.addInvoice
+    h.deps.cash = {
+      ...h.ibex,
+      addInvoice: async (args) => {
+        h.lock.abortAll()
+        return addInvoice(args)
+      },
+    }
+    const load = await ok(h)
+    expect(load.state).toBe("PENDING_DEBIT")
+    expect(load.debit?.payAttemptedAt).toBeUndefined()
+    expect(h.ibex.counts.pays).toBe(0)
+  })
+
+  it("a lock error after the work ran returns the load, not BUSY", async () => {
+    const h = createLoadHarness()
+    h.lock.errorAfterNext()
+    const result = await run(h)
+    if (result instanceof Error) throw result
+    expect(result.load.state).toBe("CREDITED")
+  })
+
+  it("an error text that only says too many requests never makes a pay failed", async () => {
+    const h = createLoadHarness()
+    const payInvoice = h.ibex.payInvoice
+    h.deps.cash = {
+      ...h.ibex,
+      payInvoice: async (args) => {
+        await payInvoice(args)
+        return new Error("Too Many Requests")
+      },
+    }
+    const load = await ok(h)
+    // Unknown, then settled by hash: credited, and the Cash was taken once.
+    expect(load.state).toBe("CREDITED")
+    expect(h.ibex.cents("w-user-usdt")).toBe(1700)
+    expect(h.rail.funds).toHaveLength(1)
   })
 })
 

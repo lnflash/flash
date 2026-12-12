@@ -36,7 +36,8 @@ const reconcileOne = async (
   due: CardLoad,
   now: Date,
 ): Promise<"skipped" | "advanced"> => {
-  const locked = await deps.lock(due.accountId as AccountId, async () => {
+  const locked = await deps.lock(due.accountId as AccountId, async (signal) => {
+    const held = { ...deps, signal }
     const fresh = await deps.store.findById(due.loadId)
     if (fresh instanceof Error || !fresh.open || fresh.state === "NEEDS_REVIEW") {
       return "skipped" as const
@@ -52,10 +53,10 @@ const reconcileOne = async (
     // Checked before the per-state rules: anything open this long goes to a person.
     const age = now.getTime() - new Date(leased.createdAt).getTime()
     if (age > STUCK_FACTOR * reviewAfterMs()) {
-      await sendToReview(deps, leased, "stuck")
+      await sendToReview(held, leased, "stuck")
       return "advanced" as const
     }
-    await driveCardLoad(deps, leased, "reconcile", now)
+    await driveCardLoad(held, leased, "reconcile", now)
     return "advanced" as const
   })
   // A busy account lock: a request holds this load; skip it this round.
@@ -176,7 +177,10 @@ const SHUTDOWN_SIGNALS: NodeJS.Signals[] = ["SIGTERM", "SIGINT"]
 const SHUTDOWN_TIMEOUT_MS = 25_000
 
 // On SIGTERM or SIGINT, stops the loop and lets the round in flight finish (bounded), then
-// hands the signal back so the process dies as it would have without this hook.
+// hands the signal back so the process dies as it would have without this hook. This is a
+// best effort, not a promise of 25 s: another shutdown hook in the same process (the login
+// code's, for one) may re-raise the signal sooner and end the round mid-way. That is safe:
+// every step is written before its money call and the next round picks the load up.
 export const stopCardLoadReconcileLoopOnShutdown = (
   loop: CardLoadReconcileLoop,
   { timeoutMs = SHUTDOWN_TIMEOUT_MS }: { timeoutMs?: number } = {},

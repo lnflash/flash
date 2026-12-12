@@ -1,13 +1,14 @@
 import { CardLoad, CardLoadStore } from "@app/virtual-card/load/advance"
 import { LoadDeps } from "@app/virtual-card/load/load"
 import { CouldNotFindError, DuplicateKeyForPersistError } from "@domain/errors"
-import { ResourceAttemptsLockServiceError } from "@domain/lock"
+import { ResourceAttemptsLockServiceError, UnknownLockServiceError } from "@domain/lock"
 import { OpsEvent } from "@services/alerts/ops-events"
 import { GridApiError, GridTimeoutError } from "@services/grid/errors"
 import { CardFundingRail } from "@services/grid/funding-rail"
 import { createSandboxRail } from "@services/grid/sandbox-rail"
 import {
   CardLoadConflictError,
+  CardLoadLateOutcomeError,
   CardLoadTransition,
 } from "@services/mongoose/grid-card-loads"
 import { GridCardLoadState } from "@services/mongoose/schema"
@@ -136,13 +137,21 @@ export const createMemoryLoadStore = (now: () => Date): MemoryLoadStore => {
       }
       return write(row, t.set)
     },
-    async forceReview({ loadId, set, reviewFrom, reason }) {
+    async forceReview({ loadId, set, reviewFrom, reason, late }) {
       if (failForce) {
         failForce = false
         return new Error("forced write failed")
       }
       const row = byId(loadId)
       if (!row) return new CouldNotFindError("Card load not found")
+      // Only while the load is still in the state the caller saw.
+      if (row.state !== reviewFrom) {
+        row.lateOutcomes = [
+          ...(row.lateOutcomes ?? []),
+          { ...late, fromState: reviewFrom },
+        ]
+        return new CardLoadLateOutcomeError("Card load moved on; outcome kept beside it")
+      }
       return write(row, {
         ...set,
         state: "NEEDS_REVIEW",
@@ -155,8 +164,8 @@ export const createMemoryLoadStore = (now: () => Date): MemoryLoadStore => {
       if (!row || row.version !== version || !leaseFree(row, at)) {
         return new CardLoadConflictError("Card load lease is held")
       }
+      // A lease is not a touch: updatedAt stays.
       row.leaseUntil = until
-      row.updatedAt = now()
       return copy(row)
     },
     async listDue({ olderThan, now: at, limit }) {
@@ -225,20 +234,33 @@ export const createMemoryLoadStore = (now: () => Date): MemoryLoadStore => {
 }
 
 // A lock that refuses at once while held, as redlock does once its retries run out.
-export const createMemoryLock = () => {
+// `exclusive: false` always runs `fn`, so two actors meet with only compare-and-set
+// between them. `abortAll` turns every held signal aborted, as a failed extension does.
+// `errorAfterNext` runs `fn`, then answers a lock error, as a release on an expired lock does.
+export const createMemoryLock = ({ exclusive = true }: { exclusive?: boolean } = {}) => {
   const held = new Set<string>()
+  const signals = new Set<{ aborted: boolean }>()
   let failNext = false
+  let errorAfter = false
   const lock: LoadDeps["lock"] = async (accountId, fn) => {
     if (failNext) {
       failNext = false
       return new ResourceAttemptsLockServiceError()
     }
-    if (held.has(accountId)) return new ResourceAttemptsLockServiceError()
+    if (exclusive && held.has(accountId)) return new ResourceAttemptsLockServiceError()
     held.add(accountId)
+    const signal = { aborted: false }
+    signals.add(signal)
     try {
-      return await fn()
+      const result = await fn(signal)
+      if (errorAfter) {
+        errorAfter = false
+        return new UnknownLockServiceError("release failed")
+      }
+      return result
     } finally {
       held.delete(accountId)
+      signals.delete(signal)
     }
   }
   return {
@@ -246,6 +268,12 @@ export const createMemoryLock = () => {
     held,
     failNext: () => {
       failNext = true
+    },
+    errorAfterNext: () => {
+      errorAfter = true
+    },
+    abortAll: () => {
+      for (const signal of signals) signal.aborted = true
     },
   }
 }

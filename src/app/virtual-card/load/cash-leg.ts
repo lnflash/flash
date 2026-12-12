@@ -2,10 +2,7 @@ import {
   CashoutWalletSelection,
   resolveCashoutWalletSelection,
 } from "@app/cash-wallet-cutover/cashout-routing"
-import {
-  isIbexRateLimitError,
-  withIbexRateLimitRetry,
-} from "@app/cash-wallet-cutover/runtime-services"
+import { withIbexRateLimitRetry } from "@app/cash-wallet-cutover/runtime-services"
 import { decodeInvoice, PaymentSendStatus } from "@domain/bitcoin/lightning"
 import { CouldNotFindWalletFromAccountIdAndCurrencyError } from "@domain/errors"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
@@ -241,6 +238,13 @@ export type PayOutcome =
   | { kind: "failed" }
   | { kind: "unknown" }
 
+// Only a status of 429 proves the pay was refused. The shared helper also matches the text
+// "too many requests", which could turn an unknown pay into a failed one.
+const isStatus429 = (error: Error): boolean => {
+  const candidate = error as { httpCode?: unknown; status?: unknown }
+  return candidate.httpCode === 429 || candidate.status === 429
+}
+
 const pay = async (
   load: CashLegLoad,
   payerWalletId: string | undefined,
@@ -259,8 +263,8 @@ const pay = async (
       sleepFn: deps.sleep,
     })
     if (answer instanceof Error) {
-      // A rate limit after the last attempt is IBEX refusing the call: nothing was paid.
-      outcome = isIbexRateLimitError(answer) ? { kind: "failed" } : { kind: "unknown" }
+      // A structural 429 after the last attempt is IBEX refusing the call: nothing was paid.
+      outcome = isStatus429(answer) ? { kind: "failed" } : { kind: "unknown" }
     } else {
       const status = paymentSendStatusOrPending(answer)
       if (status === PaymentSendStatus.Success) {
@@ -277,7 +281,7 @@ const pay = async (
     }
   } catch (thrown) {
     const error = thrown instanceof Error ? thrown : new Error("non-error thrown")
-    outcome = isIbexRateLimitError(error) ? { kind: "failed" } : { kind: "unknown" }
+    outcome = isStatus429(error) ? { kind: "failed" } : { kind: "unknown" }
   }
   logger().info(
     {

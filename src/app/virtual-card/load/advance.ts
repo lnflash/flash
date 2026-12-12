@@ -1,8 +1,10 @@
 import { GridConfig } from "@config"
+import { CardLockSignal } from "@app/virtual-card/common"
 import { OpsEvent } from "@services/alerts/ops-events"
 import { CardFundingRail, RailOutcome } from "@services/grid/funding-rail"
 import { baseLogger } from "@services/logger"
 import {
+  CardLoadLateOutcomeError,
   CardLoadLease,
   CardLoadReview,
   CardLoadTransition,
@@ -52,6 +54,8 @@ export type AdvanceDeps = {
   rail: () => CardFundingRail | undefined
   notify: (event: OpsEvent) => void
   now: () => Date
+  // The account lock's abort signal, when the caller holds the lock.
+  signal?: CardLockSignal
 }
 
 // "request": the load's own request, which alone holds a debit bolt11 in memory and so is
@@ -161,9 +165,15 @@ const moveOrStay = async (
   return moved
 }
 
+// Loads returned after a lost write: the step that got one goes no further.
+const halted = new WeakSet<CardLoad>()
+const goOn = (load: CardLoad): boolean => !halted.has(load)
+
 // After a pay or a credit the outcome is a fact that must never be dropped. A lost or
-// failed compare-and-set writes the outcome fields by loadId alone, sets NEEDS_REVIEW and
-// raises an ops event, even when that forced write fails too.
+// failed compare-and-set forces NEEDS_REVIEW, but only while the load is still in the state
+// this actor saw; when another actor has moved it on, the outcome is kept beside the load
+// (`lateOutcomes`) and the state is left alone. Either way an ops event is raised, even
+// when the forced write fails too.
 const recordAfterMoney = async (
   deps: AdvanceDeps,
   load: CardLoad,
@@ -181,38 +191,66 @@ const recordAfterMoney = async (
   delete facts.state
   delete facts.reviewFrom
   delete facts.reviewReason
+  const ids = defined({
+    paymentHash: typeof extra.paymentHash === "string" ? extra.paymentHash : undefined,
+    transactionId:
+      typeof extra.transactionId === "string" ? extra.transactionId : undefined,
+    reference:
+      typeof set["credit.reference"] === "string" ? set["credit.reference"] : undefined,
+  }) as { paymentHash?: string; transactionId?: string; reference?: string }
   const forced = await deps.store.forceReview({
     loadId: load.loadId,
     set: facts,
     reviewFrom: load.state,
     reason: "lost-write",
+    late: { step, outcome: outcomeKind, at: deps.now(), ...ids },
   })
+  const late = forced instanceof CardLoadLateOutcomeError
   raiseCardLoadEvent(deps, load, {
-    phase: "needs-review",
+    phase: late ? "late-outcome" : "needs-review",
     status: "failed",
     step,
-    code: "LOST_WRITE",
+    code: late ? "LATE_OUTCOME" : "LOST_WRITE",
     meta: {
       outcome: outcomeKind,
       reason: "lost-write",
-      forced: forced instanceof Error ? "failed" : "written",
+      forced: late ? "kept-beside" : forced instanceof Error ? "failed" : "written",
+      ...ids,
     },
   })
   if (forced instanceof Error) {
-    cardLoadLogger().error(
+    cardLoadLogger()[late ? "warn" : "error"](
       {
         loadId: load.loadId,
         from: load.state,
         step,
         outcome: outcomeKind,
         errorName: forced.name,
+        ...ids,
       },
-      "card load outcome could not be written",
+      late
+        ? "card load outcome kept beside a load that moved on"
+        : "card load outcome could not be written",
     )
-    return load
+    const fresh = late ? await deps.store.findById(load.loadId) : load
+    const answer = fresh instanceof Error ? load : fresh
+    halted.add(answer)
+    return answer
   }
   logMove(load, forced.state, { outcome: outcomeKind, reason: "lost-write", ...extra })
+  halted.add(forced)
   return forced
+}
+
+// redlock's signal turns aborted when the account lock could not be extended. From then on
+// another actor may hold it: no further attempt write, so no further pay or credit.
+const lockLost = (deps: AdvanceDeps, load: CardLoad, step: string): boolean => {
+  if (deps.signal?.aborted !== true) return false
+  cardLoadLogger().warn(
+    { loadId: load.loadId, state: load.state, step, reason: "lock-lost" },
+    "card load stopped: lock lost",
+  )
+  return true
 }
 
 export const sendToReview = async (
@@ -277,7 +315,7 @@ const recordDebit = async (
       }),
       { paymentHash, transactionId: outcome.transactionId },
     )
-    return { load: done, go: done.state === "DEBITED" }
+    return { load: done, go: goOn(done) && done.state === "DEBITED" }
   }
   if (outcome.kind === "failed") {
     const done = await recordAfterMoney(
@@ -303,7 +341,7 @@ const recordDebit = async (
       { "state": "DEBITED", "debit.payOutcome": "succeeded", "debit.at": now },
       { paymentHash },
     )
-    return { load: done, go: done.state === "DEBITED" }
+    return { load: done, go: goOn(done) && done.state === "DEBITED" }
   }
   const done = await recordAfterMoney(
     deps,
@@ -339,6 +377,7 @@ const debitStep = async (
     "debit.expiresAt": minted.expiresAt,
   })
   if (saved === undefined) return { load, go: false }
+  if (lockLost(deps, saved, "debit")) return { load: saved, go: false }
   const attempted = await moveOrStay(
     deps,
     saved,
@@ -455,7 +494,7 @@ const sendCredit = async (
       },
       extra,
     )
-    return { load: done, go: done.state === "REFUNDING" }
+    return { load: done, go: goOn(done) && done.state === "REFUNDING" }
   }
   const done = await recordAfterMoney(
     deps,
@@ -492,6 +531,7 @@ const debitedStep = async (
   }
   const credit = load.credit ?? {}
   // The credit attempt is written before the credit; a lost write means no credit.
+  if (lockLost(deps, load, "credit")) return { load, go: false }
   const sending = await moveOrStay(
     deps,
     load,
@@ -555,6 +595,7 @@ const creditingReconcile = async (
     const overdue = now.getTime() - new Date(firstAt).getTime() >= reviewAfterMs()
     // Only a rail that may repeat a credit with the same key is asked again.
     if (rail.repeatSafe && !overdue) {
+      if (lockLost(deps, load, "credit")) return { load, go: false }
       const sending = await moveOrStay(
         deps,
         load,
@@ -626,7 +667,8 @@ const recordRefund = async (
       }),
       { paymentHash, transactionId },
     )
-    refundedEvent(deps, load, done)
+    // A late outcome on a load another actor already refunded is not a second refund.
+    if (goOn(done)) refundedEvent(deps, load, done)
     return { load: done, go: false }
   }
   if (outcome.kind === "succeeded") return settle("succeeded", outcome.transactionId)
@@ -649,7 +691,8 @@ const recordRefund = async (
       code: "REFUND_FAILED",
       meta: { round: String(index + 1) },
     })
-    return { load: done, go: done.state === "REFUNDING" }
+    // The next round waits for the reconciler, so a short refusal does not burn all three.
+    return { load: done, go: false }
   }
   const check =
     paymentHash === undefined
@@ -700,6 +743,7 @@ const refundRound = async (
     { paymentHash: minted.paymentHash },
   )
   if (pushed === undefined) return { load, go: false }
+  if (lockLost(deps, pushed, "refund")) return { load: pushed, go: false }
   const attempted = await moveOrStay(
     deps,
     pushed,

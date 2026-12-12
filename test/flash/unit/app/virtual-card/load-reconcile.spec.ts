@@ -492,6 +492,86 @@ describe("interleavings", () => {
   })
 })
 
+describe("two live actors, no lock between them", () => {
+  // The request's lock lapsed mid-pay: both actors run, and only compare-and-set stands
+  // between them.
+  const openLock = () => createMemoryLock({ exclusive: false }).lock
+
+  it("a debit outcome that arrives after the reconciler credited the load is kept beside it", async () => {
+    const h = createLoadHarness()
+    h.deps.lock = openLock()
+    const pause = pausePoint()
+    h.deps.cash = {
+      ...h.ibex,
+      payInvoice: async (args) => {
+        const answer = await h.ibex.payInvoice(args)
+        pause.arrive()
+        await pause.released
+        return answer
+      },
+    }
+    const request = loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    await pause.arrived
+    await reconcileAt(h, 3 * MINUTE, { ...h.deps, cash: h.ibex })
+    expect(only(h).state).toBe("CREDITED")
+    pause.release()
+    const done = await request
+    if (done instanceof Error) throw done
+    expect(done.load.state).toBe("CREDITED")
+    expect(only(h)).toMatchObject({ state: "CREDITED", open: false })
+    expect(only(h).lateOutcomes).toEqual([
+      expect.objectContaining({
+        step: "debit",
+        outcome: "succeeded",
+        fromState: "PENDING_DEBIT",
+      }),
+    ])
+    expect(counts(h)).toEqual({ mints: 1, pays: 1, credits: 1 })
+    expect(h.events.map((e) => e.phase)).toEqual(["late-outcome"])
+  })
+
+  it("a refund outcome that arrives after the reconciler refunded the load is kept beside it", async () => {
+    const h = createLoadHarness()
+    h.deps.lock = openLock()
+    h.rail.next("rejected")
+    const pause = pausePoint()
+    let pays = 0
+    h.deps.cash = {
+      ...h.ibex,
+      payInvoice: async (args) => {
+        const answer = await h.ibex.payInvoice(args)
+        pays += 1
+        if (pays === 2) {
+          pause.arrive()
+          await pause.released
+        }
+        return answer
+      },
+    }
+    const request = loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    await pause.arrived
+    await reconcileAt(h, 3 * MINUTE, { ...h.deps, cash: h.ibex })
+    expect(only(h).state).toBe("REFUNDED")
+    pause.release()
+    await request
+    expect(only(h)).toMatchObject({ state: "REFUNDED", open: false })
+    expect(only(h).lateOutcomes).toHaveLength(1)
+    expect(counts(h)).toEqual({ mints: 2, pays: 2, credits: 1 })
+    expect(h.ibex.cents("w-user-usdt")).toBe(2000)
+    expect(h.events.map((e) => e.phase)).toEqual(["refunded", "late-outcome"])
+  })
+})
+
 describe("the loop", () => {
   it("does not start when the card is off", () => {
     mockConfig.enabled = false
