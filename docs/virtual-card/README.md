@@ -54,6 +54,48 @@ The provider calls `POST /webhooks/card` on the API host.
 4. Set `enabled: true`, and `sandboxTools: true` for the test buttons.
 5. Apply the environment.
 
+## Card loads
+
+A load moves dollars from the user's Cash wallet to the Flash bank-owner wallet, then the
+funding rail credits the card's account. A definite card-side failure is refunded the same way
+back.
+
+Who can load: only accounts in `grid.load.allowedAccountIds`; an empty list means nobody.
+Switching `load.enabled` off stops new loads only; open loads still finish. While loading is
+off, or the account is off the allowlist, `lastLoad`, `loads` and the "Visa card" label
+disappear from the app, though open loads still finish. When `grid.enabled` is off, nothing
+reconciles at all.
+
+The eight states are PENDING_DEBIT, DEBITED, CREDITING, CREDITED, REFUNDING, REFUNDED, FAILED
+and NEEDS_REVIEW. A reconciler runs every 30 seconds. An answer that cannot tell paid from
+unpaid never ends in FAILED, never refunds and never mints a second refund invoice: it waits
+10 minutes, then NEEDS_REVIEW with an ops alert.
+
+**On TEST, wallets hold real dollars. Any outcome or step that moves money by hand
+needs the owner's word first.**
+
+TEST values: `rail: sandbox`, a $1 minimum, $5 a load, $10 a day starting at midnight in
+Jamaica, and `sandboxFailAmountCents: 113`, so a $1.13 load fails on purpose and is refunded.
+PROD has `load` off.
+
+### Settling a load by hand
+
+1. Check the card account's balance in the provider's dashboard, and the user's and the
+   bank-owner's wallet history.
+2. Run `node lib/debug/resolve-card-load.js --load <id> --outcome <outcome>` in an api pod.
+   Outcomes per state: PENDING_DEBIT takes `debited` or `not-debited`; CREDITING takes
+   `credited` or `not-credited`; REFUNDING takes `refunded` or `not-refunded`. The script is
+   `src/debug/resolve-card-load.ts`.
+3. The script prints the load's recorded facts first and acts only with `--yes`.
+4. It refuses an outcome that contradicts the record, for example `not-debited` when the
+   debit is recorded as succeeded.
+5. The outcome `refunded` needs `--hash` with a refund invoice hash that is on the record.
+6. Before `not-refunded` or `refunded`, a person must read the Flash bank-owner wallet's
+   outgoing payments at the wallet provider, because an expired invoice is deleted there
+   whether it was paid or not, so a missing invoice proves nothing.
+7. A late answer for a load that already reached an end is kept on the record under
+   `lateOutcomes` and raises a `late-outcome` ops event; it changes no state.
+
 ## What is logged
 
 Logged: for each provider call, the method, path, status, provider error code and duration.
@@ -68,3 +110,6 @@ dropped. A purchase push is sent at least once, so a rare repeat is possible.
 ## Turning it off
 
 Set `grid.enabled: false` and apply.
+
+Before `grid.enabled` is set to false, check that no card load is open: the reconciler runs
+only while the card feature is on, so an open load would wait until it is on again.
