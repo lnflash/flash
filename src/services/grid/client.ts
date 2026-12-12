@@ -1,7 +1,7 @@
 import { BridgeAlert, alertBridge } from "@services/alerts"
 import { baseLogger } from "@services/logger"
 
-import { GridApi, GridCardStatusUpdate, GridSandboxApi } from "./api"
+import { GridApi, GridCardStatusUpdate, GridFundOptions, GridSandboxApi } from "./api"
 import {
   GridApiError,
   GridError,
@@ -258,17 +258,22 @@ export class GridHttpClient implements GridApi, GridSandboxApi {
     })
   }
 
+  // `retry: "never"` sends exactly one request: the card load's rail must not post a fund
+  // twice, because the sandbox fund call takes no idempotency parameter in the spec.
   fundInternalAccount(
     accountId: string,
     amountCents: number,
     idempotencyKey: string,
+    options: GridFundOptions = {},
   ): Promise<GridInternalAccount | GridError> {
+    const body: { amount: number; description?: string } = { amount: amountCents }
+    if (options.description !== undefined) body.description = options.description
     return this.request<GridInternalAccount>({
       method: "POST",
       path: `/sandbox/internal-accounts/${seg(accountId)}/fund`,
-      body: { amount: amountCents },
+      body,
       idempotencyKey,
-      retry: "retry",
+      retry: options.retry ?? "retry",
     })
   }
 
@@ -344,6 +349,7 @@ export class GridHttpClient implements GridApi, GridSandboxApi {
       case "unreadable":
         return new GridUnreadableResponseError(
           `Grid API returned an unreadable ${attempt.status} body on ${req.method} ${req.path}`,
+          attempt.status,
         )
       case "network":
       case "ok":

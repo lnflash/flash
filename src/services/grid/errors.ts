@@ -36,7 +36,16 @@ export class GridApiError extends GridError {
 
 export class GridTimeoutError extends GridError {}
 export class GridUnavailableError extends GridError {}
-export class GridUnreadableResponseError extends GridError {}
+// `status` is the HTTP status of the answer whose body would not parse, when there was one:
+// a 2xx here means the provider accepted the call even though we cannot read the answer.
+export class GridUnreadableResponseError extends GridError {
+  readonly status?: number
+
+  constructor(message?: string, status?: number) {
+    super(message)
+    this.status = status
+  }
+}
 export class GridDisabledError extends GridError {}
 export class GridTestOnlyError extends GridError {}
 export class GridNotReadyError extends GridError {}

@@ -1,4 +1,9 @@
-import { GridApi, GridCardStatusUpdate, GridSandboxApi } from "@services/grid/api"
+import {
+  GridApi,
+  GridCardStatusUpdate,
+  GridFundOptions,
+  GridSandboxApi,
+} from "@services/grid/api"
 import { GridApiError, GridError, GridTimeoutError } from "@services/grid/errors"
 import {
   GridAddress,
@@ -34,9 +39,18 @@ export type RecordedCall = {
   args: unknown[]
 }
 
+// The next fund answers: "rejected" a 400 without crediting; "timeoutAfterCredit" a timeout
+// after crediting; "server" a 500 without crediting; "conflict" a 409 after crediting.
+export type FundFailure = "rejected" | "timeoutAfterCredit" | "server" | "conflict"
+
+export type RecordedFund = { key: string; description?: string }
+
 export type FakeGrid = GridApi &
   GridSandboxApi & {
     calls: RecordedCall[]
+    // Every fund request's key and description, in order, failed or not.
+    funds: RecordedFund[]
+    failNextFund: (kind: FundFailure) => void
     takeEvents: () => GridEvent[]
     activateCard: (id: string) => Promise<GridCard | GridError>
     failNextCreateCardAfterCommit: () => void
@@ -285,6 +299,8 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
   const customerKeys = new Map<string, GridCustomer>()
   const cardKeys = new Map<string, GridCard>()
   const fundKeys = new Map<string, GridInternalAccount>()
+  const funds: RecordedFund[] = []
+  let nextFundFailure: FundFailure | undefined
   const counters: Record<IdKind, number> = {
     Customer: 0,
     InternalAccount: 0,
@@ -753,11 +769,38 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
     accountId: string,
     amountCents: number,
     idempotencyKey: string,
+    options: GridFundOptions = {},
   ): Promise<GridInternalAccount | GridError> => {
     calls.push({
       method: "fundInternalAccount",
       args: [accountId, amountCents, idempotencyKey],
     })
+    funds.push({ key: idempotencyKey, description: options.description })
+    const failure = nextFundFailure
+    nextFundFailure = undefined
+    if (failure === "rejected")
+      return invalid("That funding amount or account is not valid")
+    if (failure === "server") {
+      return new GridApiError({
+        status: 500,
+        code: "INTERNAL_ERROR",
+        reason: "Server error",
+      })
+    }
+    const funded = await fundOnce(accountId, amountCents, idempotencyKey)
+    if (funded instanceof Error) return funded
+    if (failure === "timeoutAfterCredit") {
+      return new GridTimeoutError("Grid API timed out on POST fund")
+    }
+    if (failure === "conflict") return conflict("CONFLICT", "Conflict")
+    return funded
+  }
+
+  const fundOnce = async (
+    accountId: string,
+    amountCents: number,
+    idempotencyKey: string,
+  ): Promise<GridInternalAccount | GridError> => {
     const account = accounts.find((candidate) => candidate.id === accountId)
     if (account === undefined) return notFound()
     const stored = fundKeys.get(idempotencyKey)
@@ -846,6 +889,10 @@ export const createFakeGrid = (options: FakeGridOptions): FakeGrid => {
 
   const fake: FakeGrid = {
     calls,
+    funds,
+    failNextFund: (kind: FundFailure) => {
+      nextFundFailure = kind
+    },
     takeEvents,
     activateCard,
     failNextCreateCardAfterCommit,

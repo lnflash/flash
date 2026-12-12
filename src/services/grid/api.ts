@@ -59,12 +59,20 @@ export interface GridApi {
   }): Promise<GridPage<GridCardTransaction> | GridError>
 }
 
+// `description` enters the fund request body only when given. `retry` defaults to "retry"
+// (the test tool's fresh-key fund); "never" makes exactly one HTTP attempt.
+export type GridFundOptions = {
+  description?: string
+  retry?: "retry" | "never"
+}
+
 // Sandbox only. Grid answers 404 on /sandbox/* with a production key.
 export interface GridSandboxApi {
   fundInternalAccount(
     accountId: string,
     amountCents: number,
     idempotencyKey: string,
+    options?: GridFundOptions,
   ): Promise<GridInternalAccount | GridError>
   simulateAuthorization(
     cardId: string,
