@@ -129,7 +129,7 @@ const sleep: SleepFn = (delayMs: number) =>
 
 const errorMessage = (error: Error): string => error.message || String(error)
 
-const isIbexRateLimitError = (error: Error): boolean => {
+export const isIbexRateLimitError = (error: Error): boolean => {
   // Structural first (ENG-485): IbexError.httpCode (via ibex-client >= 3.2.0
   // ApiError) for returned errors, .status for raw thrown FetchErrors. Text
   // match kept as a fallback for anything that carries neither.
@@ -138,7 +138,7 @@ const isIbexRateLimitError = (error: Error): boolean => {
   return errorMessage(error).toLowerCase().includes("too many requests")
 }
 
-const withIbexRateLimitRetry = async <T>({
+export const withIbexRateLimitRetry = async <T>({
   operation,
   maxAttempts,
   retryDelayMs,

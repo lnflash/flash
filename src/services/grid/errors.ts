@@ -52,6 +52,9 @@ export class GridNotReadyError extends GridError {}
 export class GridInvalidInputError extends GridError {}
 export class GridTermsOutdatedError extends GridError {}
 export class GridCardExistsError extends GridError {}
+// The user's cash wallet and the Flash wallet a load would pay into differ in currency, so
+// a load is refused before any invoice exists.
+export class CardLoadCurrencyMismatchError extends GridError {}
 
 export const VirtualCardErrorCode = {
   Disabled: "VIRTUAL_CARD_DISABLED",
