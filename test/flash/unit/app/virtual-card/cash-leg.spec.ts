@@ -5,6 +5,9 @@ jest.mock("@services/ibex/client", () => ({ __esModule: true, default: {} }))
 jest.mock("@services/grid", () => ({}))
 jest.mock("@services/redis", () => ({ redis: {}, redisPubSub: {}, redisCache: {} }))
 
+import { readFileSync } from "fs"
+import { join } from "path"
+
 import {
   CashLegLoad,
   checkInvoice,
@@ -169,6 +172,33 @@ describe("debit and refund", () => {
     ibex.nextMint("throw")
     expect(await mintDebitInvoice(usdtLoad(), ibex)).toBeInstanceOf(Error)
     expect(ibex.counts.pays).toBe(0)
+  })
+})
+
+describe("payment splits never touch a load", () => {
+  it("the refund is minted for the full amount on the user's real wallet, never a split shadow", async () => {
+    const ibex = setup()
+    const load = usdtLoad()
+    const debit = await mintOk(ibex, load)
+    await payDebit({ load, bolt11: debit.bolt11 }, ibex)
+    const refund = await mintRefundInvoice(load, ibex)
+    if (refund instanceof Error) throw refund
+    const [debitInvoice, refundInvoice] = ibex.invoices()
+    expect(debitInvoice.destination).toBe(load.flashWalletId)
+    expect(refundInvoice.destination).toBe(load.userWalletId)
+    expect(refundInvoice.micros).toBe(load.amountCents * 10000)
+    expect(await payRefund({ load, bolt11: refund.bolt11 }, ibex)).toMatchObject({
+      kind: "succeeded",
+    })
+    expect(ibex.cents("w-user-usdt")).toBe(5000)
+  })
+
+  it("the cash leg never mints through the split receive account", () => {
+    const source = readFileSync(
+      join(__dirname, "../../../../../src/app/virtual-card/load/cash-leg.ts"),
+      "utf8",
+    )
+    expect(source).not.toMatch(/receiveAccountFor|payment-splits/)
   })
 })
 
