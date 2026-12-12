@@ -52,14 +52,28 @@ export const contradictedBy = (
   const credit = load.credit ?? {}
   const invoices = load.refund?.invoices ?? []
   const creditSent = (credit.attempts ?? 0) > 0 || isSet(credit.firstAttemptAt)
+  // Outcomes of money calls that came back after the load had moved on: facts too.
+  const late = load.lateOutcomes ?? []
+  const lateSaid = (step: string, outcomes: string[]) =>
+    late.some((o) => o.step === step && outcomes.includes(o.outcome))
   switch (outcome) {
     case "not-debited":
+      if (lateSaid("debit", ["succeeded", "settled"])) return "lateOutcomes.debit"
       if (debit.payOutcome === "succeeded") return "debit.payOutcome"
       if (isSet(debit.transactionId)) return "debit.transactionId"
       return undefined
     case "debited":
+      if (debit.payOutcome === "failed" || lateSaid("debit", ["failed"])) {
+        return "debit.payOutcome"
+      }
       return creditSent ? "credit.attempts" : undefined
+    case "credited":
+      if (load.failureCode === "CREDIT_REJECTED" || lateSaid("credit", ["rejected"])) {
+        return "credit.rejected"
+      }
+      return undefined
     case "not-credited":
+      if (lateSaid("credit", ["credited"])) return "lateOutcomes.credit"
       if (isSet(credit.reference)) return "credit.reference"
       if (load.reviewFrom === "DEBITED" && creditSent) return "credit.attempts"
       return undefined
@@ -70,6 +84,7 @@ export const contradictedBy = (
       }
       return undefined
     case "not-refunded":
+      if (lateSaid("refund", ["succeeded", "settled"])) return "lateOutcomes.refund"
       if (invoices.some((invoice) => invoice.payOutcome === "succeeded")) {
         return "refund.invoices.payOutcome"
       }

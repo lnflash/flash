@@ -137,7 +137,7 @@ export const createMemoryLoadStore = (now: () => Date): MemoryLoadStore => {
       }
       return write(row, t.set)
     },
-    async forceReview({ loadId, set, reviewFrom, reason, late }) {
+    async forceReview({ loadId, set, reviewFrom, version, reason, late }) {
       if (failForce) {
         failForce = false
         return new Error("forced write failed")
@@ -145,7 +145,7 @@ export const createMemoryLoadStore = (now: () => Date): MemoryLoadStore => {
       const row = byId(loadId)
       if (!row) return new CouldNotFindError("Card load not found")
       // Only while the load is still in the state the caller saw.
-      if (row.state !== reviewFrom) {
+      if (row.state !== reviewFrom || row.version !== version) {
         row.lateOutcomes = [
           ...(row.lateOutcomes ?? []),
           { ...late, fromState: reviewFrom },

@@ -127,6 +127,7 @@ describe("grid card load store", () => {
       loadId: first.loadId,
       set: { failureCode: "debit_timeout" },
       reviewFrom: "PENDING_DEBIT",
+      version: first.version,
       reason: "lost_compare_and_set",
       late: { step: "debit", outcome: "succeeded", at: new Date() },
     })
@@ -147,6 +148,7 @@ describe("grid card load store", () => {
       loadId: first.loadId,
       set: { "debit.payOutcome": "succeeded" },
       reviewFrom: "CREDITING",
+      version: first.version,
       reason: "lost-write",
       late: { step: "credit", outcome: "credited", at: new Date() },
     })

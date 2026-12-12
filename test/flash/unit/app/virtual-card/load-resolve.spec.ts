@@ -19,6 +19,7 @@ import { CardLoadBusyError, GridInvalidInputError } from "@services/grid/errors"
 
 import {
   createLoadHarness,
+  createMemoryLock,
   LoadHarness,
   pausePoint,
   REVIEW_AFTER_MS,
@@ -26,6 +27,13 @@ import {
 } from "./memory-load-store"
 
 const mockConfig = testGridConfig()
+
+const lateOf = (step: string, outcome: string, fromState: string) => ({
+  step,
+  outcome,
+  fromState,
+  at: new Date("2026-12-11T12:05:00.000Z"),
+})
 
 const KEY = "key-resolve-0001"
 
@@ -255,6 +263,34 @@ describe("resolveCardLoad: the record outranks the person", () => {
       undefined,
       "refund.invoices.expiresAt",
     ],
+    [
+      "debited after a late debit failure",
+      "PENDING_DEBIT",
+      "debited",
+      { lateOutcomes: [lateOf("debit", "failed", "PENDING_DEBIT")] },
+      "debit.payOutcome",
+    ],
+    [
+      "not-credited after a late credit",
+      "CREDITING",
+      "not-credited",
+      { lateOutcomes: [lateOf("credit", "credited", "CREDITING")] },
+      "lateOutcomes.credit",
+    ],
+    [
+      "credited after a late rejected credit",
+      "CREDITING",
+      "credited",
+      { lateOutcomes: [lateOf("credit", "rejected", "CREDITING")] },
+      "credit.rejected",
+    ],
+    [
+      "not-refunded after a late refund success",
+      "REFUNDING",
+      "not-refunded",
+      { lateOutcomes: [lateOf("refund", "succeeded", "REFUNDING")] },
+      "lateOutcomes.refund",
+    ],
   ]
 
   it.each(guards)(
@@ -290,6 +326,85 @@ describe("resolveCardLoad: the record outranks the person", () => {
     expect(await resolve(h, result.load.loadId, "not-debited")).toBeInstanceOf(
       GridInvalidInputError,
     )
+    expect(h.store.get(result.load.loadId)?.state).toBe("NEEDS_REVIEW")
+  })
+
+  it("refuses not-debited when a slow debit pay succeeded after the load went to review", async () => {
+    // The request's lock lapsed: the reconciler and the request both run.
+    const h = createLoadHarness()
+    h.deps.lock = createMemoryLock({ exclusive: false }).lock
+    const pause = pausePoint()
+    h.deps.cash = {
+      ...h.ibex,
+      payInvoice: async (args) => {
+        pause.arrive()
+        await pause.released
+        return h.ibex.payInvoice(args)
+      },
+    }
+    const request = loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    await pause.arrived
+    h.clock.advance(REVIEW_AFTER_MS + 60 * 1000)
+    await reconcileCardLoads({ now: h.clock.now, deps: { ...h.deps, cash: h.ibex } })
+    const parked = h.store.rows()[0]
+    expect(parked).toMatchObject({ state: "NEEDS_REVIEW", reviewReason: "debit-unknown" })
+    pause.release()
+    await request
+    const load = h.store.get(parked.loadId) as CardLoad
+    expect(load.state).toBe("NEEDS_REVIEW")
+    expect(load.debit?.payOutcome).toBeUndefined()
+    expect(load.lateOutcomes).toEqual([
+      expect.objectContaining({ step: "debit", outcome: "succeeded" }),
+    ])
+    const refused = await resolve(h, load.loadId, "not-debited")
+    expect(refused).toBeInstanceOf(GridInvalidInputError)
+    expect((refused as Error).message).toContain("lateOutcomes.debit")
+    expect(h.store.get(load.loadId)?.state).toBe("NEEDS_REVIEW")
+  })
+
+  it("refuses debited after a lost write kept a definite debit failure", async () => {
+    const h = createLoadHarness()
+    h.ibex.nextPay("failed")
+    h.store.failTransition((t) => t.set.state === "FAILED")
+    const result = await loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    if (result instanceof Error) throw result
+    expect(result.load).toMatchObject({
+      state: "NEEDS_REVIEW",
+      reviewFrom: "PENDING_DEBIT",
+    })
+    const refused = await resolve(h, result.load.loadId, "debited")
+    expect((refused as Error).message).toContain("debit.payOutcome")
+    expect(h.rail.funds).toHaveLength(0)
+  })
+
+  it("refuses credited after a lost write kept a rejected credit", async () => {
+    const h = createLoadHarness()
+    h.rail.next("rejected")
+    h.store.failTransition((t) => t.set.state === "REFUNDING")
+    const result = await loadVirtualCard({
+      account: h.account,
+      amountCents: 300,
+      clientKey: KEY,
+      deps: h.deps,
+    })
+    if (result instanceof Error) throw result
+    expect(result.load).toMatchObject({
+      state: "NEEDS_REVIEW",
+      reviewFrom: "CREDITING",
+      failureCode: "CREDIT_REJECTED",
+    })
+    const refused = await resolve(h, result.load.loadId, "credited")
+    expect((refused as Error).message).toContain("credit.rejected")
     expect(h.store.get(result.load.loadId)?.state).toBe("NEEDS_REVIEW")
   })
 

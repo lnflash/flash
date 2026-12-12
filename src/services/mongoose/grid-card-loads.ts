@@ -82,6 +82,8 @@ export type CardLoadReview = {
   set: Record<string, unknown>
   // The state the caller saw before its money call. The forced write matches only it.
   reviewFrom: GridCardLoadState
+  // The version the caller saw: the forced write matches only that exact record.
+  version: number
   reason: string
   late: Omit<IGridCardLoadLateOutcomeRecord, "fromState">
 }
@@ -166,13 +168,14 @@ export const forceCardLoadReview = async ({
   loadId,
   set,
   reviewFrom,
+  version,
   reason,
   late,
 }: CardLoadReview): Promise<IGridCardLoadRecord | RepositoryError> => {
   try {
     await ensureGridIndexes()
     const row = await GridCardLoadModel.findOneAndUpdate(
-      { loadId: { $eq: loadId }, state: reviewFrom },
+      { loadId: { $eq: loadId }, state: reviewFrom, version },
       {
         $set: {
           ...withoutManagedFields(set),

@@ -202,6 +202,7 @@ const recordAfterMoney = async (
     loadId: load.loadId,
     set: facts,
     reviewFrom: load.state,
+    version: load.version,
     reason: "lost-write",
     late: { step, outcome: outcomeKind, at: deps.now(), ...ids },
   })
