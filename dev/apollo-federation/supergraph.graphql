@@ -2279,6 +2279,7 @@ type Mutation
   virtualCardFreeze(input: VirtualCardFreezeInput!): VirtualCardPayload!
   virtualCardIdentityLink: VirtualCardLinkPayload!
   virtualCardIssue: VirtualCardPayload!
+  virtualCardLoad(input: VirtualCardLoadInput!): VirtualCardLoadPayload!
   virtualCardReveal: VirtualCardLinkPayload!
   virtualCardStart(input: VirtualCardStartInput!): VirtualCardPayload!
   virtualCardTestAddMoney(input: VirtualCardTestMoneyInput!): VirtualCardPayload!
@@ -3706,6 +3707,50 @@ type VirtualCardLinkPayload
   url: String
 }
 
+type VirtualCardLoad
+  @join__type(graph: PUBLIC)
+{
+  amountCents: Int!
+  createdAt: Timestamp!
+  id: ID!
+  status: VirtualCardLoadStatus!
+}
+
+input VirtualCardLoadInput
+  @join__type(graph: PUBLIC)
+{
+  amountCents: Int!
+  clientKey: String!
+}
+
+type VirtualCardLoadLimits
+  @join__type(graph: PUBLIC)
+{
+  cashCents: Int
+  enabled: Boolean!
+  leftTodayCents: Int!
+  maxCents: Int!
+  minCents: Int!
+}
+
+type VirtualCardLoadPayload
+  @join__type(graph: PUBLIC)
+{
+  errors: [Error!]!
+  load: VirtualCardLoad
+  state: VirtualCardState
+}
+
+enum VirtualCardLoadStatus
+  @join__type(graph: PUBLIC)
+{
+  CHECKING @join__enumValue(graph: PUBLIC)
+  DONE @join__enumValue(graph: PUBLIC)
+  FAILED @join__enumValue(graph: PUBLIC)
+  PENDING @join__enumValue(graph: PUBLIC)
+  RETURNED @join__enumValue(graph: PUBLIC)
+}
+
 type VirtualCardPayload
   @join__type(graph: PUBLIC)
 {
@@ -3757,6 +3802,9 @@ type VirtualCardState
 {
   balance: VirtualCardBalance
   card: VirtualCard
+  lastLoad: VirtualCardLoad
+  loadLimits: VirtualCardLoadLimits
+  loads: [VirtualCardLoad!]!
   purchases: [VirtualCardPurchase!]!
   step: VirtualCardStep!
   terms: VirtualCardTerms
