@@ -28,6 +28,7 @@ import {
   getVirtualCardState,
   VirtualCardState,
 } from "@app/virtual-card/get-state"
+import { virtualCardLogger } from "@app/virtual-card/common"
 import { CardLoad } from "@app/virtual-card/load/advance"
 import { GridUnavailableError } from "@services/grid/errors"
 import { GridCardStatus } from "@services/grid/types"
@@ -279,6 +280,50 @@ describe("buildVirtualCardState load fields", () => {
       leftTodayCents: 1000,
     })
     expect(state.loadLimits).not.toHaveProperty("cashCents")
+  })
+
+  it("a Cash read that throws drops only cashCents and logs the error name", async () => {
+    const h = setup()
+    await insertLoad(h, { amountCents: 300, ...moment("2026-12-11T11:55:00.000Z") })
+    const warn = jest.spyOn(virtualCardLogger, "warn")
+    h.ibex.getBalance = async () => {
+      throw new TypeError("wallet w-user-usdt provider said no")
+    }
+    const state = await okState(h)
+    expect(state.loadLimits).toEqual({
+      enabled: true,
+      minCents: 100,
+      maxCents: 500,
+      leftTodayCents: 700,
+    })
+    expect(state.loads).toHaveLength(1)
+    expect(state.lastLoad?.amountCents).toBe(300)
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ errName: "TypeError" }),
+      expect.any(String),
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/w-user-usdt|provider said no/)
+    warn.mockRestore()
+  })
+
+  it("a load read that throws leaves the load fields out and still answers", async () => {
+    const h = setup()
+    const warn = jest.spyOn(virtualCardLogger, "warn")
+    h.store.list = async () => {
+      throw new RangeError("loads for w-user-usdt unreadable")
+    }
+    const state = await okState(h)
+    expect(state.step).toBe("ACTIVE")
+    expect(state.card).toBeDefined()
+    expect(state).not.toHaveProperty("loadLimits")
+    expect(state).not.toHaveProperty("lastLoad")
+    expect(state.loads).toEqual([])
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ errName: "RangeError" }),
+      "card load fields not readable",
+    )
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/w-user-usdt|unreadable/)
+    warn.mockRestore()
   })
 
   it("prefers an open load older than the ten minute window", async () => {

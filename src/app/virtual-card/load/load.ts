@@ -186,6 +186,12 @@ export const loadVirtualCard = async ({
   clientKey: string
   deps?: LoadDeps
 }): Promise<LoadResult | Error> => {
+  // 0. The card or loading off: answer before any read. The allowlist stays in the gate
+  // below, after the replay, so an account taken off the list still gets its own load back.
+  if (GridConfig.enabled !== true || GridConfig.load?.enabled !== true) {
+    return new CardLoadOffError("Loading is off")
+  }
+
   const deps = given ?? defaultLoadDeps()
   const accountId = account.id
 

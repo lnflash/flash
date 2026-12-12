@@ -85,6 +85,8 @@ type GridErrorName =
   | "CardFrozenError"
   | "CardLoadBusyError"
   | "CardLoadCurrencyMismatchError"
+  | "CardLoadConflictError"
+  | "CardLoadLateOutcomeError"
 
 // The load codes live here, beside the messages, because the app's
 // VirtualCardErrorCode type predates them.
@@ -1039,7 +1041,10 @@ export const mapError = (error: Error): CustomApolloError => {
     case "CardLoadBusyError":
       return virtualCardGqlError("VIRTUAL_CARD_LOAD_BUSY")
 
+    // Repository errors from the load store: generic, so no class name reaches a client.
     case "CardLoadCurrencyMismatchError":
+    case "CardLoadConflictError":
+    case "CardLoadLateOutcomeError":
       return virtualCardGqlError("VIRTUAL_CARD_UNAVAILABLE")
 
     // After every subclass, so the base class is never the one matched.

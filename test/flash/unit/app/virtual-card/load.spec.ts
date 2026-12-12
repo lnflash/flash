@@ -143,6 +143,36 @@ describe("loadVirtualCard refusals", () => {
     },
   )
 
+  it.each([
+    ["the card feature is off", () => (mockConfig.enabled = false)],
+    ["loading is off", () => (mockConfig.load.enabled = false)],
+  ])("refuses when %s before the store is touched", async (_name, arrange) => {
+    const h = createLoadHarness()
+    await ok(h, 300, "key-off-0001")
+    arrange()
+    const store = h.deps.store as unknown as Record<string, unknown>
+    const spies = Object.keys(store)
+      .filter((name) => typeof store[name] === "function")
+      .map((name) => jest.spyOn(store as Record<string, () => unknown>, name))
+    const before = moneyCounts(h)
+
+    // A repeated key would be found by the replay lookup; with the feature off it is not read.
+    const result = await run(h, 300, "key-off-0001")
+
+    expect(result).toBeInstanceOf(CardLoadOffError)
+    expect(spies.length).toBeGreaterThan(0)
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+    expect(moneyCounts(h)).toEqual(before)
+  })
+
+  it("with loading on, a repeated key off the allowlist still gets its own load", async () => {
+    const h = createLoadHarness()
+    const first = await ok(h, 300, "key-replay-0001")
+    mockConfig.load.allowedAccountIds = []
+    const again = await ok(h, 300, "key-replay-0001")
+    expect(again.loadId).toBe(first.loadId)
+  })
+
   it("refuses over today's limit and says what is left", async () => {
     const h = createLoadHarness()
     await ok(h, 500, "key-day-0001")

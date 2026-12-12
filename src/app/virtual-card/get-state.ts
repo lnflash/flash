@@ -365,7 +365,14 @@ const readLoadFields = async (
   const { cashLeg, reads, now } = deps
   const [spent, cash, open, listed] = await Promise.all([
     reads.sumSince({ accountId: account.id, since: startOfLoadDay(now) }),
-    prepareCash({ accountId: account.id }, cashLeg),
+    // A thrown Cash read is an Error here, so only the balance is lost, not the state.
+    prepareCash({ accountId: account.id }, cashLeg).catch((err: unknown) => {
+      virtualCardLogger.warn(
+        { accountId: account.id, errName: err instanceof Error ? err.name : "unknown" },
+        "card cash balance not readable",
+      )
+      return new Error("Cash not readable")
+    }),
     reads.findOpen(account.id),
     reads.list({ accountId: account.id, limit: LOAD_HISTORY_LIMIT }),
   ])
@@ -507,10 +514,21 @@ export const buildVirtualCardState = async (
     const cashLeg = options.cashLeg ?? defaultCashLegDeps()
     const reads = options.loads ?? cardLoadReads
     const now = (options.now ?? (() => new Date()))()
-    const fields = await readLoadFields(account, { cashLeg, reads, now })
-    state.loadLimits = fields.loadLimits
-    if (fields.lastLoad !== undefined) state.lastLoad = fields.lastLoad
-    state.loads = fields.loads
+    // A thrown load read leaves the load fields out; the card state still answers.
+    const fields = await readLoadFields(account, { cashLeg, reads, now }).catch(
+      (err: unknown) => {
+        virtualCardLogger.warn(
+          { accountId: account.id, errName: err instanceof Error ? err.name : "unknown" },
+          "card load fields not readable",
+        )
+        return undefined
+      },
+    )
+    if (fields !== undefined) {
+      state.loadLimits = fields.loadLimits
+      if (fields.lastLoad !== undefined) state.lastLoad = fields.lastLoad
+      state.loads = fields.loads
+    }
   }
   return state
 }

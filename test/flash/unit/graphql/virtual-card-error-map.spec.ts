@@ -20,6 +20,10 @@ import {
   GridUnavailableError,
   GridUnreadableResponseError,
 } from "@services/grid/errors"
+import {
+  CardLoadConflictError,
+  CardLoadLateOutcomeError,
+} from "@services/mongoose/grid-card-loads"
 
 const gridApiError = ({
   status,
@@ -69,6 +73,8 @@ describe("error-map: virtual card errors", () => {
     [new CardFrozenError("frozen"), "VIRTUAL_CARD_FROZEN"],
     [new CardLoadBusyError("busy"), "VIRTUAL_CARD_LOAD_BUSY"],
     [new CardLoadCurrencyMismatchError("mismatch"), "VIRTUAL_CARD_UNAVAILABLE"],
+    [new CardLoadConflictError("conflict"), "VIRTUAL_CARD_UNAVAILABLE"],
+    [new CardLoadLateOutcomeError("late outcome"), "VIRTUAL_CARD_UNAVAILABLE"],
     [new GridError("base class only"), "VIRTUAL_CARD_UNAVAILABLE"],
   ]
 
@@ -104,6 +110,17 @@ describe("error-map: virtual card errors", () => {
 
     expect(result.extensions.code).toBe("VIRTUAL_CARD_DISABLED")
     expect(result.message).toBe("The card is not available on this account")
+  })
+
+  it.each([
+    new CardLoadConflictError("conflict"),
+    new CardLoadLateOutcomeError("late outcome"),
+  ])("never puts a load store class name in the client message for %p", (input) => {
+    const result = mapAndParseErrorForGqlResponse(input)
+
+    expect(result.code).toBe("VIRTUAL_CARD_UNAVAILABLE")
+    expect(result.message).not.toContain(input.name)
+    expect(result.message).not.toMatch(/compile/i)
   })
 
   it("never forwards the base class message", () => {
