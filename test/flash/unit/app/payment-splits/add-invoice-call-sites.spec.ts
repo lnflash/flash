@@ -25,6 +25,12 @@ const CLASSIFIED_CALL_SITES: Record<string, string> = {
   // Cashout: the user pays an invoice on Flash's own cashout wallet. Flash's
   // wallets carry no split rules, so this receive has no rules to trigger.
   "src/app/offers/CashoutManager.ts": "flash-owned-recipient",
+  // Card load (ENG-928). The debit invoice is minted on Flash's own wallet, as the
+  // cashout's is. The refund invoice is minted on the user's REAL wallet id, never
+  // through receiveAccountFor, so it can never settle on a split shadow: a receive
+  // on a real account builds no legs (on-receive-splits.spec "a receive on the
+  // REAL account builds no legs"). Neither leg can ever be split.
+  "src/app/virtual-card/load/cash-leg.ts": "real-account-recipient",
 }
 
 const listTs = (dir: string): string[] =>
@@ -52,6 +58,9 @@ const CLASSIFIED_PAY_CALL_SITES: Record<string, string> = {
   "src/graphql/public/root/mutation/lnurl-payment-send.ts": "marked-after-pay",
   // Cashout: pays Flash's own cashout wallet, which carries no split rules.
   "src/app/offers/ValidOffer.ts": "flash-owned-recipient",
+  // Card load (ENG-928): the debit pays Flash's own wallet; the refund pays the
+  // invoice it minted on the user's real wallet id, never a split shadow.
+  "src/app/virtual-card/load/cash-leg.ts": "real-account-recipient",
   // Mentions Ibex.payToLnurl in a doc comment only.
   "src/services/ibex/payment-status.ts": "comment-only",
 }

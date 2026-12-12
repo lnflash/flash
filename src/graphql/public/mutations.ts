@@ -91,6 +91,7 @@ import VirtualCardIdentityLinkMutation from "./root/mutation/virtual-card-identi
 import VirtualCardIssueMutation from "./root/mutation/virtual-card-issue"
 import VirtualCardRevealMutation from "./root/mutation/virtual-card-reveal"
 import VirtualCardFreezeMutation from "./root/mutation/virtual-card-freeze"
+import VirtualCardLoadMutation from "./root/mutation/virtual-card-load"
 import VirtualCardTestAddMoneyMutation from "./root/mutation/virtual-card-test-add-money"
 import VirtualCardTestPurchaseMutation from "./root/mutation/virtual-card-test-purchase"
 
@@ -185,6 +186,7 @@ export const mutationFields = {
       virtualCardIssue: VirtualCardIssueMutation,
       virtualCardReveal: VirtualCardRevealMutation,
       virtualCardFreeze: VirtualCardFreezeMutation,
+      virtualCardLoad: VirtualCardLoadMutation,
       virtualCardTestAddMoney: VirtualCardTestAddMoneyMutation,
       virtualCardTestPurchase: VirtualCardTestPurchaseMutation,
     },

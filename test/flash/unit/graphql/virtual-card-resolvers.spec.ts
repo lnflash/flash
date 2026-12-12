@@ -4,6 +4,7 @@ const mockCreateIdentityLink = jest.fn()
 const mockIssueVirtualCard = jest.fn()
 const mockRevealVirtualCard = jest.fn()
 const mockFreezeVirtualCard = jest.fn()
+const mockLoadVirtualCard = jest.fn()
 const mockTestAddMoney = jest.fn()
 const mockTestPurchase = jest.fn()
 const mockListVirtualCardPurchases = jest.fn()
@@ -15,6 +16,16 @@ jest.mock("@app/virtual-card", () => ({
   issueVirtualCard: (...args: unknown[]) => mockIssueVirtualCard(...args),
   revealVirtualCard: (...args: unknown[]) => mockRevealVirtualCard(...args),
   freezeVirtualCard: (...args: unknown[]) => mockFreezeVirtualCard(...args),
+  loadVirtualCard: (...args: unknown[]) => mockLoadVirtualCard(...args),
+  loadStatusOf: (state: string) => {
+    const statuses: Record<string, string> = {
+      CREDITED: "DONE",
+      REFUNDED: "RETURNED",
+      FAILED: "FAILED",
+      NEEDS_REVIEW: "CHECKING",
+    }
+    return statuses[state] ?? "PENDING"
+  },
   testAddMoney: (...args: unknown[]) => mockTestAddMoney(...args),
   testPurchase: (...args: unknown[]) => mockTestPurchase(...args),
   listVirtualCardPurchases: (...args: unknown[]) => mockListVirtualCardPurchases(...args),
@@ -38,6 +49,13 @@ jest.mock("@config", () => {
 import { GridConfig } from "@config"
 import { apiKeyScopeForField } from "@domain/api-keys/scope-map"
 import {
+  CardFrozenError,
+  CardLoadBusyError,
+  CardLoadNotAllowedError,
+  CardLoadNotEnoughCashError,
+  CardLoadOffError,
+  CardLoadOverLimitError,
+  CardLoadTooSmallError,
   GridInvalidInputError,
   GridNotReadyError,
   GridTestOnlyError,
@@ -51,13 +69,18 @@ import VirtualCardIdentityLinkMutation from "@graphql/public/root/mutation/virtu
 import VirtualCardIssueMutation from "@graphql/public/root/mutation/virtual-card-issue"
 import VirtualCardRevealMutation from "@graphql/public/root/mutation/virtual-card-reveal"
 import VirtualCardFreezeMutation from "@graphql/public/root/mutation/virtual-card-freeze"
+import VirtualCardLoadMutation from "@graphql/public/root/mutation/virtual-card-load"
 import VirtualCardTestAddMoneyMutation from "@graphql/public/root/mutation/virtual-card-test-add-money"
 import VirtualCardTestPurchaseMutation from "@graphql/public/root/mutation/virtual-card-test-purchase"
-import { VirtualCardTerms } from "@graphql/public/types/object/virtual-card"
+import {
+  VirtualCardState,
+  VirtualCardTerms,
+} from "@graphql/public/types/object/virtual-card"
 
 type Resolved = {
   errors?: Array<{ code?: string; message?: string }>
   state?: unknown
+  load?: unknown
   url?: unknown
   expiresAt?: unknown
   virtualCardEnabled?: boolean
@@ -128,6 +151,7 @@ const allMocks = [
   mockIssueVirtualCard,
   mockRevealVirtualCard,
   mockFreezeVirtualCard,
+  mockLoadVirtualCard,
   mockTestAddMoney,
   mockTestPurchase,
   mockListVirtualCardPurchases,
@@ -365,6 +389,109 @@ describe("virtualCardFreeze", () => {
     expect(result.errors).toEqual([
       expect.objectContaining({ code: "VIRTUAL_CARD_NOT_READY" }),
     ])
+  })
+})
+
+describe("virtualCardLoad", () => {
+  const input = { amountCents: 2500, clientKey: "load-key-1234" }
+  const RECORD = {
+    loadId: "load-1",
+    amountCents: 2500,
+    state: "CREDITED",
+    createdAt: EXPIRES_AT,
+  }
+  const LOAD = {
+    id: "load-1",
+    amountCents: 2500,
+    status: "DONE",
+    createdAt: EXPIRES_AT,
+  }
+
+  it("passes the amount and client key to the app and returns the load", async () => {
+    mockLoadVirtualCard.mockResolvedValue({ load: RECORD, state: STATE })
+
+    const result = await resolve(VirtualCardLoadMutation, { input })
+
+    expectOnlyCalled(mockLoadVirtualCard)
+    expect(mockLoadVirtualCard).toHaveBeenCalledWith({
+      account: ACCOUNT,
+      amountCents: 2500,
+      clientKey: "load-key-1234",
+    })
+    expect(result).toEqual({ errors: [], load: LOAD, state: STATE })
+  })
+
+  it("leaves the state out when the app could not build it", async () => {
+    mockLoadVirtualCard.mockResolvedValue({ load: RECORD })
+
+    const result = await resolve(VirtualCardLoadMutation, { input })
+
+    expect(result.load).toEqual(LOAD)
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([])
+  })
+
+  const loadErrors: Array<[Error, string]> = [
+    [new CardLoadOffError("off"), "VIRTUAL_CARD_LOAD_OFF"],
+    [new CardLoadNotAllowedError("not allowed"), "VIRTUAL_CARD_LOAD_NOT_ALLOWED"],
+    [new CardLoadTooSmallError("too small"), "VIRTUAL_CARD_LOAD_TOO_SMALL"],
+    [new CardLoadOverLimitError("over", 100), "VIRTUAL_CARD_LOAD_OVER_LIMIT"],
+    [new CardLoadNotEnoughCashError("no cash"), "VIRTUAL_CARD_LOAD_NOT_ENOUGH_CASH"],
+    [new CardFrozenError("frozen"), "VIRTUAL_CARD_FROZEN"],
+    [new CardLoadBusyError("busy"), "VIRTUAL_CARD_LOAD_BUSY"],
+  ]
+
+  it.each(loadErrors)("maps %p to its code %s", async (error, code) => {
+    mockLoadVirtualCard.mockResolvedValue(error)
+
+    const result = await resolve(VirtualCardLoadMutation, { input })
+
+    expect(result.load).toBeUndefined()
+    expect(result.state).toBeUndefined()
+    expect(result.errors).toEqual([expect.objectContaining({ code })])
+  })
+})
+
+describe("VirtualCardState load fields", () => {
+  const stateFields = () =>
+    VirtualCardState.getFields() as unknown as Record<
+      string,
+      { resolve: (parent: unknown) => unknown }
+    >
+
+  const LOAD_LIMITS = {
+    enabled: true,
+    minCents: 100,
+    maxCents: 500,
+    leftTodayCents: 300,
+    cashCents: 900,
+  }
+  const LAST_LOAD = {
+    id: "load-2",
+    amountCents: 200,
+    status: "DONE",
+    createdAt: EXPIRES_AT,
+  }
+
+  it("resolves load limits, the last load and the load history from the state", () => {
+    const fields = stateFields()
+    const state = {
+      loadLimits: LOAD_LIMITS,
+      lastLoad: LAST_LOAD,
+      loads: [LAST_LOAD],
+    }
+
+    expect(fields.loadLimits.resolve(state)).toBe(LOAD_LIMITS)
+    expect(fields.lastLoad.resolve(state)).toBe(LAST_LOAD)
+    expect(fields.loads.resolve(state)).toEqual([LAST_LOAD])
+  })
+
+  it("returns null and an empty list when the load fields are absent", () => {
+    const fields = stateFields()
+
+    expect(fields.loadLimits.resolve({})).toBeNull()
+    expect(fields.lastLoad.resolve({})).toBeNull()
+    expect(fields.loads.resolve({})).toEqual([])
   })
 })
 

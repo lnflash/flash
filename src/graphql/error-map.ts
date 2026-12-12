@@ -77,9 +77,31 @@ type GridErrorName =
   | "GridInvalidInputError"
   | "GridTermsOutdatedError"
   | "GridCardExistsError"
+  | "CardLoadOffError"
+  | "CardLoadNotAllowedError"
+  | "CardLoadTooSmallError"
+  | "CardLoadOverLimitError"
+  | "CardLoadNotEnoughCashError"
+  | "CardFrozenError"
+  | "CardLoadBusyError"
+  | "CardLoadCurrencyMismatchError"
+  | "CardLoadConflictError"
+  | "CardLoadLateOutcomeError"
+
+// The load codes live here, beside the messages, because the app's
+// VirtualCardErrorCode type predates them.
+type VirtualCardGqlErrorCode =
+  | VirtualCardErrorCode
+  | "VIRTUAL_CARD_LOAD_OFF"
+  | "VIRTUAL_CARD_LOAD_NOT_ALLOWED"
+  | "VIRTUAL_CARD_LOAD_TOO_SMALL"
+  | "VIRTUAL_CARD_LOAD_OVER_LIMIT"
+  | "VIRTUAL_CARD_LOAD_NOT_ENOUGH_CASH"
+  | "VIRTUAL_CARD_FROZEN"
+  | "VIRTUAL_CARD_LOAD_BUSY"
 
 // Messages never name the provider, and never repeat what it answered.
-const VIRTUAL_CARD_ERROR_MESSAGES: Record<VirtualCardErrorCode, string> = {
+const VIRTUAL_CARD_ERROR_MESSAGES: Record<VirtualCardGqlErrorCode, string> = {
   VIRTUAL_CARD_DISABLED: "The card is not available on this account",
   VIRTUAL_CARD_NOT_READY: "The card is not ready yet",
   VIRTUAL_CARD_TERMS_NEEDED: "Please review and accept the current card terms",
@@ -89,9 +111,16 @@ const VIRTUAL_CARD_ERROR_MESSAGES: Record<VirtualCardErrorCode, string> = {
   VIRTUAL_CARD_UNAVAILABLE: "The card is temporarily unavailable, please try again later",
   VIRTUAL_CARD_TEST_ONLY: "This is only available in a test environment",
   VIRTUAL_CARD_INVALID_INPUT: "Some of the details are not valid",
+  VIRTUAL_CARD_LOAD_OFF: "Card loads are not available right now",
+  VIRTUAL_CARD_LOAD_NOT_ALLOWED: "Card loads are not available on this account",
+  VIRTUAL_CARD_LOAD_TOO_SMALL: "The amount is below the minimum card load",
+  VIRTUAL_CARD_LOAD_OVER_LIMIT: "The amount is above the card load limit",
+  VIRTUAL_CARD_LOAD_NOT_ENOUGH_CASH: "There is not enough in Cash for this load",
+  VIRTUAL_CARD_FROZEN: "The card is frozen",
+  VIRTUAL_CARD_LOAD_BUSY: "Another card load is already in progress, please try again",
 }
 
-const virtualCardGqlError = (code: VirtualCardErrorCode): CustomApolloError =>
+const virtualCardGqlError = (code: VirtualCardGqlErrorCode): CustomApolloError =>
   bridgeGqlError({ code, message: VIRTUAL_CARD_ERROR_MESSAGES[code] })
 
 export const mapError = (error: Error): CustomApolloError => {
@@ -990,6 +1019,33 @@ export const mapError = (error: Error): CustomApolloError => {
     // answer goes through the same classifier the app uses.
     case "GridApiError":
       return virtualCardGqlError(classifyGridError(error))
+
+    case "CardLoadOffError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_OFF")
+
+    case "CardLoadNotAllowedError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_NOT_ALLOWED")
+
+    case "CardLoadTooSmallError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_TOO_SMALL")
+
+    case "CardLoadOverLimitError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_OVER_LIMIT")
+
+    case "CardLoadNotEnoughCashError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_NOT_ENOUGH_CASH")
+
+    case "CardFrozenError":
+      return virtualCardGqlError("VIRTUAL_CARD_FROZEN")
+
+    case "CardLoadBusyError":
+      return virtualCardGqlError("VIRTUAL_CARD_LOAD_BUSY")
+
+    // Repository errors from the load store: generic, so no class name reaches a client.
+    case "CardLoadCurrencyMismatchError":
+    case "CardLoadConflictError":
+    case "CardLoadLateOutcomeError":
+      return virtualCardGqlError("VIRTUAL_CARD_UNAVAILABLE")
 
     // After every subclass, so the base class is never the one matched.
     case "GridError":

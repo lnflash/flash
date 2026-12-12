@@ -17,6 +17,14 @@ export const VirtualCardFreezeInput = GT.Input({
   }),
 })
 
+export const VirtualCardLoadInput = GT.Input({
+  name: "VirtualCardLoadInput",
+  fields: () => ({
+    amountCents: { type: GT.NonNull(GT.Int) },
+    clientKey: { type: GT.NonNull(GT.String) },
+  }),
+})
+
 export const VirtualCardTestMoneyInput = GT.Input({
   name: "VirtualCardTestMoneyInput",
   fields: () => ({

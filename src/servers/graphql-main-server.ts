@@ -1,11 +1,15 @@
 import { applyMiddleware } from "graphql-middleware"
 
-import { GALOY_API_PORT } from "@config"
+import { GALOY_API_PORT, GridConfig } from "@config"
 
 import { AuthorizationError } from "@graphql/error"
 import { gqlMainSchema, mutationFields, queryFields } from "@graphql/public"
 
 import { bootstrap } from "@app/bootstrap"
+import {
+  startCardLoadReconcileLoop,
+  stopCardLoadReconcileLoopOnShutdown,
+} from "@app/virtual-card/load/reconcile"
 import { baseLogger } from "@services/logger"
 import { setupMongoConnection } from "@services/mongodb"
 import { and, shield } from "graphql-shield"
@@ -111,6 +115,13 @@ if (require.main === module) {
 
       await bootstrap()
       // if (res instanceof Error) throw res
+
+      // ENG-928: finishes or refunds card loads a crash left half done. It runs whenever the
+      // card is on, loading on or off, so open loads always reach an end.
+      if (GridConfig.enabled) {
+        const cardLoadLoop = startCardLoadReconcileLoop()
+        if (cardLoadLoop) stopCardLoadReconcileLoopOnShutdown(cardLoadLoop)
+      }
 
       // Each start carries its own fatal handler, so a failure in EITHER server
       // kills the process regardless of which one settles first — see

@@ -23,16 +23,20 @@ export const virtualCardLogger = baseLogger.child({ module: "virtual-card" })
 export const checkEnabled = (): true | GridDisabledError =>
   GridConfig.enabled ? true : new GridDisabledError("The card is off")
 
+export type CardLockSignal = { readonly aborted: boolean }
+
 // A per account lock for start and issue. Its own namespace, so it never holds up the
 // account lock that payments take. The issue reservation alone guarantees one card; the lock
 // only keeps a double tap from doing the work twice.
+// `fn` gets redlock's abort signal: `aborted` turns true when the lock could not be
+// extended, and a card load makes no further pay or credit after that.
 export const withCardLock = async <T>(
   accountId: AccountId,
-  fn: () => Promise<T>,
+  fn: (signal: CardLockSignal) => Promise<T>,
 ): Promise<T | Error> => {
   const result = await redlock({
     path: `locks:virtual-card:${accountId}`,
-    asyncFn: async () => fn(),
+    asyncFn: async (signal) => fn(signal),
   })
   return result
 }

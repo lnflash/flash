@@ -1,9 +1,11 @@
 import { PartialResult } from "@app/partial-result"
+import { GridConfig } from "@config"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
 import { OnChainNetwork, TxStatus } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
 import { IbexError } from "@services/ibex/errors"
 import { baseLogger } from "@services/logger"
+import { findCardLoadsByDebitTransactionIds } from "@services/mongoose/grid-card-loads"
 import {
   IbexOnChainPendingReceivesRepository,
   PENDING_RECEIVE_WALLET_CURRENCIES,
@@ -36,13 +38,18 @@ export const getTransactionsForWallets = async ({
 
   const ibexRows = ibexCalls.flatMap((resp) => (resp instanceof IbexError ? [] : resp))
   const settled = toWalletTransactions(ibexRows)
+  const labelled = await labelCardLoadHistory({
+    wallets,
+    ibexRows,
+    transactions: settled,
+  })
 
   const pending =
     includePendingOnChain && isFirstPage(paginationArgs)
       ? await listPendingOnChainReceives({ wallets, settledRows: ibexRows })
       : []
 
-  const transactions = [...pending, ...settled]
+  const transactions = [...pending, ...labelled]
 
   return PartialResult.ok({
     slice: transactions,
@@ -300,6 +307,66 @@ export const toWalletTransactions = (ibexResp: GResponse200): IbexTransaction[] 
           },
         } as IntraLedgerTransaction
     }
+  })
+}
+
+// Only while the card load feature is on: a settled Lightning send (IBEX type 2)
+// that paid for a card load shows "Visa card" and loses its Flash counterparty
+// lookup, so the row reads as a card load rather than a transfer.
+export const labelCardLoadHistory = async ({
+  wallets,
+  ibexRows,
+  transactions,
+}: {
+  wallets: Wallet[]
+  ibexRows: GResponse200
+  transactions: IbexTransaction[]
+}): Promise<IbexTransaction[]> => {
+  if (!(GridConfig.enabled && GridConfig.load.enabled)) return transactions
+
+  const walletIds = new Set(wallets.map((wallet) => wallet.id as string))
+  const sendIdsByWallet = new Map<string, string[]>()
+  for (const row of ibexRows) {
+    if (row.transactionTypeId !== 2 || !row.id || !row.accountId) continue
+    if (!walletIds.has(row.accountId)) continue
+    const ids = sendIdsByWallet.get(row.accountId) ?? []
+    if (!ids.includes(row.id)) ids.push(row.id)
+    sendIdsByWallet.set(row.accountId, ids)
+  }
+  if (sendIdsByWallet.size === 0) return transactions
+
+  const loadIdsByWallet = new Map<string, Set<string>>()
+  await Promise.all(
+    [...sendIdsByWallet.entries()].map(async ([walletId, transactionIds]) => {
+      const loads = await findCardLoadsByDebitTransactionIds({
+        userWalletId: walletId,
+        transactionIds,
+      })
+      if (loads instanceof Error) {
+        baseLogger.warn(
+          { walletId, errName: loads.name },
+          "could not label card loads in wallet history",
+        )
+        return
+      }
+      const loadIds = loads
+        .map((load) => load.debit?.transactionId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+      if (loadIds.length > 0) loadIdsByWallet.set(walletId, new Set(loadIds))
+    }),
+  )
+  if (loadIdsByWallet.size === 0) return transactions
+
+  return transactions.map((transaction) => {
+    if (transaction.initiationVia.type !== "lightning") return transaction
+    // A send renders negative; a receive with the same IBEX id stays as it is.
+    if (transaction.settlementVia.type !== "lightning") return transaction
+    if (transaction.settlementAmount >= 0) return transaction
+    const loadIds = loadIdsByWallet.get(transaction.walletId ?? "")
+    if (!loadIds?.has(transaction.id)) return transaction
+    const settlementVia = { ...transaction.settlementVia }
+    delete settlementVia.flashCounterpartyLookup
+    return { ...transaction, memo: "Visa card", settlementVia } as IbexTransaction
   })
 }
 

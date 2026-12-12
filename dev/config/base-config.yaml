@@ -127,6 +127,17 @@ grid:
   sandboxTools: false
   webhook:
     publicKey: "" # real key injected via config overrides; never commit a real key
+  load:
+    enabled: false
+    rail: "none"
+    allowedAccountIds: []
+    minCents: 100
+    maxCents: 500
+    dailyCents: 1000
+    dayStartUtcHour: 5
+    sandboxFailAmountCents: 0
+    reconcileIntervalMs: 30000
+    reviewAfterMs: 600000
 
 # See Foreign Exchange Rates: https://www.firstglobal-bank.com/
 exchangeRates:

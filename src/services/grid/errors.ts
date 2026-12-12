@@ -36,13 +36,42 @@ export class GridApiError extends GridError {
 
 export class GridTimeoutError extends GridError {}
 export class GridUnavailableError extends GridError {}
-export class GridUnreadableResponseError extends GridError {}
+// `status` is the HTTP status of the answer whose body would not parse, when there was one:
+// a 2xx here means the provider accepted the call even though we cannot read the answer.
+export class GridUnreadableResponseError extends GridError {
+  readonly status?: number
+
+  constructor(message?: string, status?: number) {
+    super(message)
+    this.status = status
+  }
+}
 export class GridDisabledError extends GridError {}
 export class GridTestOnlyError extends GridError {}
 export class GridNotReadyError extends GridError {}
 export class GridInvalidInputError extends GridError {}
 export class GridTermsOutdatedError extends GridError {}
 export class GridCardExistsError extends GridError {}
+// The user's cash wallet and the Flash wallet a load would pay into differ in currency, so
+// a load is refused before any invoice exists.
+export class CardLoadCurrencyMismatchError extends GridError {}
+
+// Card load refusals (PLAN section 3 and 4). Each maps to one code; the words are the app's.
+export class CardLoadOffError extends GridError {}
+export class CardLoadNotAllowedError extends GridError {}
+export class CardLoadTooSmallError extends GridError {}
+// `leftTodayCents` is set when the daily total is what refused the load.
+export class CardLoadOverLimitError extends GridError {
+  readonly leftTodayCents?: number
+
+  constructor(message?: string, leftTodayCents?: number) {
+    super(message)
+    this.leftTodayCents = leftTodayCents
+  }
+}
+export class CardLoadNotEnoughCashError extends GridError {}
+export class CardFrozenError extends GridError {}
+export class CardLoadBusyError extends GridError {}
 
 export const VirtualCardErrorCode = {
   Disabled: "VIRTUAL_CARD_DISABLED",

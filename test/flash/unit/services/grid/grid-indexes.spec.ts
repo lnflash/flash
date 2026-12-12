@@ -1,6 +1,7 @@
 import {
   GRID_MODEL_NAMES,
   GridCard,
+  GridCardLoad,
   GridCardholder,
   GridWebhookEvent,
 } from "@services/mongoose/schema"
@@ -12,7 +13,7 @@ const indexName = (keys: Record<string, unknown>, options: { name?: string }) =>
     .map(([k, v]) => `${k}_${v}`)
     .join("_")
 
-const models = [GridCardholder, GridCard, GridWebhookEvent]
+const models = [GridCardholder, GridCard, GridWebhookEvent, GridCardLoad]
 
 describe("grid indexes", () => {
   it("no Grid model declares two indexes with one name", () => {
@@ -38,6 +39,22 @@ describe("grid indexes", () => {
     ).toBe(true)
   })
 
+  it("card loads have one open row per account and both unique keys", () => {
+    const indexes = GridCardLoad.schema.indexes()
+    const open = indexes.find(([, options]) => options.name === "accountId_open_unique")
+    expect(open?.[0]).toEqual({ accountId: 1 })
+    expect(open?.[1]).toMatchObject({
+      unique: true,
+      partialFilterExpression: { open: true },
+    })
+    expect(
+      indexes.some(([keys, options]) => "loadId" in keys && options.unique === true),
+    ).toBe(true)
+    expect(
+      indexes.some(([keys, options]) => "clientKey" in keys && options.unique === true),
+    ).toBe(true)
+  })
+
   it("cardholders and events carry their unique keys", () => {
     const holder = GridCardholder.schema.indexes()
     expect(holder.some(([k, o]) => "accountId" in k && o.unique === true)).toBe(true)
@@ -52,6 +69,6 @@ describe("grid indexes", () => {
       expect(model.schema.get("autoIndex")).toBe(false)
       expect(GRID_MODEL_NAMES.has(model.modelName)).toBe(true)
     }
-    expect(GRID_MODEL_NAMES.size).toBe(3)
+    expect(GRID_MODEL_NAMES.size).toBe(4)
   })
 })
