@@ -116,6 +116,19 @@ type GridWebhookConfig = {
   publicKey: string
 }
 
+type GridLoadConfig = {
+  enabled: boolean
+  rail: "none" | "sandbox"
+  allowedAccountIds: string[]
+  minCents: number
+  maxCents: number
+  dailyCents: number
+  dayStartUtcHour: number
+  sandboxFailAmountCents: number
+  reconcileIntervalMs: number
+  reviewAfterMs: number
+}
+
 type GridConfig = {
   enabled: boolean
   sandboxTools: boolean
@@ -128,6 +141,7 @@ type GridConfig = {
   fallbackEmailDomain: string
   testIdentity: GridTestIdentity
   webhook: GridWebhookConfig
+  load: GridLoadConfig
 }
 
 type FygaroWebhookConfig = {

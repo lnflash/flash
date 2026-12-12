@@ -86,6 +86,75 @@ export interface IGridWebhookEventRecord {
   receivedAt: Date
 }
 
+export type GridCardLoadState =
+  | "PENDING_DEBIT"
+  | "DEBITED"
+  | "CREDITING"
+  | "CREDITED"
+  | "REFUNDING"
+  | "REFUNDED"
+  | "FAILED"
+  | "NEEDS_REVIEW"
+
+export type GridCardLoadPayOutcome = "succeeded" | "failed" | "unknown"
+
+export interface IGridCardLoadDebitRecord {
+  paymentHash?: string
+  expiresAt?: Date
+  payAttemptedAt?: Date
+  payOutcome?: GridCardLoadPayOutcome
+  transactionId?: string
+  at?: Date
+}
+
+export interface IGridCardLoadCreditRecord {
+  key?: string
+  attempts?: number
+  firstAttemptAt?: Date
+  lastAttemptAt?: Date
+  reference?: string
+  code?: string
+}
+
+export interface IGridCardLoadRefundInvoiceRecord {
+  paymentHash?: string
+  expiresAt?: Date
+  payAttemptedAt?: Date
+  payOutcome?: GridCardLoadPayOutcome
+}
+
+export interface IGridCardLoadRefundRecord {
+  invoices?: IGridCardLoadRefundInvoiceRecord[]
+  transactionId?: string
+  at?: Date
+}
+
+export interface IGridCardLoadRecord {
+  loadId: string
+  accountId: string
+  clientKey: string
+  amountCents: number
+  currency: "USD" | "USDT"
+  route: "usdt" | "legacy_usd"
+  userWalletId?: string
+  flashWalletId?: string
+  cardId?: string
+  dollarAccountId?: string
+  rail?: string
+  state: GridCardLoadState
+  open: boolean
+  version: number
+  leaseUntil?: Date
+  reviewFrom?: GridCardLoadState
+  reviewReason?: string
+  failureCode?: string
+  debit?: IGridCardLoadDebitRecord
+  credit?: IGridCardLoadCreditRecord
+  refund?: IGridCardLoadRefundRecord
+  createdAt: Date
+  updatedAt: Date
+}
+
 interface IBridgeWithdrawalRecord {
   accountId: string
   bridgeTransferId?: string
@@ -1259,7 +1328,7 @@ BridgeReplaySchema.index({ eventType: 1, replayedAt: -1 })
 
 export const BridgeReplay = mongoose.model("BridgeReplay", BridgeReplaySchema)
 
-// The three Grid collections are left out of the boot-time syncIndexes and are never
+// The four Grid collections are left out of the boot-time syncIndexes and are never
 // auto-created (`autoCreate: false`): `ensureGridIndexes()` below builds their indexes on the
 // first Grid write, and every Grid flow refuses before any write while `grid.enabled` is
 // false. So an environment with the switch off (PROD) gets no Grid collection or index.
@@ -1335,6 +1404,94 @@ GridWebhookEventSchema.index(
   { expireAfterSeconds: GRID_WEBHOOK_EVENT_TTL_SECONDS },
 )
 
+const GRID_CARD_LOAD_STATES = [
+  "PENDING_DEBIT",
+  "DEBITED",
+  "CREDITING",
+  "CREDITED",
+  "REFUNDING",
+  "REFUNDED",
+  "FAILED",
+  "NEEDS_REVIEW",
+] as const
+
+const GRID_CARD_LOAD_PAY_OUTCOMES = ["succeeded", "failed", "unknown"] as const
+
+const GridCardLoadSchema = new Schema<IGridCardLoadRecord>(
+  {
+    loadId: { type: String, required: true },
+    accountId: { type: String, required: true },
+    clientKey: { type: String, required: true },
+    amountCents: { type: Number, required: true },
+    currency: { type: String, enum: ["USD", "USDT"], required: true },
+    route: { type: String, enum: ["usdt", "legacy_usd"], required: true },
+    userWalletId: { type: String },
+    flashWalletId: { type: String },
+    cardId: { type: String },
+    dollarAccountId: { type: String },
+    rail: { type: String },
+    state: { type: String, enum: [...GRID_CARD_LOAD_STATES], required: true },
+    open: { type: Boolean, required: true },
+    version: { type: Number, default: 0 },
+    leaseUntil: { type: Date },
+    reviewFrom: { type: String, enum: [...GRID_CARD_LOAD_STATES] },
+    reviewReason: { type: String },
+    failureCode: { type: String },
+    debit: {
+      paymentHash: { type: String },
+      expiresAt: { type: Date },
+      payAttemptedAt: { type: Date },
+      payOutcome: { type: String, enum: [...GRID_CARD_LOAD_PAY_OUTCOMES] },
+      transactionId: { type: String },
+      at: { type: Date },
+    },
+    credit: {
+      key: { type: String },
+      attempts: { type: Number },
+      firstAttemptAt: { type: Date },
+      lastAttemptAt: { type: Date },
+      reference: { type: String },
+      code: { type: String },
+    },
+    refund: {
+      invoices: [
+        {
+          _id: false,
+          paymentHash: { type: String },
+          expiresAt: { type: Date },
+          payAttemptedAt: { type: Date },
+          payOutcome: { type: String, enum: [...GRID_CARD_LOAD_PAY_OUTCOMES] },
+        },
+      ],
+      transactionId: { type: String },
+      at: { type: Date },
+    },
+  },
+  { ...GRID_SCHEMA_OPTIONS, timestamps: true },
+)
+
+GridCardLoadSchema.index({ loadId: 1 }, { unique: true, name: "loadId_unique" })
+GridCardLoadSchema.index(
+  { accountId: 1, clientKey: 1 },
+  { unique: true, name: "accountId_clientKey_unique" },
+)
+// At most one open load per account. Rows are never deleted; the second index on
+// `accountId` is safe because it is compound and the partial one is named.
+GridCardLoadSchema.index(
+  { accountId: 1 },
+  {
+    name: "accountId_open_unique",
+    unique: true,
+    partialFilterExpression: { open: true },
+  },
+)
+GridCardLoadSchema.index({ open: 1, updatedAt: 1 }, { name: "open_updatedAt" })
+GridCardLoadSchema.index({ accountId: 1, createdAt: -1 }, { name: "accountId_createdAt" })
+GridCardLoadSchema.index(
+  { "debit.transactionId": 1 },
+  { sparse: true, name: "debitTransactionId_sparse" },
+)
+
 export const BridgeVirtualAccount = mongoose.model<IBridgeVirtualAccountRecord>(
   "BridgeVirtualAccount",
   BridgeVirtualAccountSchema,
@@ -1362,11 +1519,17 @@ export const GridWebhookEvent = mongoose.model<IGridWebhookEventRecord>(
   GridWebhookEventSchema,
 )
 
+export const GridCardLoad = mongoose.model<IGridCardLoadRecord>(
+  "GridCardLoad",
+  GridCardLoadSchema,
+)
+
 // Skipped by setupMongoConnection's boot-time syncIndexes (src/services/mongodb/index.ts).
 export const GRID_MODEL_NAMES: ReadonlySet<string> = new Set([
   "GridCardholder",
   "GridCard",
   "GridWebhookEvent",
+  "GridCardLoad",
 ])
 
 let gridIndexesReady: Promise<unknown> | undefined
@@ -1379,6 +1542,7 @@ export const ensureGridIndexes = (): Promise<unknown> =>
     GridCardholder.createIndexes(),
     GridCard.createIndexes(),
     GridWebhookEvent.createIndexes(),
+    GridCardLoad.createIndexes(),
   ]).catch((error) => {
     gridIndexesReady = undefined
     throw error
