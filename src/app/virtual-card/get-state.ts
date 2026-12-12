@@ -14,7 +14,17 @@ import {
 } from "@services/grid/types"
 import { updateCardholderKyc } from "@services/mongoose/grid-cardholders"
 import { applyCardUpdate, findLiveCardByAccountId } from "@services/mongoose/grid-cards"
-import { IGridCardholderRecord, IGridCardRecord } from "@services/mongoose/schema"
+import {
+  findLatestCardLoad,
+  findOpenCardLoad,
+  listCardLoads,
+  sumCardLoadsSince,
+} from "@services/mongoose/grid-card-loads"
+import {
+  IGridCardholderRecord,
+  IGridCardLoadRecord,
+  IGridCardRecord,
+} from "@services/mongoose/schema"
 
 import {
   dollarAccountIdOf,
@@ -24,6 +34,13 @@ import {
   virtualCardLogger,
 } from "./common"
 import { isPermanentRefusal, recoverPendingIssue } from "./issue-card"
+import { CashLegDeps, defaultCashLegDeps, prepareCash } from "./load/cash-leg"
+import {
+  loadGate,
+  loadStatusOf,
+  startOfLoadDay,
+  VirtualCardLoadStatus,
+} from "./load/gate"
 import { VirtualCardCurrentTerms, currentTerms } from "./terms"
 import { displayMerchant } from "./test-merchants"
 
@@ -83,6 +100,21 @@ export type VirtualCardTermsView = {
   documents: { kind: VirtualCardCurrentTerms["documents"][number]["kind"]; url: string }[]
 }
 
+export type VirtualCardLoadLimits = {
+  enabled: true
+  minCents: number
+  maxCents: number
+  leftTodayCents: number
+  cashCents?: number
+}
+
+export type VirtualCardLoad = {
+  id: string
+  amountCents: number
+  status: VirtualCardLoadStatus
+  createdAt: Date
+}
+
 export type VirtualCardState = {
   step: VirtualCardStep
   card?: VirtualCardView
@@ -90,6 +122,10 @@ export type VirtualCardState = {
   purchases: VirtualCardPurchase[]
   terms?: VirtualCardTermsView
   testTools: boolean
+  // Present only while the card is ACTIVE or FROZEN and the load gate passes.
+  loadLimits?: VirtualCardLoadLimits
+  lastLoad?: VirtualCardLoad
+  loads?: VirtualCardLoad[]
 }
 
 const PURCHASE_LIMIT = 10
@@ -286,9 +322,93 @@ const dollarAccountOutcome = (
   return "dollar-account-pending"
 }
 
+// The card load reads the state needs. The real ones are the repository functions; a spec
+// injects the in-memory store. They are resolved only once the load gate passes.
+export type CardLoadReads = {
+  sumSince: (args: { accountId: string; since: Date }) => Promise<number | Error>
+  findOpen: (accountId: string) => Promise<IGridCardLoadRecord | Error>
+  findLatest: (args: {
+    accountId: string
+    since: Date
+  }) => Promise<IGridCardLoadRecord | Error>
+  list: (args: {
+    accountId: string
+    limit: number
+  }) => Promise<IGridCardLoadRecord[] | Error>
+}
+
+const cardLoadReads: CardLoadReads = {
+  sumSince: sumCardLoadsSince,
+  findOpen: findOpenCardLoad,
+  findLatest: findLatestCardLoad,
+  list: listCardLoads,
+}
+
+const LAST_LOAD_WINDOW_MS = 10 * 60 * 1000
+const LOAD_HISTORY_LIMIT = 20
+
+const toVirtualCardLoad = (row: IGridCardLoadRecord): VirtualCardLoad => ({
+  id: row.loadId,
+  amountCents: row.amountCents,
+  status: loadStatusOf(row.state),
+  createdAt: new Date(row.createdAt),
+})
+
+const readLoadFields = async (
+  account: Account,
+  deps: { cashLeg: CashLegDeps; reads: CardLoadReads; now: Date },
+): Promise<{
+  loadLimits: VirtualCardLoadLimits
+  lastLoad?: VirtualCardLoad
+  loads: VirtualCardLoad[]
+}> => {
+  const { cashLeg, reads, now } = deps
+  const [spent, cash, open, listed] = await Promise.all([
+    reads.sumSince({ accountId: account.id, since: startOfLoadDay(now) }),
+    prepareCash({ accountId: account.id }, cashLeg),
+    reads.findOpen(account.id),
+    reads.list({ accountId: account.id, limit: LOAD_HISTORY_LIMIT }),
+  ])
+
+  const config = GridConfig.load
+  const loadLimits: VirtualCardLoadLimits = {
+    enabled: true,
+    minCents: config.minCents,
+    maxCents: config.maxCents,
+    leftTodayCents: Math.max(0, config.dailyCents - (spent instanceof Error ? 0 : spent)),
+  }
+  // A Cash read that fails only leaves the balance out: the state still answers.
+  if (!(cash instanceof Error)) loadLimits.cashCents = cash.cashCents
+
+  let last: IGridCardLoadRecord | undefined = open instanceof Error ? undefined : open
+  if (last === undefined) {
+    const latest = await reads.findLatest({
+      accountId: account.id,
+      since: new Date(now.getTime() - LAST_LOAD_WINDOW_MS),
+    })
+    if (!(latest instanceof Error)) last = latest
+  }
+
+  const fields: {
+    loadLimits: VirtualCardLoadLimits
+    lastLoad?: VirtualCardLoad
+    loads: VirtualCardLoad[]
+  } = {
+    loadLimits,
+    loads: listed instanceof Error ? [] : listed.map(toVirtualCardLoad),
+  }
+  if (last !== undefined) fields.lastLoad = toVirtualCardLoad(last)
+  return fields
+}
+
 export const buildVirtualCardState = async (
   account: Account,
-  options: { knownCard?: GridCard } = {},
+  options: {
+    knownCard?: GridCard
+    cashLeg?: CashLegDeps
+    loads?: CardLoadReads
+    now?: () => Date
+  } = {},
 ): Promise<VirtualCardState | Error> => {
   const cardholder = await loadCardholder(account.id)
   if (cardholder instanceof Error) return cardholder
@@ -304,13 +424,19 @@ export const buildVirtualCardState = async (
         documents: terms.documents.map(({ kind, url }) => ({ kind, url })),
       },
       testTools: testTools(),
+      loads: [],
     }
   }
 
   const kycStatus = await readKyc(cardholder)
   if (kycStatus instanceof Error) return kycStatus
   if (kycStatus !== "APPROVED") {
-    return { step: stepForKyc(kycStatus), purchases: [], testTools: testTools() }
+    return {
+      step: stepForKyc(kycStatus),
+      purchases: [],
+      testTools: testTools(),
+      loads: [],
+    }
   }
 
   const row = await findLiveCardByAccountId(account.id)
@@ -336,9 +462,14 @@ export const buildVirtualCardState = async (
       }
       virtualCardLogger.warn(log, "virtual card")
       if (outcome === "dollar-account-failed") return funding
-      return { step: "IDENTITY_PENDING", purchases: [], testTools: testTools() }
+      return {
+        step: "IDENTITY_PENDING",
+        purchases: [],
+        testTools: testTools(),
+        loads: [],
+      }
     }
-    return { step: "READY", purchases: [], testTools: testTools() }
+    return { step: "READY", purchases: [], testTools: testTools(), loads: [] }
   }
 
   let knownCard = options.knownCard
@@ -352,7 +483,7 @@ export const buildVirtualCardState = async (
     if (recovered === undefined || recovered instanceof Error) {
       const step =
         recovered instanceof Error && isPermanentRefusal(recovered) ? "READY" : "ISSUING"
-      return { step, purchases: [], testTools: testTools() }
+      return { step, purchases: [], testTools: testTools(), loads: [] }
     }
     knownCard = recovered
   }
@@ -368,8 +499,19 @@ export const buildVirtualCardState = async (
     card: toCardView(status, card),
     purchases,
     testTools: testTools(),
+    loads: [],
   }
   if (balance !== undefined) state.balance = balance
+  if ((step === "ACTIVE" || step === "FROZEN") && loadGate(account) === true) {
+    // Built past the gate, so a refused account reads no real dependency.
+    const cashLeg = options.cashLeg ?? defaultCashLegDeps()
+    const reads = options.loads ?? cardLoadReads
+    const now = (options.now ?? (() => new Date()))()
+    const fields = await readLoadFields(account, { cashLeg, reads, now })
+    state.loadLimits = fields.loadLimits
+    if (fields.lastLoad !== undefined) state.lastLoad = fields.lastLoad
+    state.loads = fields.loads
+  }
   return state
 }
 
