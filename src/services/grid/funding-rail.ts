@@ -15,8 +15,9 @@ export type RailCreditArgs = {
 export type RailOutcome =
   // the card's account holds the money
   | { kind: "credited"; reference?: string }
-  // definite: nothing was credited
-  | { kind: "rejected"; code: string }
+  // definite: nothing was credited. `status` is the HTTP status when the provider answered
+  // one (a 401 or 403 is our credentials, not the load).
+  | { kind: "rejected"; code: string; status?: number }
   // the answer cannot tell credited from not credited (timeout, 5xx, 409, 429, ...)
   | { kind: "unknown"; code: string }
 

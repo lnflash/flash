@@ -12,3 +12,14 @@ export * from "./test-add-money"
 export * from "./test-purchase"
 export * from "./test-merchants"
 export * from "./send-push"
+export { loadGate, loadStatusOf, startOfLoadDay } from "./load/gate"
+export type { VirtualCardLoadStatus } from "./load/gate"
+export { loadVirtualCard } from "./load/load"
+export type { LoadDeps, LoadResult } from "./load/load"
+export {
+  reconcileCardLoads,
+  startCardLoadReconcileLoop,
+  stopCardLoadReconcileLoopOnShutdown,
+} from "./load/reconcile"
+export { resolveCardLoad } from "./load/resolve"
+export type { CardLoadOutcome } from "./load/resolve"

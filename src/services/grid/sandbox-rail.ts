@@ -21,7 +21,7 @@ const fromError = (err: unknown): RailOutcome => {
     if (isSuccess(err.status)) return { kind: "credited" }
     if (REJECTED_STATUSES.has(err.status)) {
       const code = err.code && err.code !== "UNKNOWN" ? err.code : `HTTP_${err.status}`
-      return { kind: "rejected", code }
+      return { kind: "rejected", code, status: err.status }
     }
     return { kind: "unknown", code: `HTTP_${err.status}` }
   }

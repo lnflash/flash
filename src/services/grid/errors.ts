@@ -56,6 +56,23 @@ export class GridCardExistsError extends GridError {}
 // a load is refused before any invoice exists.
 export class CardLoadCurrencyMismatchError extends GridError {}
 
+// Card load refusals (PLAN section 3 and 4). Each maps to one code; the words are the app's.
+export class CardLoadOffError extends GridError {}
+export class CardLoadNotAllowedError extends GridError {}
+export class CardLoadTooSmallError extends GridError {}
+// `leftTodayCents` is set when the daily total is what refused the load.
+export class CardLoadOverLimitError extends GridError {
+  readonly leftTodayCents?: number
+
+  constructor(message?: string, leftTodayCents?: number) {
+    super(message)
+    this.leftTodayCents = leftTodayCents
+  }
+}
+export class CardLoadNotEnoughCashError extends GridError {}
+export class CardFrozenError extends GridError {}
+export class CardLoadBusyError extends GridError {}
+
 export const VirtualCardErrorCode = {
   Disabled: "VIRTUAL_CARD_DISABLED",
   NotReady: "VIRTUAL_CARD_NOT_READY",

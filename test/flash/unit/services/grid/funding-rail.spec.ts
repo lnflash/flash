@@ -222,6 +222,7 @@ describe("sandbox rail against the fake provider", () => {
     expect(await rail.credit(argsFor(usdId))).toEqual({
       kind: "rejected",
       code: "INVALID_INPUT",
+      status: 400,
     })
     expect(await balance()).toBe(0)
   })
@@ -289,11 +290,11 @@ describe("sandbox rail outcome mapping", () => {
     new GridApiError({ status, code, reason: "" })
 
   it.each([
-    [400, "INVALID_INPUT", { kind: "rejected", code: "INVALID_INPUT" }],
-    [401, "UNAUTHORIZED", { kind: "rejected", code: "UNAUTHORIZED" }],
-    [403, "FORBIDDEN", { kind: "rejected", code: "FORBIDDEN" }],
-    [404, "NOT_FOUND", { kind: "rejected", code: "NOT_FOUND" }],
-    [404, "UNKNOWN", { kind: "rejected", code: "HTTP_404" }],
+    [400, "INVALID_INPUT", { kind: "rejected", code: "INVALID_INPUT", status: 400 }],
+    [401, "UNAUTHORIZED", { kind: "rejected", code: "UNAUTHORIZED", status: 401 }],
+    [403, "FORBIDDEN", { kind: "rejected", code: "FORBIDDEN", status: 403 }],
+    [404, "NOT_FOUND", { kind: "rejected", code: "NOT_FOUND", status: 404 }],
+    [404, "UNKNOWN", { kind: "rejected", code: "HTTP_404", status: 404 }],
     [409, "CONFLICT", { kind: "unknown", code: "HTTP_409" }],
     [429, "RATE_LIMITED", { kind: "unknown", code: "HTTP_429" }],
     [500, "INTERNAL", { kind: "unknown", code: "HTTP_500" }],

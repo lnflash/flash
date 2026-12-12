@@ -31,6 +31,8 @@ export type OpsFlow =
   | "transfer"
   // Bridge customer status changes (ENG-889).
   | "customer"
+  // Visa card loads that need a person, or that returned money (ENG-928).
+  | "card-load"
 
 export type OpsStatus = "success" | "pending" | "failed"
 
@@ -56,12 +58,13 @@ const EMBED_COLOR: Record<OpsStatus, number> = {
 }
 
 const FLOW_EMOJI: Record<OpsFlow, string> = {
-  verification: "📲",
-  upgrade: "⬆️",
-  cashout: "💸",
-  deposit: "💰",
-  transfer: "🔁",
-  customer: "🪪",
+  "verification": "📲",
+  "upgrade": "⬆️",
+  "cashout": "💸",
+  "deposit": "💰",
+  "transfer": "🔁",
+  "customer": "🪪",
+  "card-load": "💳",
 }
 
 const MAX_QUEUE = 50
