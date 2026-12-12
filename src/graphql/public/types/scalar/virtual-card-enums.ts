@@ -41,6 +41,17 @@ export const VirtualCardPurchaseStatus = GT.Enum({
   },
 })
 
+export const VirtualCardLoadStatus = GT.Enum({
+  name: "VirtualCardLoadStatus",
+  values: {
+    PENDING: { value: "PENDING" },
+    DONE: { value: "DONE" },
+    RETURNED: { value: "RETURNED" },
+    FAILED: { value: "FAILED" },
+    CHECKING: { value: "CHECKING" },
+  },
+})
+
 export const VirtualCardDeclineReason = GT.Enum({
   name: "VirtualCardDeclineReason",
   values: {

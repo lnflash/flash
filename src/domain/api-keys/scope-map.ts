@@ -79,6 +79,7 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     virtualCardIssue: "BLOCKED",
     virtualCardReveal: "BLOCKED",
     virtualCardFreeze: "BLOCKED",
+    virtualCardLoad: "BLOCKED",
     virtualCardTestAddMoney: "BLOCKED",
     virtualCardTestPurchase: "BLOCKED",
     // Mints a payment link that charges a card. Interactive-session only, in

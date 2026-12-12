@@ -1,5 +1,13 @@
 import { mapAndParseErrorForGqlResponse, mapError } from "@graphql/error-map"
 import {
+  CardFrozenError,
+  CardLoadBusyError,
+  CardLoadCurrencyMismatchError,
+  CardLoadNotAllowedError,
+  CardLoadNotEnoughCashError,
+  CardLoadOffError,
+  CardLoadOverLimitError,
+  CardLoadTooSmallError,
   GridApiError,
   GridCardExistsError,
   GridDisabledError,
@@ -53,6 +61,14 @@ describe("error-map: virtual card errors", () => {
     [gridApiError({ status: 422, code: "CARD_LIMIT_REACHED" }), "VIRTUAL_CARD_LIMIT"],
     [gridApiError({ status: 422, code: "CARDHOLDER_HOLDS_CARD" }), "VIRTUAL_CARD_LIMIT"],
     [gridApiError({ status: 500, code: "INTERNAL" }), "VIRTUAL_CARD_UNAVAILABLE"],
+    [new CardLoadOffError("off"), "VIRTUAL_CARD_LOAD_OFF"],
+    [new CardLoadNotAllowedError("not allowed"), "VIRTUAL_CARD_LOAD_NOT_ALLOWED"],
+    [new CardLoadTooSmallError("too small"), "VIRTUAL_CARD_LOAD_TOO_SMALL"],
+    [new CardLoadOverLimitError("over", 100), "VIRTUAL_CARD_LOAD_OVER_LIMIT"],
+    [new CardLoadNotEnoughCashError("no cash"), "VIRTUAL_CARD_LOAD_NOT_ENOUGH_CASH"],
+    [new CardFrozenError("frozen"), "VIRTUAL_CARD_FROZEN"],
+    [new CardLoadBusyError("busy"), "VIRTUAL_CARD_LOAD_BUSY"],
+    [new CardLoadCurrencyMismatchError("mismatch"), "VIRTUAL_CARD_UNAVAILABLE"],
     [new GridError("base class only"), "VIRTUAL_CARD_UNAVAILABLE"],
   ]
 

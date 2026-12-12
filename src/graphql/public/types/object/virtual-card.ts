@@ -1,6 +1,7 @@
 import { GT } from "@graphql/index"
 import {
   VirtualCardDeclineReason,
+  VirtualCardLoadStatus,
   VirtualCardPurchaseStatus,
   VirtualCardStatus,
   VirtualCardStep,
@@ -70,6 +71,27 @@ export const VirtualCardPurchase = GT.Object({
   }),
 })
 
+export const VirtualCardLoad = GT.Object({
+  name: "VirtualCardLoad",
+  fields: () => ({
+    id: { type: GT.NonNullID },
+    amountCents: { type: GT.NonNull(GT.Int) },
+    status: { type: GT.NonNull(VirtualCardLoadStatus) },
+    createdAt: { type: GT.NonNull(Timestamp) },
+  }),
+})
+
+export const VirtualCardLoadLimits = GT.Object({
+  name: "VirtualCardLoadLimits",
+  fields: () => ({
+    enabled: { type: GT.NonNull(GT.Boolean) },
+    minCents: { type: GT.NonNull(GT.Int) },
+    maxCents: { type: GT.NonNull(GT.Int) },
+    leftTodayCents: { type: GT.NonNull(GT.Int) },
+    cashCents: { type: GT.Int, resolve: (parent) => parent.cashCents ?? null },
+  }),
+})
+
 export const VirtualCardState = GT.Object({
   name: "VirtualCardState",
   fields: () => ({
@@ -79,6 +101,15 @@ export const VirtualCardState = GT.Object({
     purchases: { type: GT.NonNullList(VirtualCardPurchase) },
     terms: { type: VirtualCardTerms, resolve: (parent) => parent.terms ?? null },
     testTools: { type: GT.NonNull(GT.Boolean) },
+    loadLimits: {
+      type: VirtualCardLoadLimits,
+      resolve: (parent) => parent.loadLimits ?? null,
+    },
+    lastLoad: { type: VirtualCardLoad, resolve: (parent) => parent.lastLoad ?? null },
+    loads: {
+      type: GT.NonNullList(VirtualCardLoad),
+      resolve: (parent) => parent.loads ?? [],
+    },
   }),
 })
 
