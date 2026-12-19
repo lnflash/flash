@@ -322,6 +322,11 @@ export type AllowedCountryDoc = {
   flash_allowed?: number | boolean | string
 }
 
+// Generous on purpose: a read that fails is cached as "unavailable" for the
+// settings TTL, which holds top-ups at record-only, so only a truly stuck
+// ERPNext should reach this.
+const FYGARO_SETTINGS_TIMEOUT_MS = 10_000
+
 export class ErpNext {
   url: string
   headers: Record<string, string>
@@ -1142,7 +1147,16 @@ export class ErpNext {
     try {
       const resp = await axios.get(
         `${this.url}/api/resource/${encodeURIComponent("Fygaro Settings")}/${encodeURIComponent("Fygaro Settings")}`,
-        { headers: this.headers },
+        // Bounded: the public `globals` query and the payment webhook both wait
+        // on this read, so an ERPNext that accepts the connection but never
+        // answers must fail here rather than hang its callers. `timeout` is an
+        // idle timer that a trickling response keeps resetting, so the signal
+        // adds the wall-clock deadline.
+        {
+          headers: this.headers,
+          timeout: FYGARO_SETTINGS_TIMEOUT_MS,
+          signal: AbortSignal.timeout(FYGARO_SETTINGS_TIMEOUT_MS),
+        },
       )
       const data = resp.data?.data
       if (!data)

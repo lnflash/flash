@@ -34,6 +34,7 @@ jest.mock("@app/virtual-card", () => ({
 
 jest.mock("@services/fygaro/webhook-server/fygaro-settings", () => ({
   getFygaroSettings: async () => undefined,
+  getFygaroSettingsForDisplay: async () => undefined,
 }))
 
 // Only the card flag matters to this surface. Everything else in the config
