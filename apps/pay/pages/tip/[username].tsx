@@ -43,10 +43,11 @@ export default function Receive() {
 
   const onSetAmountClick = () => {
     // A route plus parameters, not a string built from the username, so the
-    // username stays one path segment (see AppLayout).
+    // username stays one path segment (see AppLayout). Stays on the tip page:
+    // "/[username]" is the cash register.
     router.push(
       {
-        pathname: "/[username]",
+        pathname: router.pathname,
         query: { username: String(username), amount: "0", currency: "USD" },
       },
       undefined,
@@ -81,7 +82,7 @@ export default function Receive() {
                 </a>
               )}
               {os === "ios" && (
-                <a href={playStoreLink}>
+                <a href={appStoreLink}>
                   <Image src="/apple-app-store.png" height="40px" rounded />
                 </a>
               )}
