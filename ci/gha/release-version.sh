@@ -1,6 +1,6 @@
 #!/bin/bash
 # Works out the next release version and its notes, the way the Concourse
-# `release` job did (ci/tasks/vendor/prep-release-src.sh), but reads the last
+# `release` job did, but reads the last
 # version from the newest release tag instead of the GCS semver file.
 #
 # Needs: a full clone with tags, git-cliff on PATH.

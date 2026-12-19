@@ -14,15 +14,3 @@ directories:
     excludePaths:
     - shared/actions/rust-*
     newRootPath: shared/actions
-
-- path: ./vendor
-  contents:
-  - path: .
-    git:
-      url: https://github.com/GaloyMoney/concourse-shared.git
-      ref: 53fc9dd805d3574d200e8e6e99f856c0912b52a8
-    includePaths:
-    - shared/ci/**/*
-    excludePaths:
-    - shared/ci/**/rust-*
-    newRootPath: shared/ci
