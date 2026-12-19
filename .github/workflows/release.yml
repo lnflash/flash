@@ -1,4 +1,4 @@
-# Replaces the Concourse pipeline in ci/flash-pipeline.yml.
+# Replaced the Concourse flash-app pipeline (retired 2026-12-19).
 #
 # On every push to main:
 #   unit-test   run the unit tests                    (Concourse: test-unit)

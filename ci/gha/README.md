@@ -1,7 +1,7 @@
 # Release on GitHub Actions
 
-`.github/workflows/release.yml` does what the Concourse `flash-app` pipeline
-(`ci/flash-pipeline.yml`) did: unit tests, three image builds, a versioned
+`.github/workflows/release.yml` replaced the Concourse `flash-app` pipeline on
+2026-12-19. It runs unit tests, three image builds, a versioned
 release, and the image bump pull request in lnflash/charts.
 
 ## Modes
@@ -10,14 +10,11 @@ The repository variable `RELEASE_MODE` controls writes.
 
 | Value | Effect |
 | --- | --- |
-| unset or `shadow` | Builds and computes everything and writes nothing. The run summary shows the version, the notes and the chart diff it would have produced. Safe next to Concourse. |
-| `live` | Pushes images, tags and publishes the release, opens the charts pull request. Only on `main`. Pause the Concourse pipeline first. |
+| unset or `shadow` | Builds and computes everything and writes nothing. The run summary shows the version, the notes and the chart diff it would have produced. |
+| `live` | Pushes images, tags and publishes the release, opens the charts pull request. Only on `main`. |
 
-To roll back, set `RELEASE_MODE` back to `shadow`. Before unpausing Concourse,
-set its version file (`app-version` in the GCS bucket `flash-concourse`) to the
-newest release tag. Concourse reads its last version from that file, which the
-workflow never updates, so without this step it would reuse version numbers
-that were already released.
+Concourse is retired, so there is no second system to fall back to. Setting
+`RELEASE_MODE` back to `shadow` stops all writes while a problem is fixed.
 
 ## Credentials
 
@@ -46,7 +43,7 @@ would not start the charts checks. Either:
   same two permissions.
 
 The GitHub release and tag use the built-in token. The version comes from the
-newest release tag, so the GCS bucket `flash-concourse` is no longer read.
+newest release tag.
 
 ## Differences from Concourse
 

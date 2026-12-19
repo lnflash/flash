@@ -1,7 +1,6 @@
 #!/bin/bash
 # Points the flash chart at freshly built images, the way the Concourse
-# `bump-image-in-chart` job did (ci/tasks/bump-image-digest.sh and
-# ci/tasks/open-charts-pr.sh). Edits the charts checkout in place and writes
+# `bump-image-in-chart` job did. Edits the charts checkout in place and writes
 # the pull request body. It does not commit, push or open anything.
 #
 # Needs: mikefarah yq v4, git-cliff, a full clone of flash.
