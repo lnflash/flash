@@ -16,7 +16,8 @@ export default async function (req: NextApiRequest, res: NextApiResponse) {
     short_name: `${username} Register`,
     description:
       "A Bitcoin POS cash register application that connects with the merchant's wallet",
-    start_url: `/${username}?${params.toString()}`,
+    // Encoded so the username stays one path segment.
+    start_url: `/${encodeURIComponent(String(username))}?${params.toString()}`,
     scope: "/",
     display: "standalone",
     background_color: "#536FF2",
