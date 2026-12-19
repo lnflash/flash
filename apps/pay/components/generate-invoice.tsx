@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react"
 
 import useCreateInvoice from "../hooks/use-Create-Invoice"
 import Invoice from "./invoice"
+import { invoiceLifetimeSeconds } from "../lib/invoice-expiry"
 
 const INVOICE_STALE_CHECK_INTERVAL = 2 * 60 * 1000
 const INVOICE_EXPIRE_INTERVAL = 60 * 60 * 1000
@@ -71,6 +72,19 @@ function GenerateInvoice({
       }
     }
   }
+
+  // The invoice carries its own expiry, usually far shorter than
+  // INVOICE_EXPIRE_INTERVAL. Stop showing a QR code that can no longer be paid.
+  // Counted from when the invoice arrives, so a wrong device clock does not matter.
+  const paymentRequest: string | undefined = invoice?.paymentRequest
+  useEffect(() => {
+    if (!paymentRequest) return
+    const lifetime = invoiceLifetimeSeconds(paymentRequest)
+    if (lifetime === undefined) return
+    const timerId = window.setTimeout(() => setInvoiceStatus("expired"), lifetime * 1000)
+    timerIds.current.push(timerId)
+    return () => clearTimeout(timerId)
+  }, [paymentRequest, setInvoiceStatus])
 
   if (errorString) {
     return <div className="error">{errorString}</div>

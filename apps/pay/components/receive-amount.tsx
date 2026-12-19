@@ -34,9 +34,7 @@ export default function ReceiveAmount({
   function toggleCurrency() {
     const newCurrency = currency === "SATS" ? "USD" : "SATS"
     const newAmount =
-      newCurrency === "SATS"
-        ? Math.round(usdToSats(amount))
-        : Math.round(satsToUsd(amount) * 100) / 100
+      newCurrency === "SATS" ? Math.round(usdToSats(amount)) : satsToUsd(amount)
 
     // No price yet: converting now would put "NaN" in the URL and lose the amount.
     if (!Number.isFinite(newAmount)) return
@@ -108,6 +106,10 @@ export default function ReceiveAmount({
         </div>
       </div>
       <div>&#8776; {convertedValue}</div>
+
+      {amount > 0 && amountInBase === 0 && (
+        <div className="warning">Amount is too small to create an invoice.</div>
+      )}
 
       {amountInBase > 0 && (
         <GenerateInvoice
