@@ -59,10 +59,12 @@ const AppLayout = ({ children, username }: Props) => {
   return (
     <div className={`${openSideBar && styles.container_bg} ${styles.container}`}>
       <nav className={styles.nav_bar}>
-        <Link href={cashRegisterLink}>
-          <a style={{ cursor: "pointer" }} onClick={openFreshRegister}>
-            <Image src="/icons/flash-logo-icon.svg" alt="logo" width="50" height="50" />
-          </a>
+        <Link
+          href={cashRegisterLink}
+          style={{ cursor: "pointer" }}
+          onClick={openFreshRegister}
+        >
+          <Image src="/icons/flash-logo-icon.svg" alt="logo" width="50" height="50" />
         </Link>
         <div onClick={() => setOpenSideBar(!openSideBar)} className={styles.hamburger}>
           <span className={`${openSideBar && styles.toggle}`}></span>
@@ -73,18 +75,14 @@ const AppLayout = ({ children, username }: Props) => {
           <li>{`Ways to pay ${username ?? "user"} `}</li>
           <li onClick={closeSideBar}>
             <Link href={cashRegisterLink}>
-              <a>
-                <Image src="/register-black&white.svg" width={"15"} height={"15"} />
-                Cash Register App
-              </a>
+              <Image src="/register-black&white.svg" width={"15"} height={"15"} />
+              Cash Register App
             </Link>
           </li>
           <li onClick={closeSideBar}>
             <Link href={payCodeLink}>
-              <a>
-                <Image src="/paycode-black&white.svg" width={"15"} height={"15"} />
-                Printable Paycode
-              </a>
+              <Image src="/paycode-black&white.svg" width={"15"} height={"15"} />
+              Printable Paycode
             </Link>
           </li>
           <div className={styles.lightning_addr}>
