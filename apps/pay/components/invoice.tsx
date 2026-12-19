@@ -42,7 +42,32 @@ export default function Invoice({
     return <div className="error">{error.message}</div>
   }
 
-  if (loading) {
+  // The API answers a new subscription with the invoice's current status, so
+  // "PENDING" arrives almost at once: keep showing the QR code until the
+  // invoice is paid or has expired.
+  const lnStatus = data?.lnInvoicePaymentStatus
+  if (lnStatus && lnStatus.errors.length > 0) {
+    console.error(lnStatus.errors)
+    return <div className="error">{lnStatus.errors[0].message}</div>
+  }
+
+  if (lnStatus?.status === "PAID") {
+    return (
+      <div>
+        <Lottie
+          options={{ animationData: animationData, loop: false }}
+          height="150"
+          width="150"
+        ></Lottie>
+      </div>
+    )
+  }
+
+  if (lnStatus?.status === "EXPIRED") {
+    return <div className="warning expired-invoice">Invoice Expired...</div>
+  }
+
+  if (loading || lnStatus?.status === "PENDING") {
     return (
       <Card.Body className="qr-code-container">
         <small>Scan using a Lightning-supported wallet</small>
@@ -68,25 +93,6 @@ export default function Invoice({
         <p>Waiting for payment confirmation...</p>
       </Card.Body>
     )
-  }
-
-  if (data) {
-    const { errors, status } = data.lnInvoicePaymentStatus
-    if (errors.length > 0) {
-      console.error(errors)
-      return <div className="error">{errors[0].message}</div>
-    }
-    if (status === "PAID") {
-      return (
-        <div>
-          <Lottie
-            options={{ animationData: animationData, loop: false }}
-            height="150"
-            width="150"
-          ></Lottie>
-        </div>
-      )
-    }
   }
 
   return <div className="error">Something went wrong</div>
