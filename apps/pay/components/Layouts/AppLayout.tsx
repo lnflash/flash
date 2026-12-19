@@ -21,8 +21,14 @@ const AppLayout = ({ children, username }: Props) => {
     ? `${username?.toString().toLowerCase()}@${URL_HOST_DOMAIN}`
     : ""
 
-  const cashRegisterLink = username ? `/${username}` : "#"
-  const payCodeLink = username ? `/${username}/print?memo=${memo}` : "#"
+  // The username comes from the address bar. Encoded, it stays one path
+  // segment: a decoded "/" could otherwise turn "/<username>" into "//host",
+  // which a browser reads as a link to another site.
+  const usernamePath = username ? `/${encodeURIComponent(username.toString())}` : "#"
+  const cashRegisterLink = usernamePath
+  const payCodeLink = username
+    ? `${usernamePath}/print?memo=${encodeURIComponent(String(memo))}`
+    : "#"
 
   const copyToClipboard = () => {
     copy(lightningAddr)
@@ -39,7 +45,7 @@ const AppLayout = ({ children, username }: Props) => {
   return (
     <div className={`${openSideBar && styles.container_bg} ${styles.container}`}>
       <nav className={styles.nav_bar}>
-        <a href={`/${username}`} style={{ cursor: "pointer" }}>
+        <a href={usernamePath} style={{ cursor: "pointer" }}>
           <Image src="/icons/flash-logo-icon.svg" alt="logo" width="50" height="50" />
         </a>
         <div onClick={() => setOpenSideBar(!openSideBar)} className={styles.hamburger}>

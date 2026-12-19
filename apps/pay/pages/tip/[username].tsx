@@ -42,7 +42,14 @@ export default function Receive() {
   const isAmountInvoice = amount !== undefined
 
   const onSetAmountClick = () => {
-    router.push(`/${username}?amount=0&currency=USD`, undefined, { shallow: true })
+    // Encoded so the username stays one path segment (see AppLayout).
+    router.push(
+      `/${encodeURIComponent(String(username))}?amount=0&currency=USD`,
+      undefined,
+      {
+        shallow: true,
+      },
+    )
   }
 
   return (

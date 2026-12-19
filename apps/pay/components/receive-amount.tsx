@@ -135,5 +135,6 @@ function getUpdatedURL(
     qs.set(k, v.toString())
   })
 
-  return `/${username}?${qs.toString()}`
+  // Encoded so the username stays one path segment (see AppLayout).
+  return `/${encodeURIComponent(String(username))}?${qs.toString()}`
 }
