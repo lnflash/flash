@@ -112,7 +112,7 @@ const deriveWsEndpoint = (): string | undefined => {
   return `wss://ws.${endpointUrl.hostname.slice("api.".length)}/graphql`
 }
 
-const apiKey = process.env.SMOKE_API_KEY || ""
+const apiKey = (process.env.SMOKE_API_KEY || "").trim()
 if (apiKey && !apiKey.startsWith("fk_")) {
   throw new Error("SMOKE_API_KEY does not look like a Flash API key (fk_...)")
 }

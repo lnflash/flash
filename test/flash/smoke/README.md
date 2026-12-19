@@ -80,7 +80,7 @@ zero-balance account is best), with the read scopes only:
 
 ```graphql
 mutation {
-  apiKeyCreate(input: { name: "post-deploy smoke (read-only)", scopes: [read_user, read_wallet, read_transactions] }) {
+  apiKeyCreate(input: { name: "post-deploy smoke read-only", scopes: [read_user, read_wallet, read_transactions] }) {
     errors { message }
     apiKey { keyId apiKey scopes }   # apiKey is shown once
   }
