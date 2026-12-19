@@ -46,7 +46,7 @@ For an overview of all relevant repository checkout [awesome-galoy](https://gith
   - External settlement via OnChain or lightning
   - Automatic internal settlement when payer & payee are on the same galoy instance
   - Fees can be applied for sending / receiving for all settlement methods
-  - Support for tipping via [dedicated web-frontend](https://github.com/GaloyMoney/galoy-pay)
+  - Support for tipping via [dedicated web-frontend](apps/pay)
   - Include memo to payment
 - Lightning Network
   - Support for clearnet and TOR
