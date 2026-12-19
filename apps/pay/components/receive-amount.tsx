@@ -34,15 +34,24 @@ export default function ReceiveAmount({
   function toggleCurrency() {
     const newCurrency = currency === "SATS" ? "USD" : "SATS"
     const newAmount =
-      newCurrency === "SATS" ? Math.round(usdToSats(amount)) : satsToUsd(amount)
+      newCurrency === "SATS"
+        ? Math.round(usdToSats(amount))
+        : Math.round(satsToUsd(amount) * 100) / 100
+
+    // No price yet: converting now would put "NaN" in the URL and lose the amount.
+    if (!Number.isFinite(newAmount)) return
 
     router.push(
-      getUpdatedURL(router.query, { currency: newCurrency, amount: newAmount, display }),
+      getUpdatedURL(router.pathname, router.query, {
+        currency: newCurrency,
+        amount: newAmount,
+        display,
+      }),
     )
   }
 
   const handleAmountUpdate = useDebouncedCallback(({ numberValue }) => {
-    router.push(getUpdatedURL(router.query, { amount: numberValue }))
+    router.push(getUpdatedURL(router.pathname, router.query, { amount: numberValue }))
   }, 1000)
 
   const getSatsForInvoice = React.useCallback(() => {
@@ -123,6 +132,7 @@ function parseQueryAmount(query: ParsedUrlQuery) {
 }
 
 function getUpdatedURL(
+  pathname: string,
   query: ParsedUrlQuery,
   update: Record<string, string | number>,
 ): UrlObject {
@@ -136,7 +146,8 @@ function getUpdatedURL(
     qs[k] = v.toString()
   })
 
-  // A route plus parameters, not a string built from the username, so the
-  // username stays one path segment (see AppLayout).
-  return { pathname: "/[username]", query: { ...qs, username: String(username) } }
+  // The page's own route plus parameters, not a string built from the username,
+  // so the username stays one path segment (see AppLayout) and the visitor
+  // stays on the page they are on.
+  return { pathname, query: { ...qs, username: String(username) } }
 }

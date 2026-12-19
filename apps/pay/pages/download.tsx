@@ -3,19 +3,16 @@ import Image from "react-bootstrap/Image"
 import Container from "react-bootstrap/Container"
 import Row from "react-bootstrap/Row"
 import Col from "react-bootstrap/Col"
-import Button from "react-bootstrap/Button"
 
-import { getOS, playStoreLink, appStoreLink, apkLink } from "../lib/download"
+import { getOS, playStoreLink, appStoreLink } from "../lib/download"
 
 function DownloadApp() {
   const os = getOS()
 
   if (os === "android") {
-    window.location.replace("https://play.google.com/store/apps/details?id=com.galoyapp")
+    window.location.replace(playStoreLink)
   } else if (os === "ios") {
-    window.location.replace(
-      "itms-apps://itunes.apple.com/app/bitcoin-beach-wallet/id1531383905",
-    )
+    window.location.replace(appStoreLink)
   }
 
   return (
@@ -36,14 +33,6 @@ function DownloadApp() {
             <Image src="/google-play-badge.png" rounded />
           </a>
         </Col>
-        <Col>
-          <div style={{ width: 200 }}>
-            <Button href={apkLink} block variant="outline-dark">
-              Download APK
-              <br /> for Android
-            </Button>
-          </div>
-        </Col>
       </Row>
       <Row>
         <Col>
@@ -51,9 +40,6 @@ function DownloadApp() {
         </Col>
         <Col>
           <QRCode value={playStoreLink} size={200} />
-        </Col>
-        <Col>
-          <QRCode value={apkLink} size={200} />
         </Col>
       </Row>
     </Container>

@@ -25,6 +25,7 @@ export const getOS = () => {
   return undefined
 }
 
-export const playStoreLink = "https://play.google.com/store/apps/details?id=com.galoyapp"
-export const appStoreLink = "https://apps.apple.com/app/bitcoin-beach-wallet/id1531383905"
-export const apkLink = "https://storage.googleapis.com/bitcoin-beach-wallet/latest.apk"
+// The Flash app's store pages (same links as flash-mobile's app/config/appinfo.ts).
+export const playStoreLink = "https://play.google.com/store/apps/details?id=com.lnflash"
+export const appStoreLink =
+  "https://apps.apple.com/jm/app/flash-send-spend-and-save/id6451129095"
