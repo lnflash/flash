@@ -20,7 +20,12 @@ describeDeployed("API contract with the client apps", () => {
     live = await fetchLiveSchema()
   })
 
-  const check = async (label: string, sources: string[], minimumOperations: number) => {
+  const check = async (
+    label: string,
+    sources: string[],
+    minimumOperations: number,
+    blocking = true,
+  ) => {
     const operations = await loadClientOperations(sources)
     const { violations, ignored } = contractViolations(
       live,
@@ -36,7 +41,13 @@ describeDeployed("API contract with the client apps", () => {
     )
     // Guards against a source that parsed to (almost) nothing.
     expect(operations.operationNames.length).toBeGreaterThanOrEqual(minimumOperations)
-    expect(violations).toEqual([])
+    if (violations.length && !blocking) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `WARNING ${label}: unreleased app code is ahead of this target (not failing the run):\n  ${violations.join("\n  ")}`,
+      )
+    }
+    expect(blocking ? violations : []).toEqual([])
   }
 
   it.each(SMOKE.mobileOperations)(
@@ -53,6 +64,11 @@ describeDeployed("API contract with the client apps", () => {
       )
       return check("mobile (store build)", [released], 50)
     },
+  )
+
+  it.each(SMOKE.mobileOperationsNext)(
+    "API-CONTRACT-01b: unreleased mobile operations against the target, advisory (%s)",
+    (source) => check("mobile (unreleased)", [source], 50, SMOKE.contractStrict),
   )
 
   it("API-CONTRACT-02: every POS operation is valid against the target", () =>

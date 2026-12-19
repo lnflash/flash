@@ -49,11 +49,17 @@ What a deployed run checks, beyond the read-only parts of the UAT phases:
 | ID | Spec | What it proves |
 |----|------|----------------|
 | API-SCHEMA-01..03 | `08-schema` | The public route serves introspection, and nothing in this checkout's `src/graphql/public/schema.graphql` is missing from it. The public route is the Apollo router, which serves the supergraph file shipped in the chart, so this catches an API release deployed with a stale supergraph. Extra items on the target are logged (`SMOKE_SCHEMA_STRICT=true` fails on them). |
-| API-CONTRACT-01 | `09-client-contract` | Every operation in the mobile app's `generated.gql` validates against the live schema, for the store build the target advertises in `mobileVersions` and for flash-mobile `main`. Static validation, so mutations are covered without being executed. |
+| API-CONTRACT-01 | `09-client-contract` | Every operation in the mobile app's `generated.gql` validates against the live schema, for the store build the target advertises in `mobileVersions`. Static validation, so mutations are covered without being executed. |
+| API-CONTRACT-01b | `09-client-contract` | Same for flash-mobile `main` (unreleased code), as a printed warning only: a merge in the app repo must not turn a healthy backend deploy red. `SMOKE_CONTRACT_STRICT=true` makes it fail. |
 | API-CONTRACT-02 | `09-client-contract` | Same for the POS operations (flash-pos `main`). |
 | API-READ-01..11 | `10-readonly-probes` | The queries the apps boot from return sane data: `globals` (including a real lightning address domain), `mobileVersions` (minimum not above current), `currencyList`, `realtimePrice` in USD and JMD (positive and less than an hour old), `btcPriceList`, `businessMapMarkers`, `usernameAvailable`, recipient lookup, anonymous `me` refused, `cashWalletCutover`. |
 | API-READ-12 | `10-readonly-probes` | The websocket host delivers a `realtimePrice` subscription update. |
 | API-READ-20/21 | `10-readonly-probes` | With an account: home screen data with balances, and the upgrade, card top-up, cashout rate, referrals, bridge and bank queries answer without a server fault. |
+
+The feature-flag spec (`07-flags-bridge`) asserts `topupEnabled` is `false`
+against the local stack (the launch baseline; `SMOKE_EXPECT_FLAGS_OFF=false`
+for a flags-on stack). Against a deployed environment it only asserts a
+boolean, since each environment sets its own flags.
 
 Every request has a 20 second timeout (`SMOKE_REQUEST_TIMEOUT_MS`), so a
 resolver that hangs fails the run instead of stalling it.

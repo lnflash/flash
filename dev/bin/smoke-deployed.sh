@@ -34,7 +34,14 @@ esac
 
 cd "$(dirname "$0")/../.."
 
-export SMOKE_ENDPOINT="${SMOKE_ENDPOINT:-$ENDPOINT}"
+# The argument decides the target. An endpoint left exported in the shell must
+# never redirect a "prod" run to another environment (or the reverse), so the
+# only way around the table above is the deliberately named override.
+if [ -n "${SMOKE_ENDPOINT_OVERRIDE:-}" ]; then
+  echo "smoke: WARNING endpoint overridden, this run does NOT check $ENV_NAME: $SMOKE_ENDPOINT_OVERRIDE" >&2
+  ENDPOINT="$SMOKE_ENDPOINT_OVERRIDE"
+fi
+export SMOKE_ENDPOINT="$ENDPOINT"
 # Deployed environments run a real IBEX backend, so balances resolve.
 export SMOKE_BACKEND_FULL="${SMOKE_BACKEND_FULL:-true}"
 

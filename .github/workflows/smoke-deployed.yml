@@ -39,10 +39,19 @@ jobs:
       - run: yarn install --frozen-lockfile --ignore-scripts
       # The account secrets are optional. Without them the signed-in probes
       # are reported as skipped and everything else still runs.
-      - name: Run read-only smoke suite
+      # One step per environment so an account can never cross over: a prod
+      # run only ever sees the prod secrets, and the other way round.
+      - name: Run read-only smoke suite (test)
+        if: inputs.environment == 'test'
         env:
-          SMOKE_ENV: ${{ inputs.environment }}
           SMOKE_READ_ONLY: "true"
-          SMOKE_PHONE_A: ${{ inputs.environment == 'prod' && secrets.SMOKE_PROD_PHONE || secrets.SMOKE_TEST_PHONE }}
-          SMOKE_CODE: ${{ inputs.environment == 'prod' && secrets.SMOKE_PROD_CODE || secrets.SMOKE_TEST_CODE }}
-        run: ./dev/bin/smoke-deployed.sh "$SMOKE_ENV"
+          SMOKE_PHONE_A: ${{ secrets.SMOKE_TEST_PHONE }}
+          SMOKE_CODE: ${{ secrets.SMOKE_TEST_CODE }}
+        run: ./dev/bin/smoke-deployed.sh test
+      - name: Run read-only smoke suite (prod)
+        if: inputs.environment == 'prod'
+        env:
+          SMOKE_READ_ONLY: "true"
+          SMOKE_PHONE_A: ${{ secrets.SMOKE_PROD_PHONE }}
+          SMOKE_CODE: ${{ secrets.SMOKE_PROD_CODE }}
+        run: ./dev/bin/smoke-deployed.sh prod

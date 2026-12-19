@@ -12,7 +12,9 @@
 //                         turned off for a production host. Set to "false" to
 //                         run the mutating specs against TEST.
 //   SMOKE_EXPECT_FLAGS_OFF assert bridge/topup/cashout are disabled (launch
-//                         baseline). Set to "false" for a flags-on environment.
+//                         baseline). Default on for the local stack only: a
+//                         deployed environment sets its own flags, so there
+//                         the flag is just checked to resolve to a boolean.
 //   SMOKE_ALLOW_PAYMENTS  run money-movement specs (intraledger sends). Always
 //                         off in read-only mode.
 //   SMOKE_DOCKER_HELPERS  allow docker-exec funding via the quickstart
@@ -33,11 +35,17 @@
 //                          src/graphql/public/schema.graphql)
 //   SMOKE_SCHEMA_STRICT    also fail when the target serves MORE than the
 //                          expected schema (default: additions are only logged)
-//   SMOKE_MOBILE_OPERATIONS comma-separated mobile operation documents to
-//                          check: file paths, https URLs, or the word
-//                          "released" for the store build the target itself
-//                          advertises in mobileVersions (default: released,
-//                          then lnflash/flash-mobile main)
+//   SMOKE_MOBILE_OPERATIONS comma-separated mobile operation documents that
+//                          MUST be valid against the target: file paths,
+//                          https URLs, or the word "released" for the store
+//                          build the target itself advertises in
+//                          mobileVersions (default: released)
+//   SMOKE_MOBILE_OPERATIONS_NEXT same, for unreleased app code (default:
+//                          lnflash/flash-mobile main). Violations here are
+//                          printed as a warning and do not fail the run,
+//                          because a merge in the app repo must not turn a
+//                          healthy backend deploy red. SMOKE_CONTRACT_STRICT=
+//                          true makes them fail.
 //   SMOKE_CONTRACT_IGNORE  comma-separated substrings; a contract violation
 //                          containing one is logged instead of failing. For
 //                          operations an app ships ahead of the backend and
@@ -62,7 +70,16 @@ const list = (v: string | undefined, dflt: string[]): string[] =>
 
 // Hosts where a write is never acceptable, whatever the environment says.
 const PRODUCTION_HOSTS = ["api.flashapp.me"]
-const LOCAL_HOSTS = ["localhost", "127.0.0.1", "::1", "[::1]", "host.docker.internal"]
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]
+
+// A developer stack is reached by loopback, by a private address, or by a
+// bare compose/docker name; a deployed environment always has a public FQDN.
+const isLocalHost = (hostname: string): boolean =>
+  LOCAL_HOSTS.includes(hostname) ||
+  !hostname.includes(".") ||
+  hostname.endsWith(".internal") ||
+  hostname.endsWith(".local") ||
+  /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(hostname)
 
 // Unique-per-run suffix so username registration never collides across runs
 // against a persistent environment. Pinned in globalSetup so every spec file
@@ -71,7 +88,7 @@ const runId = process.env.SMOKE_RUN_ID || "local"
 
 const endpoint = process.env.SMOKE_ENDPOINT || "http://localhost:4002/graphql"
 const endpointUrl = new URL(endpoint)
-const isLocal = LOCAL_HOSTS.includes(endpointUrl.hostname)
+const isLocal = isLocalHost(endpointUrl.hostname)
 const isProduction = PRODUCTION_HOSTS.includes(endpointUrl.hostname)
 
 const readOnly = bool(process.env.SMOKE_READ_ONLY, !isLocal)
@@ -113,7 +130,7 @@ export const SMOKE = {
   // account specs skip and only the unauthenticated surface is checked.
   hasAccountA: Boolean(phoneA && code),
   hasAccountB: Boolean(phoneB && code),
-  expectFlagsOff: bool(process.env.SMOKE_EXPECT_FLAGS_OFF, true),
+  expectFlagsOff: bool(process.env.SMOKE_EXPECT_FLAGS_OFF, isLocal),
   allowPayments: bool(process.env.SMOKE_ALLOW_PAYMENTS, true) && !readOnly,
   dockerHelpers: bool(process.env.SMOKE_DOCKER_HELPERS, false) && !readOnly,
   backendFull: bool(process.env.SMOKE_BACKEND_FULL, false),
@@ -125,10 +142,11 @@ export const SMOKE = {
   expectedSchema:
     process.env.SMOKE_EXPECTED_SCHEMA || "src/graphql/public/schema.graphql",
   schemaStrict: bool(process.env.SMOKE_SCHEMA_STRICT, false),
-  mobileOperations: list(process.env.SMOKE_MOBILE_OPERATIONS, [
-    "released",
+  mobileOperations: list(process.env.SMOKE_MOBILE_OPERATIONS, ["released"]),
+  mobileOperationsNext: list(process.env.SMOKE_MOBILE_OPERATIONS_NEXT, [
     `${RAW}/flash-mobile/main/app/graphql/generated.gql`,
   ]),
+  contractStrict: bool(process.env.SMOKE_CONTRACT_STRICT, false),
   contractIgnore: list(process.env.SMOKE_CONTRACT_IGNORE, CONTRACT_IGNORE),
   posOperations: list(process.env.SMOKE_POS_OPERATIONS, [
     `${RAW}/flash-pos/main/src/graphql/queries.ts`,

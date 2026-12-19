@@ -17,10 +17,18 @@ const SERVER_FAULT_CODES = [
   "GRAPHQL_VALIDATION_FAILED",
   "GRAPHQL_PARSE_FAILED",
 ]
+// Several resolvers throw a mapped { message, code } object rather than an
+// Error. graphql-js reports that as `Unexpected error value: { ..., code:
+// "X" }` and Apollo stamps it INTERNAL_SERVER_ERROR, so the business code has
+// to be read back out of the message before judging the error.
+const effectiveCode = (e: GqlError): string => {
+  const wrapped = e.message.match(/^Unexpected error value: .*\bcode: "?([A-Z_]+)/s)
+  return wrapped?.[1] ?? e.extensions?.code ?? e.code ?? ""
+}
 const serverFaults = (errors: GqlError[] | undefined): GqlError[] =>
   (errors ?? []).filter(
     (e) =>
-      SERVER_FAULT_CODES.includes(e.extensions?.code ?? e.code ?? "") ||
+      SERVER_FAULT_CODES.includes(effectiveCode(e)) ||
       e.message.startsWith("Error processing GraphQL request"),
   )
 
