@@ -135,7 +135,7 @@
     "uuid-by-string": "^4.0.0",
     "ws": "^8.23.2",
     "yargs": "^17.7.2",
-    "zod": "^3.22.2"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@apollo/client": "3.8.3",
