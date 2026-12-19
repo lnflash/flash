@@ -327,6 +327,31 @@ export type AllowedCountryDoc = {
 // ERPNext should reach this.
 const FYGARO_SETTINGS_TIMEOUT_MS = 10_000
 
+// Wall-clock limit on ERPNext reads. Without one a read waits as long as
+// ERPNext's own proxy does (two minutes when its web server is stuck, as on
+// TEST on 2026-12-19), and every caller waits with it. Reads only: a write
+// that times out may still have been applied, so writes keep their own
+// handling.
+const ERP_READ_TIMEOUT_MS = 30_000
+
+class ErpNextReadTimeoutError extends Error {
+  constructor() {
+    super(`ERPNext read timed out after ${ERP_READ_TIMEOUT_MS}ms`)
+    this.name = "ErpNextReadTimeoutError"
+  }
+}
+
+const withReadDeadline = <T>(read: Promise<T>): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ErpNextReadTimeoutError()), ERP_READ_TIMEOUT_MS)
+  })
+  const settled = Promise.resolve(read)
+  // The losing read is left to settle by itself; swallow its late rejection.
+  settled.catch(() => undefined)
+  return Promise.race([settled, deadline]).finally(() => clearTimeout(timer))
+}
+
 export class ErpNext {
   url: string
   headers: Record<string, string>
@@ -458,15 +483,14 @@ export class ErpNext {
     filters: AccountUpgradeRequestFilters,
   ): Promise<string[] | UpgradeRequestQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/${AccountUpgradeRequest.doctype}`,
-        {
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/${AccountUpgradeRequest.doctype}`, {
           params: {
             filters: toJson(filters),
             order_by: "creation desc",
           },
           headers: this.headers,
-        },
+        }),
       )
 
       return resp.data?.data.map((r: { name: string }) => r.name)
@@ -488,9 +512,10 @@ export class ErpNext {
     id: string,
   ): Promise<AccountUpgradeRequest | UpgradeRequestQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/Account Upgrade Request/${id}`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/Account Upgrade Request/${id}`, {
+          headers: this.headers,
+        }),
       )
 
       const request = resp.data?.data
@@ -515,9 +540,10 @@ export class ErpNext {
     id: string,
   ): Promise<UpgradeRequestDecision | UpgradeRequestQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/Account Upgrade Request/${id}`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/Account Upgrade Request/${id}`, {
+          headers: this.headers,
+        }),
       )
 
       const request = resp.data?.data
@@ -591,15 +617,17 @@ export class ErpNext {
     pageLength?: number
   } = {}): Promise<string[] | IdVerificationQueryError> {
     try {
-      const resp = await axios.get(`${this.url}/api/resource/${IdVerification.doctype}`, {
-        params: {
-          fields: JSON.stringify(["name"]),
-          order_by: "creation asc",
-          limit_start: limitStart,
-          limit_page_length: pageLength,
-        },
-        headers: this.headers,
-      })
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/${IdVerification.doctype}`, {
+          params: {
+            fields: JSON.stringify(["name"]),
+            order_by: "creation asc",
+            limit_start: limitStart,
+            limit_page_length: pageLength,
+          },
+          headers: this.headers,
+        }),
+      )
       const rows: { name: string }[] = resp.data?.data ?? []
       return rows.map((r) => r.name)
     } catch (err) {
@@ -620,9 +648,10 @@ export class ErpNext {
     id: string,
   ): Promise<IdVerification | IdVerificationQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/${IdVerification.doctype}/${id}`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/${IdVerification.doctype}/${id}`, {
+          headers: this.headers,
+        }),
       )
       const doc: ErpNextIdVerificationDoc | undefined = resp.data?.data
       if (!doc) return new IdVerificationQueryError("No data in detail response")
@@ -679,12 +708,14 @@ export class ErpNext {
     try {
       const filters = JSON.stringify([["upgrade_request", "=", upgradeRequestName]])
       const fields = JSON.stringify(["name", "status", "decision_reason", "reviewed_at"])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(IdVerification.doctype)}`,
-        {
-          params: { filters, fields, order_by: "modified desc", limit_page_length: 1 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(IdVerification.doctype)}`,
+          {
+            params: { filters, fields, order_by: "modified desc", limit_page_length: 1 },
+            headers: this.headers,
+          },
+        ),
       )
       const rows: IdVerificationSummary[] = resp.data?.data ?? []
       if (!rows.length) return null
@@ -716,9 +747,11 @@ export class ErpNext {
     code: string,
   ): Promise<DecisionReasonDoc | null | DecisionReasonQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent("Decision Reason")}/${encodeURIComponent(code)}`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent("Decision Reason")}/${encodeURIComponent(code)}`,
+          { headers: this.headers },
+        ),
       )
       const doc = resp.data?.data
       if (!doc) return new DecisionReasonQueryError("No data in detail response")
@@ -798,9 +831,11 @@ export class ErpNext {
       const fields = `["name","account_name","bank","bank_account_no","branch_code","account_type","currency","is_default"]`
       // limit_page_length=0: Frappe pages at 20 by default, and every ownership
       // check reads through here — an account past row 20 would be invisible.
-      const resp = await axios.get(
-        `${this.url}/api/resource/Bank%20Account?filters=${filters}&fields=${fields}&limit_page_length=0`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/Bank%20Account?filters=${filters}&fields=${fields}&limit_page_length=0`,
+          { headers: this.headers },
+        ),
       )
       return resp.data?.data ?? []
     } catch (err) {
@@ -1040,9 +1075,11 @@ export class ErpNext {
       // the live rate (ERPNext serves the most recent rate <= posting date).
       const filters = `[["from_currency","=","USD"],["to_currency","=","JMD"],["for_buying","=",1]]`
       const fields = `["exchange_rate","date"]`
-      const resp = await axios.get(
-        `${this.url}/api/resource/Currency%20Exchange?filters=${filters}&fields=${fields}&order_by=date%20desc&limit_page_length=1`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/Currency%20Exchange?filters=${filters}&fields=${fields}&order_by=date%20desc&limit_page_length=1`,
+          { headers: this.headers },
+        ),
       )
 
       const rate = resp.data?.data?.[0]?.exchange_rate
@@ -1108,17 +1145,19 @@ export class ErpNext {
         "last_seen_at",
         "raw_payload_json",
       ])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: {
-            filters,
-            fields,
-            order_by: "last_seen_at desc",
-            limit_page_length: 50,
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: {
+              filters,
+              fields,
+              order_by: "last_seen_at desc",
+              limit_page_length: 50,
+            },
+            headers: this.headers,
           },
-          headers: this.headers,
-        },
+        ),
       )
       const rows = resp.data?.data
       if (!Array.isArray(rows)) {
@@ -1195,12 +1234,11 @@ export class ErpNext {
         "active",
       ])
       const filters = JSON.stringify([["active", "=", 1]])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent("Fee Discount")}`,
-        {
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/${encodeURIComponent("Fee Discount")}`, {
           params: { filters, fields, limit_page_length: 0 },
           headers: this.headers,
-        },
+        }),
       )
       const data = resp.data?.data
       if (!Array.isArray(data))
@@ -1223,9 +1261,11 @@ export class ErpNext {
   // payout", so this must return the error rather than a default.
   async getReferralSettings(): Promise<ReferralSettingsDoc | ReferralSettingsQueryError> {
     try {
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent("Referral Settings")}/${encodeURIComponent("Referral Settings")}`,
-        { headers: this.headers },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent("Referral Settings")}/${encodeURIComponent("Referral Settings")}`,
+          { headers: this.headers },
+        ),
       )
       const data = resp.data?.data
       if (!data)
@@ -1257,12 +1297,14 @@ export class ErpNext {
       // so a disabled row is dropped even if this filter is ever lost.
       const fields = JSON.stringify(["account_id", "enabled"])
       const filters = JSON.stringify([["enabled", "=", 1]])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent("Referral Payout Allowlist")}`,
-        {
-          params: { filters, fields, limit_page_length: 0 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent("Referral Payout Allowlist")}`,
+          {
+            params: { filters, fields, limit_page_length: 0 },
+            headers: this.headers,
+          },
+        ),
       )
       const data = resp.data?.data
       if (!Array.isArray(data))
@@ -1294,12 +1336,11 @@ export class ErpNext {
     try {
       const fields = JSON.stringify(["alpha2_code", "country_name", "flash_allowed"])
       const filters = JSON.stringify([["flash_allowed", "=", 1]])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent("Allowed Country")}`,
-        {
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/${encodeURIComponent("Allowed Country")}`, {
           params: { filters, fields, limit_page_length: 1000 },
           headers: this.headers,
-        },
+        }),
       )
       const data = resp.data?.data
       if (!Array.isArray(data))
@@ -1389,12 +1430,14 @@ export class ErpNext {
         "status",
         "last_seen_at",
       ])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: { filters, fields, limit_page_length: 0 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: { filters, fields, limit_page_length: 0 },
+            headers: this.headers,
+          },
+        ),
       )
       const rows = resp.data?.data
       if (!Array.isArray(rows)) {
@@ -1504,10 +1547,12 @@ export class ErpNext {
 
   async listBanks(): Promise<Bank[] | BanksQueryError> {
     try {
-      const resp = await axios.get(`${this.url}/api/resource/Bank`, {
-        params: { limit_page_length: 0 },
-        headers: this.headers,
-      })
+      const resp = await withReadDeadline(
+        axios.get(`${this.url}/api/resource/Bank`, {
+          params: { limit_page_length: 0 },
+          headers: this.headers,
+        }),
+      )
 
       const data = resp.data?.data
       if (!data) return new BanksQueryError("No data in response")
@@ -1568,12 +1613,14 @@ export class ErpNext {
         "account_number",
         "support_note",
       ])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BankAccountUpdateRequest.doctype)}`,
-        {
-          params: { filters, fields, order_by: "creation desc" },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BankAccountUpdateRequest.doctype)}`,
+          {
+            params: { filters, fields, order_by: "creation desc" },
+            headers: this.headers,
+          },
+        ),
       )
       const rows: ErpNextBankAccountUpdateRequestData[] = resp.data?.data ?? []
       return rows.map((r) => BankAccountUpdateRequest.fromErpnext(r))
@@ -1611,12 +1658,14 @@ export class ErpNext {
         "account_number",
         "support_note",
       ])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BankAccountUpdateRequest.doctype)}`,
-        {
-          params: { filters, fields, order_by: "creation desc", limit_page_length: 1 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BankAccountUpdateRequest.doctype)}`,
+          {
+            params: { filters, fields, order_by: "creation desc", limit_page_length: 1 },
+            headers: this.headers,
+          },
+        ),
       )
       const rows: ErpNextBankAccountUpdateRequestData[] = resp.data?.data ?? []
       return rows.length ? BankAccountUpdateRequest.fromErpnext(rows[0]) : undefined
@@ -1721,12 +1770,14 @@ export class ErpNext {
         [BridgeTransferRequest.doctype, "request_id", "not like", "ibex:%"],
       ])
       const fields = JSON.stringify(["name", "status", "source_systems_seen"])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: { filters, fields, limit_page_length: 1 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: { filters, fields, limit_page_length: 1 },
+            headers: this.headers,
+          },
+        ),
       )
 
       const doc: BridgeTransferRequestDoc | undefined = resp.data?.data?.[0]
@@ -1938,12 +1989,14 @@ export class ErpNext {
         ],
       ])
       const fields = JSON.stringify(["request_id", "final_amount"])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: { filters, fields, limit_page_length: 0 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: { filters, fields, limit_page_length: 0 },
+            headers: this.headers,
+          },
+        ),
       )
       const rows = resp.data?.data
       if (!Array.isArray(rows)) {
@@ -2056,21 +2109,23 @@ export class ErpNext {
               "last_seen_at",
             ],
       )
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: {
-            filters,
-            fields,
-            order_by: "last_seen_at asc",
-            // Over-fetch: the failure_reason / email-attribution exclusions
-            // below are JS-side (a Frappe "is not set" filter inverts around
-            // NULL), so a SQL limit could return only refused rows and starve
-            // the ones that need crediting.
-            limit_page_length: 0,
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: {
+              filters,
+              fields,
+              order_by: "last_seen_at asc",
+              // Over-fetch: the failure_reason / email-attribution exclusions
+              // below are JS-side (a Frappe "is not set" filter inverts around
+              // NULL), so a SQL limit could return only refused rows and starve
+              // the ones that need crediting.
+              limit_page_length: 0,
+            },
+            headers: this.headers,
           },
-          headers: this.headers,
-        },
+        ),
       )
       const rows = resp.data?.data
       if (!Array.isArray(rows)) {
@@ -2161,12 +2216,14 @@ export class ErpNext {
         "final_amount",
         "failure_reason",
       ])
-      const resp = await axios.get(
-        `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
-        {
-          params: { filters, fields, limit_page_length: 1 },
-          headers: this.headers,
-        },
+      const resp = await withReadDeadline(
+        axios.get(
+          `${this.url}/api/resource/${encodeURIComponent(BridgeTransferRequest.doctype)}`,
+          {
+            params: { filters, fields, limit_page_length: 1 },
+            headers: this.headers,
+          },
+        ),
       )
 
       const doc = resp.data?.data?.[0]
