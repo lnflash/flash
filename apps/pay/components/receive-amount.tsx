@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react"
 import { useDebouncedCallback } from "use-debounce"
 import { useRouter } from "next/router"
 import { ParsedUrlQuery } from "querystring"
+import { UrlObject } from "url"
 
 import FormattedInput from "./formatted-input"
 import useSatPrice from "../lib/use-sat-price"
@@ -124,17 +125,18 @@ function parseQueryAmount(query: ParsedUrlQuery) {
 function getUpdatedURL(
   query: ParsedUrlQuery,
   update: Record<string, string | number>,
-): string {
+): UrlObject {
   const { username, ...params } = query
 
   const newEntries = Object.entries(params)
   const stringEntries = (newEntries || []).map(([k, v]) => [k, v?.toString()])
-  const qs = new URLSearchParams(Object.fromEntries(stringEntries))
+  const qs: Record<string, string> = Object.fromEntries(stringEntries)
 
   Object.entries(update).forEach(([k, v]) => {
-    qs.set(k, v.toString())
+    qs[k] = v.toString()
   })
 
-  // Encoded so the username stays one path segment (see AppLayout).
-  return `/${encodeURIComponent(String(username))}?${qs.toString()}`
+  // A route plus parameters, not a string built from the username, so the
+  // username stays one path segment (see AppLayout).
+  return { pathname: "/[username]", query: { ...qs, username: String(username) } }
 }

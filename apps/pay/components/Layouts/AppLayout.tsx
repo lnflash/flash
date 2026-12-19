@@ -14,21 +14,35 @@ type Props = {
 }
 
 const AppLayout = ({ children, username }: Props) => {
-  const { memo } = useRouter().query
+  const router = useRouter()
+  const { memo } = router.query
   const [openSideBar, setOpenSideBar] = React.useState<boolean>(false)
   const [copied, setCopied] = React.useState<boolean>(false)
   const lightningAddr = username
     ? `${username?.toString().toLowerCase()}@${URL_HOST_DOMAIN}`
     : ""
 
-  // The username comes from the address bar. Encoded, it stays one path
-  // segment: a decoded "/" could otherwise turn "/<username>" into "//host",
-  // which a browser reads as a link to another site.
-  const usernamePath = username ? `/${encodeURIComponent(username.toString())}` : "#"
-  const cashRegisterLink = usernamePath
-  const payCodeLink = username
-    ? `${usernamePath}/print?memo=${encodeURIComponent(String(memo))}`
+  // The username comes from the address bar. Links are given to Next.js as
+  // a route plus parameters, never as a string built from the username: Next
+  // encodes the parameter, so it stays one path segment. As a string, a
+  // decoded "/" turned "/<username>" into "//host", which a browser reads as
+  // a link to another site.
+  const name = username?.toString()
+  const cashRegisterLink = name
+    ? { pathname: "/[username]", query: { username: name } }
     : "#"
+  const payCodeLink = name
+    ? { pathname: "/[username]/print", query: { username: name, memo: String(memo) } }
+    : "#"
+
+  // The logo has always been a plain link that loads the register afresh,
+  // which resets the amount being entered. Keep that: go there, then reload.
+  const openFreshRegister = (event: React.MouseEvent) => {
+    if (!name || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
+      return
+    event.preventDefault()
+    router.push(cashRegisterLink).then(() => window.location.reload())
+  }
 
   const copyToClipboard = () => {
     copy(lightningAddr)
@@ -45,9 +59,11 @@ const AppLayout = ({ children, username }: Props) => {
   return (
     <div className={`${openSideBar && styles.container_bg} ${styles.container}`}>
       <nav className={styles.nav_bar}>
-        <a href={usernamePath} style={{ cursor: "pointer" }}>
-          <Image src="/icons/flash-logo-icon.svg" alt="logo" width="50" height="50" />
-        </a>
+        <Link href={cashRegisterLink}>
+          <a style={{ cursor: "pointer" }} onClick={openFreshRegister}>
+            <Image src="/icons/flash-logo-icon.svg" alt="logo" width="50" height="50" />
+          </a>
+        </Link>
         <div onClick={() => setOpenSideBar(!openSideBar)} className={styles.hamburger}>
           <span className={`${openSideBar && styles.toggle}`}></span>
           <span className={`${openSideBar && styles.toggle}`}></span>
