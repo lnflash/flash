@@ -347,33 +347,52 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The charts repo merges bot pull requests on its own. If the previous
+      # one merged between the checkout above and the push below, the new
+      # branch would be built on a stale main and conflict (charts#356). So
+      # close the previous one first, then rebuild the change on a fresh main.
       - name: Push bot branch and open pull request
         if: env.LIVE == 'true' && steps.bump.outputs.changed == 'true'
         working-directory: charts
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || secrets.CHARTS_PAT }}
-          REF: ${{ steps.bump.outputs.ref }}
-          CHART_VERSION: ${{ steps.bump.outputs.chart_version }}
-          BREAKING: ${{ steps.bump.outputs.breaking }}
+          FLASH_DIR: ../flash
+          CHARTS_DIR: .
+          OUT_DIR: ../bump-out
+          APP_VERSION: ${{ needs.release.outputs.version }}
           APP_DIGEST: ${{ needs.build.outputs.app }}
+          MIGRATE_DIGEST: ${{ needs.build.outputs.migrate }}
+          WEBSOCKET_DIGEST: ${{ needs.build.outputs.websocket }}
         run: |
           gh auth setup-git
           git config user.email "bot@flash.io"
           git config user.name "CI Bot"
-          git checkout -B "$BOT_BRANCH"
+
+          gh pr close "$BOT_BRANCH" --repo "$CHARTS_REPO" || true
+
+          git fetch origin "$CHARTS_BRANCH"
+          git checkout --force -B "$BOT_BRANCH" FETCH_HEAD
+          git clean -fd
+          ../flash/ci/gha/bump-chart.sh
+          if [[ "$(cat ../bump-out/changed)" != "true" ]]; then
+            echo "The chart already points at this commit; nothing to open."
+            exit 0
+          fi
+          ref="$(cat ../bump-out/ref)"
+          chart_version="$(cat ../bump-out/chart_version)"
+
           git add -A
-          git commit -m "chore(deps): bump flash image to '${APP_DIGEST}' (chart ${CHART_VERSION})"
+          git commit -m "chore(deps): bump flash image to '${APP_DIGEST}' (chart ${chart_version})"
           git push --force origin "$BOT_BRANCH"
 
           labels=(--label flashbot --label flash)
-          if [[ "$BREAKING" == "true" ]]; then
+          if [[ "$(cat ../bump-out/breaking)" == "true" ]]; then
             labels+=(--label breaking)
           fi
 
-          gh pr close "$BOT_BRANCH" --repo "$CHARTS_REPO" || true
           gh pr create \
             --repo "$CHARTS_REPO" \
-            --title "chore(deps): bump-flash-image-${REF}" \
+            --title "chore(deps): bump-flash-image-${ref}" \
             --body-file ../bump-out/body.md \
             --base "$CHARTS_BRANCH" \
             --head "$BOT_BRANCH" \
