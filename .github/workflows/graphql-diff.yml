@@ -2,12 +2,22 @@ name: CI
 
 on: [push]
 
+# The repository's default workflow token is read-only. GraphQL Inspector
+# reports its result by creating a check run, so this job needs checks: write
+# and nothing else beyond reading the code.
+permissions:
+  contents: read
+  checks: write
+
 jobs:
   test:
     name: Check Schema
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
-      - uses: kamilkisiela/graphql-inspector@master
+      # Pinned to a commit because this third-party action receives a token
+      # that can write check runs. This is the commit `master` pointed at on
+      # 2026-12-19.
+      - uses: kamilkisiela/graphql-inspector@2890a60ada5d80eb82e39caba56e81cb8f61f5a1
         with:
           schema: "main:src/graphql/public/schema.graphql"
