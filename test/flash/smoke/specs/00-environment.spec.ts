@@ -16,7 +16,10 @@ describe("SETUP: environment", () => {
     // Surface where we're pointed so CI logs are self-describing.
     // eslint-disable-next-line no-console
     console.log(
-      `smoke target: ${SMOKE.endpoint} network=${data.globals.network} flagsOff=${SMOKE.expectFlagsOff}`,
+      `smoke target: ${SMOKE.endpoint} network=${data.globals.network} ` +
+        `mode=${SMOKE.isLocal ? "local" : "deployed"} readOnly=${SMOKE.readOnly} ` +
+        `account=${SMOKE.hasAccountA ? "configured" : "none (signed-in specs skip)"} ` +
+        `deployedChecks=${SMOKE.deployedChecks} flagsOff=${SMOKE.expectFlagsOff}`,
     )
   })
 })

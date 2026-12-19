@@ -1,6 +1,6 @@
 const mockGetFygaroSettings = jest.fn()
 jest.mock("@services/fygaro/webhook-server/fygaro-settings", () => ({
-  getFygaroSettings: (...a: unknown[]) => mockGetFygaroSettings(...a),
+  getFygaroSettingsForDisplay: (...a: unknown[]) => mockGetFygaroSettings(...a),
 }))
 
 import GlobalsQuery from "@graphql/public/root/query/globals"
@@ -61,6 +61,14 @@ describe("globals query — fygaroTopup", () => {
     const result = await resolveGlobals()
 
     expect(result.fygaroTopup).toBeNull()
+  })
+
+  it("asks for the settings with a bounded wait", async () => {
+    mockGetFygaroSettings.mockResolvedValue(undefined)
+
+    await resolveGlobals()
+
+    expect(mockGetFygaroSettings).toHaveBeenCalledWith(1_500)
   })
 
   it("maps each field from its exact settings source (no swaps)", async () => {

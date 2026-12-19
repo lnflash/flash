@@ -13,12 +13,14 @@ import {
 
 import { getSupportedCountries } from "@app/authentication/get-supported-countries"
 
-import { getFygaroSettings } from "@services/fygaro/webhook-server/fygaro-settings"
+import { getFygaroSettingsForDisplay } from "@services/fygaro/webhook-server/fygaro-settings"
 
 import { GT } from "@graphql/index"
 import Globals from "@graphql/public/types/object/globals"
 
 const feesConfig = getFeesConfig()
+
+const FYGARO_SETTINGS_WAIT_MS = 1_500
 
 const GlobalsQuery = GT.Field({
   type: Globals,
@@ -28,7 +30,9 @@ const GlobalsQuery = GT.Field({
 
     // Fee params for the card-topup "you'll receive $X" preview. Sourced from
     // the cached Fygaro Settings; null when unavailable so the app degrades.
-    const fygaroSettings = await getFygaroSettings()
+    // Bounded wait: `globals` is the app's startup query, so a slow ERPNext
+    // costs it at most a slightly stale fee preview, never the whole response.
+    const fygaroSettings = await getFygaroSettingsForDisplay(FYGARO_SETTINGS_WAIT_MS)
 
     return {
       nodesIds: [],
