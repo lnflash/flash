@@ -19,6 +19,7 @@ updates:
     directories:
       - "/"
       - "/src/debug/websocket"
+      - "/apps/pay"
     schedule:
       interval: "weekly"
       day: "monday"

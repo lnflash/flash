@@ -18,7 +18,10 @@ files.extend-exclude = [
   "src/services/loopd/protos",
   "docs/postman-collection/galoy_graphql_main_api.postman_collection.json",
   "docker-compose.yml",
-  "quickstart/*.yml"
+  "quickstart/*.yml",
+  # Image and icon assets. File names such as pheonix-logo.png are public
+  # URLs, so a spelling fix would be a breaking rename.
+  "apps/pay/public"
 ]
 
 default.extend-ignore-identifiers-re = [

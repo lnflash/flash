@@ -1,0 +1,155 @@
+# Flash Pay (apps/pay): the web pay page at pay.<domain> and the lightning
+# address endpoint at <domain>/.well-known/lnurlp/<username>.
+#
+# Replaces the Concourse pipeline the app had in its own repository
+# (lnflash/flash-pay, ci/pipeline.yml), which no longer ran.
+#
+#   check   prettier, eslint, tsc and a production build
+#   image   build the image; on main in live mode push it as
+#           lnflash/flash-pay:edge and lnflash/flash-pay:<short sha>
+#
+# Runs only when apps/pay or this file changes.
+#
+# Writes follow the same switch as release.yml: the repository variable
+# RELEASE_MODE. Unset or "shadow" builds the image and pushes nothing. "live"
+# pushes, and only from main. Docker Hub credentials are the ones release.yml
+# uses (see ci/gha/README.md); an access token must also cover the
+# lnflash/flash-pay repository.
+#
+# The flash-pay chart in lnflash/charts pins the image by digest. This
+# workflow prints the digest in the run summary; it does not open the charts
+# pull request.
+
+name: Flash Pay
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/pay/**"
+      - ".github/workflows/pay.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/pay/**"
+      - ".github/workflows/pay.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# Pull request runs replace each other. Runs on main queue and are never
+# cancelled part way through a push.
+concurrency:
+  group: pay-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: docker.io/lnflash
+  IMAGE: flash-pay
+  LIVE: ${{ vars.RELEASE_MODE == 'live' && github.ref == 'refs/heads/main' }}
+
+jobs:
+  check:
+    name: Flash Pay check code
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/pay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Same major as apps/pay/Dockerfile. Node 21 and later define a
+          # global `navigator`, which breaks the server-side build.
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: apps/pay/yarn.lock
+      - run: yarn install --frozen-lockfile
+      - run: make check-code
+      - run: yarn build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  image:
+    name: Flash Pay image
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # Docker Hub OIDC sign-in
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to Docker Hub (OIDC)
+        if: env.LIVE == 'true' && vars.DOCKERHUB_OIDC_CONNECTIONID != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+        with:
+          username: ${{ vars.DOCKERHUB_ORGANIZATION || 'lnflash' }}
+
+      - name: Sign in to Docker Hub (access token)
+        if: env.LIVE == 'true' && vars.DOCKERHUB_OIDC_CONNECTIONID == '' && vars.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Refuse to go live without Docker Hub credentials
+        if: env.LIVE == 'true' && vars.DOCKERHUB_OIDC_CONNECTIONID == '' && vars.DOCKERHUB_USERNAME == ''
+        run: |
+          echo "::error::RELEASE_MODE is live but no Docker Hub credentials are configured."
+          exit 1
+
+      - name: Short commit
+        id: ref
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build${{ env.LIVE == 'true' && ' and push' || ' (not pushed)' }}
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/pay
+          file: apps/pay/Dockerfile
+          build-args: |
+            COMMITHASH=${{ github.sha }}
+          push: ${{ env.LIVE == 'true' }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE }}:edge
+            ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.ref.outputs.short }}
+          # One plain image manifest per tag. The chart pulls by digest.
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=pay
+          cache-to: type=gha,scope=pay,mode=max
+
+      - name: Record digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SHORT: ${{ steps.ref.outputs.short }}
+        run: |
+          if [[ "$LIVE" == "true" && -z "$DIGEST" ]]; then
+            echo "::error::The push returned no digest."
+            exit 1
+          fi
+          {
+            echo "## Flash Pay image"
+            echo "- mode: $([[ "$LIVE" == "true" ]] && echo live || echo shadow)"
+            echo "- commit: \`${SHORT}\`"
+            echo "- digest: \`$([[ "$LIVE" == "true" ]] && echo "$DIGEST" || echo "not pushed")\`"
+            if [[ "$LIVE" == "true" ]]; then
+              echo
+              echo "To ship it, set \`image.digest\` and \`image.git_ref\` in"
+              echo "\`charts/flash-pay/values.yaml\` in lnflash/charts and raise the chart version."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
