@@ -321,7 +321,13 @@ describeDeployed("API read-only probes", () => {
     // Screens behind the home screen. Each may legitimately answer with a
     // business error (feature off, nothing on file, level too low), so the
     // assertion is only that the server did not fault.
-    it.each([
+    //
+    // API keys are deny-by-default: a read-only key reaches the wallet and
+    // bank data but not the account-management screens. With a key those
+    // fields are checked the other way round (API-READ-22: the refusal must
+    // hold), so a run never reports a refused screen as a healthy one.
+    const keyRefusal = /API keys cannot access/i
+    const sessionOnlyScreens: Array<[string, string]> = [
       [
         "latestAccountUpgradeRequest",
         `{ latestAccountUpgradeRequest { errors { message } upgradeRequest { __typename } } }`,
@@ -333,15 +339,38 @@ describeDeployed("API read-only probes", () => {
       ["cashoutRate", `{ cashoutRate { exchangeRate feeBasisPoints } }`],
       ["myReferrals", `{ myReferrals { totalInvites acceptedCount } }`],
       ["bridgeKycStatus", `{ bridgeKycStatus }`],
+    ]
+    const keyReachableScreens: Array<[string, string]> = [
       ["supportedBanks", `{ supportedBanks { name } }`],
-    ])("API-READ-21: %s answers without a server fault", async (field, selection) => {
+    ]
+
+    it.each(
+      SMOKE.apiKey
+        ? keyReachableScreens
+        : [...sessionOnlyScreens, ...keyReachableScreens],
+    )("API-READ-21: %s answers without a server fault", async (field, selection) => {
       const res = await gql(`query smokeProbe_${field} ${selection}`, {}, token)
-      if (res.errors?.length) {
+      const messages = (res.errors ?? []).map((e) => e.message)
+      if (messages.length) {
         // eslint-disable-next-line no-console
-        console.log(`${field}: ${res.errors.map((e) => e.message).join("; ")}`)
+        console.log(`${field}: ${messages.join("; ")}`)
       }
       expect(serverFaults(res.errors)).toEqual([])
-      expect(res.data !== undefined || (res.errors?.length ?? 0) > 0).toBe(true)
+      // A screen the key is supposed to reach must not be refused to it.
+      expect(messages.filter((m) => keyRefusal.test(m))).toEqual([])
+      expect(res.data !== undefined || messages.length > 0).toBe(true)
     })
+
+    const itWithKey = SMOKE.apiKey
+      ? it.each(sessionOnlyScreens)
+      : it.skip.each(sessionOnlyScreens)
+    itWithKey(
+      "API-READ-22: %s stays closed to a read-only API key",
+      async (field, selection) => {
+        const res = await gql(`query smokeProbe_${field} ${selection}`, {}, token)
+        const messages = (res.errors ?? []).map((e) => e.message)
+        expect(messages.some((m) => keyRefusal.test(m))).toBe(true)
+      },
+    )
   })
 })

@@ -75,7 +75,15 @@
       "rules": {
         "jest/no-standalone-expect": [
           "error",
-          { "additionalTestBlockFunctions": ["itWritable", "itKnownUsername"] }
+          {
+            "additionalTestBlockFunctions": [
+              "itWritable",
+              "itKnownUsername",
+              "itPhoneLogin",
+              "itTwoAccounts",
+              "itWithKey"
+            ]
+          }
         ],
         "jest/expect-expect": ["warn", { "assertFunctionNames": ["expect", "check"] }]
       }
