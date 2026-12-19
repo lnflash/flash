@@ -37,21 +37,20 @@ jobs:
           node-version: 24
           cache: "yarn"
       - run: yarn install --frozen-lockfile --ignore-scripts
-      # The account secrets are optional. Without them the signed-in probes
-      # are reported as skipped and everything else still runs.
+      # The API key secrets are optional. Without them the signed-in probes
+      # are reported as skipped and everything else still runs. Each key is
+      # minted with the read scopes only (see test/flash/smoke/README.md).
       # One step per environment so an account can never cross over: a prod
       # run only ever sees the prod secrets, and the other way round.
       - name: Run read-only smoke suite (test)
         if: inputs.environment == 'test'
         env:
           SMOKE_READ_ONLY: "true"
-          SMOKE_PHONE_A: ${{ secrets.SMOKE_TEST_PHONE }}
-          SMOKE_CODE: ${{ secrets.SMOKE_TEST_CODE }}
+          SMOKE_API_KEY: ${{ secrets.SMOKE_TEST_API_KEY }}
         run: ./dev/bin/smoke-deployed.sh test
       - name: Run read-only smoke suite (prod)
         if: inputs.environment == 'prod'
         env:
           SMOKE_READ_ONLY: "true"
-          SMOKE_PHONE_A: ${{ secrets.SMOKE_PROD_PHONE }}
-          SMOKE_CODE: ${{ secrets.SMOKE_PROD_CODE }}
+          SMOKE_API_KEY: ${{ secrets.SMOKE_PROD_API_KEY }}
         run: ./dev/bin/smoke-deployed.sh prod
