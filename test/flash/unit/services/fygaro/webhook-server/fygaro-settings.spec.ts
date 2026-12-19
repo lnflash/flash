@@ -11,6 +11,7 @@ const mockGetFygaroSettings = jest.fn()
 
 import {
   getFygaroSettings,
+  getFygaroSettingsForDisplay,
   validateFygaroSettings,
   _resetFygaroSettingsCache,
 } from "@services/fygaro/webhook-server/fygaro-settings"
@@ -159,6 +160,56 @@ describe("getFygaroSettings", () => {
 
   it("treats a malformed row as unavailable", async () => {
     mockGetFygaroSettings.mockResolvedValue({ ...GOOD_DOC, processor_fee_percent: "N/A" })
+    expect(await getFygaroSettings()).toBeUndefined()
+  })
+})
+
+describe("getFygaroSettingsForDisplay", () => {
+  const never = () => new Promise(() => undefined)
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  it("returns the settings when the read settles in time", async () => {
+    expect(await getFygaroSettingsForDisplay(1_500)).toMatchObject({ minimumTopup: 10 })
+  })
+
+  it("returns undefined when the read is slow and there is no earlier value", async () => {
+    jest.useFakeTimers({ doNotFake: ["Date"] })
+    mockGetFygaroSettings.mockReturnValue(never())
+
+    const pending = getFygaroSettingsForDisplay(1_500)
+    await jest.advanceTimersByTimeAsync(1_500)
+
+    expect(await pending).toBeUndefined()
+  })
+
+  it("falls back to the last good settings when a refresh is slow", async () => {
+    await getFygaroSettings()
+    now += 61_000
+    jest.useFakeTimers({ doNotFake: ["Date"] })
+    mockGetFygaroSettings.mockReturnValue(never())
+
+    const pending = getFygaroSettingsForDisplay(1_500)
+    await jest.advanceTimersByTimeAsync(1_500)
+
+    expect(await pending).toMatchObject({ minimumTopup: 10 })
+  })
+
+  it("does not serve the old value when the read settles as unavailable", async () => {
+    await getFygaroSettings()
+    now += 61_000
+    mockGetFygaroSettings.mockResolvedValue(new Error("ERPNext down"))
+
+    expect(await getFygaroSettingsForDisplay(1_500)).toBeUndefined()
+  })
+
+  it("leaves the money path strict: a slow read is not answered from the old value", async () => {
+    await getFygaroSettings()
+    now += 61_000
+    mockGetFygaroSettings.mockResolvedValue(new Error("timeout of 10000ms exceeded"))
+
     expect(await getFygaroSettings()).toBeUndefined()
   })
 })

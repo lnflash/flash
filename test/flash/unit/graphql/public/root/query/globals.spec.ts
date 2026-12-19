@@ -1,6 +1,6 @@
 const mockGetFygaroSettings = jest.fn()
 jest.mock("@services/fygaro/webhook-server/fygaro-settings", () => ({
-  getFygaroSettings: (...a: unknown[]) => mockGetFygaroSettings(...a),
+  getFygaroSettingsForDisplay: (...a: unknown[]) => mockGetFygaroSettings(...a),
 }))
 
 import GlobalsQuery from "@graphql/public/root/query/globals"
@@ -63,24 +63,12 @@ describe("globals query — fygaroTopup", () => {
     expect(result.fygaroTopup).toBeNull()
   })
 
-  it("answers without the fee preview when Fygaro Settings never arrive", async () => {
-    jest.useFakeTimers()
-    try {
-      mockGetFygaroSettings.mockReturnValue(new Promise(() => undefined))
+  it("asks for the settings with a bounded wait", async () => {
+    mockGetFygaroSettings.mockResolvedValue(undefined)
 
-      const pending = resolveGlobals()
-      await jest.advanceTimersByTimeAsync(1_500)
+    await resolveGlobals()
 
-      expect((await pending).fygaroTopup).toBeNull()
-    } finally {
-      jest.useRealTimers()
-    }
-  })
-
-  it("answers without the fee preview when the settings read rejects", async () => {
-    mockGetFygaroSettings.mockRejectedValue(new Error("boom"))
-
-    expect((await resolveGlobals()).fygaroTopup).toBeNull()
+    expect(mockGetFygaroSettings).toHaveBeenCalledWith(1_500)
   })
 
   it("maps each field from its exact settings source (no swaps)", async () => {
