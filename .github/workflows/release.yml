@@ -29,6 +29,11 @@ name: Release
 on:
   push:
     branches: [main]
+    # Flash Pay (apps/pay) ships from pay.yml. A commit that touches nothing
+    # else must not cut a backend release.
+    paths-ignore:
+      - "apps/pay/**"
+      - ".github/workflows/pay.yml"
   workflow_dispatch:
 
 permissions: {}

@@ -1,0 +1,101 @@
+.container {
+  display: inline-flex;
+  justify-content: space-between;
+  width: 100%;
+  margin: 0 auto;
+  padding-top: 2rem;
+}
+
+.container > div {
+  display: inline-flex;
+  align-items: center;
+  max-width: fit-content;
+  margin: 0 auto;
+}
+
+.note_wrapper {
+  display: inline-flex;
+  align-items: center;
+  column-gap: 0.15rem;
+}
+
+.note_wrapper > input {
+  border: none;
+  text-transform: capitalize;
+  position: relative;
+  z-index: -1;
+}
+
+.note_wrapper > p {
+  margin-top: 0;
+  margin-bottom: 0;
+  font-weight: 600;
+}
+
+.add_btn {
+  position: relative;
+  background-color: #fff;
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  border-radius: 8px;
+  font-weight: 600;
+  padding: 0.5rem;
+  color: var(--primary-black);
+  column-gap: 0.5rem;
+}
+
+.add_btn::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  right: -2px;
+  bottom: -2px;
+  background: var(--linear-gradient);
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  z-index: -1;
+  transition: background-size 0.25s ease;
+  border-radius: 10px;
+}
+
+.disable_btn {
+  display: none;
+}
+
+.modal_footer {
+  display: flex;
+  flex-direction: column;
+  border: none;
+}
+
+.modal_footer button {
+  border: none;
+  border-radius: 8px;
+  width: 100%;
+  padding: 0.5rem 1.5rem;
+  font-weight: 500;
+  background: var(--linear-gradient);
+  color: #fff;
+}
+
+.modal_footer button:last-child {
+  background: transparent;
+  color: var(--secondary-green);
+}
+
+.modal_header {
+  color: rgba(52, 64, 117, 1);
+  font-weight: 500;
+  border: none;
+}
+
+.modal_input {
+  border: none;
+  border-radius: 8px;
+  width: 100%;
+  padding: 1rem;
+  background-color: var(--secondary-gray);
+  margin-bottom: 2rem;
+}
