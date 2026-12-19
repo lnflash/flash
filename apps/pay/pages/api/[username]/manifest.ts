@@ -66,5 +66,9 @@ export default async function (req: NextApiRequest, res: NextApiResponse) {
     ],
   }
 
+  // username and memo come from the request. Without a content type a
+  // browser may guess one from the body, so name it and forbid guessing.
+  res.setHeader("Content-Type", "application/manifest+json; charset=utf-8")
+  res.setHeader("X-Content-Type-Options", "nosniff")
   res.status(200).send(JSON.stringify(manifest))
 }
