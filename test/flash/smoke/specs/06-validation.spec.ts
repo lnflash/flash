@@ -1,9 +1,9 @@
 import { getMe, gql, login, usdWalletOf } from "../client"
-import { SMOKE } from "../config"
+import { SMOKE, describeWithAccountA, itWritable } from "../config"
 
 // UAT: SEND-03 (invalid username), SEND-04 (self-send blocked),
 //      SEND-05 (zero / too-high amounts blocked)
-describe("Phase 2: payment validation", () => {
+describeWithAccountA("Phase 2: payment validation", () => {
   let token: string
   let walletId: string
 
@@ -38,7 +38,9 @@ describe("Phase 2: payment validation", () => {
     expect(res.errors?.length).toBeGreaterThan(0)
   })
 
-  it("SEND-04: self-send is blocked with a clear error", async () => {
+  // These call the real send mutation and rely on it rejecting the input, so
+  // they are off in read-only mode: production must never be asked to send.
+  itWritable("SEND-04: self-send is blocked with a clear error", async () => {
     const res = await sendUsd({
       walletId,
       recipientWalletId: walletId,
@@ -50,7 +52,7 @@ describe("Phase 2: payment validation", () => {
     expect((payload?.errors.length ?? 0) + (res.errors?.length ?? 0)).toBeGreaterThan(0)
   })
 
-  it("SEND-05: zero amount is rejected", async () => {
+  itWritable("SEND-05: zero amount is rejected", async () => {
     const res = await sendUsd({
       walletId,
       recipientWalletId: walletId,
@@ -62,16 +64,19 @@ describe("Phase 2: payment validation", () => {
     expect((payload?.errors.length ?? 0) + (res.errors?.length ?? 0)).toBeGreaterThan(0)
   })
 
-  it("SEND-05: absurdly high amount is rejected (insufficient balance)", async () => {
-    const meB = { walletId } // self as target is fine: balance check trips first
-    const res = await sendUsd({
-      walletId,
-      recipientWalletId: meB.walletId,
-      amount: 10_000_000_000,
-      memo: "smoke SEND-05-max",
-    })
-    const payload = res.data?.intraLedgerUsdPaymentSend
-    expect(payload?.status ?? null).not.toBe("SUCCESS")
-    expect((payload?.errors.length ?? 0) + (res.errors?.length ?? 0)).toBeGreaterThan(0)
-  })
+  itWritable(
+    "SEND-05: absurdly high amount is rejected (insufficient balance)",
+    async () => {
+      const meB = { walletId } // self as target is fine: balance check trips first
+      const res = await sendUsd({
+        walletId,
+        recipientWalletId: meB.walletId,
+        amount: 10_000_000_000,
+        memo: "smoke SEND-05-max",
+      })
+      const payload = res.data?.intraLedgerUsdPaymentSend
+      expect(payload?.status ?? null).not.toBe("SUCCESS")
+      expect((payload?.errors.length ?? 0) + (res.errors?.length ?? 0)).toBeGreaterThan(0)
+    },
+  )
 })

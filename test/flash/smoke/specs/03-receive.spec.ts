@@ -6,7 +6,9 @@ import { SMOKE } from "../config"
 //
 // Invoice creation routes through IBEX — requires a provisioned backend.
 // Skipped against the IBEX-mock quickstart stack.
-const describeMaybe = SMOKE.backendFull ? describe : describe.skip
+// Creating an invoice is a write, so the whole phase is off in read-only mode.
+const describeMaybe =
+  SMOKE.backendFull && SMOKE.hasAccountA && !SMOKE.readOnly ? describe : describe.skip
 
 describeMaybe("Phase 1: receive", () => {
   let token: string

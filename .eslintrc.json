@@ -67,6 +67,20 @@
     "no-async-promise-executor": "off",
     "jest/no-disabled-tests": "off"
   },
+  "overrides": [
+    {
+      // The smoke suite gates tests through aliases of it/describe (see
+      // test/flash/smoke/config.ts) and asserts through a shared helper.
+      "files": ["test/flash/smoke/**/*.ts"],
+      "rules": {
+        "jest/no-standalone-expect": [
+          "error",
+          { "additionalTestBlockFunctions": ["itWritable", "itKnownUsername"] }
+        ],
+        "jest/expect-expect": ["warn", { "assertFunctionNames": ["expect", "check"] }]
+      }
+    }
+  ],
   "settings": {
     "import/resolver": {
       "node": {

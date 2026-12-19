@@ -14,7 +14,14 @@ import { SMOKE } from "../config"
 //
 // Requires real balances (funded accounts) — needs a provisioned backend and
 // payments enabled. Skipped against the IBEX-mock quickstart stack.
-const describeMaybe = SMOKE.allowPayments && SMOKE.backendFull ? describe : describe.skip
+const describeMaybe =
+  SMOKE.allowPayments &&
+  SMOKE.backendFull &&
+  SMOKE.hasAccountA &&
+  SMOKE.hasAccountB &&
+  !SMOKE.readOnly
+    ? describe
+    : describe.skip
 
 const MEMO_AB = `smoke SEND-01 ${process.env.SMOKE_RUN_ID || ""}`.trim()
 const MEMO_B_TO_A = `smoke SEND-02 ${process.env.SMOKE_RUN_ID || ""}`.trim()

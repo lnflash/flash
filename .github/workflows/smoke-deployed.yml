@@ -1,0 +1,57 @@
+name: "Smoke test (deployed)"
+
+# Post-deploy gate: runs the read-only tier of test/flash/smoke against a
+# deployed environment. Run it by hand after every deploy, TEST first and
+# PRODUCTION only once TEST is green. See test/flash/smoke/README.md.
+#
+# Pick the branch or tag that matches what was deployed ("Use workflow from"):
+# the schema check compares the live API with that ref's schema.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environment to check"
+        type: choice
+        required: true
+        default: test
+        options: [test, prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-deployed-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Deployed smoke (${{ inputs.environment }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: "yarn"
+      - run: yarn install --frozen-lockfile --ignore-scripts
+      # The account secrets are optional. Without them the signed-in probes
+      # are reported as skipped and everything else still runs.
+      # One step per environment so an account can never cross over: a prod
+      # run only ever sees the prod secrets, and the other way round.
+      - name: Run read-only smoke suite (test)
+        if: inputs.environment == 'test'
+        env:
+          SMOKE_READ_ONLY: "true"
+          SMOKE_PHONE_A: ${{ secrets.SMOKE_TEST_PHONE }}
+          SMOKE_CODE: ${{ secrets.SMOKE_TEST_CODE }}
+        run: ./dev/bin/smoke-deployed.sh test
+      - name: Run read-only smoke suite (prod)
+        if: inputs.environment == 'prod'
+        env:
+          SMOKE_READ_ONLY: "true"
+          SMOKE_PHONE_A: ${{ secrets.SMOKE_PROD_PHONE }}
+          SMOKE_CODE: ${{ secrets.SMOKE_PROD_CODE }}
+        run: ./dev/bin/smoke-deployed.sh prod

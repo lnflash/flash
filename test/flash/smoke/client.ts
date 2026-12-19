@@ -1,5 +1,7 @@
 import { execFileSync } from "child_process"
 
+import { OperationTypeNode, parse } from "graphql"
+
 import { SMOKE } from "./config"
 
 type GqlResponse<T = Record<string, unknown>> = {
@@ -7,11 +9,32 @@ type GqlResponse<T = Record<string, unknown>> = {
   errors?: Array<{ message: string; extensions?: { code?: string } }>
 }
 
-export const gql = async <T = Record<string, unknown>>(
+const REQUEST_TIMEOUT_MS = Number(process.env.SMOKE_REQUEST_TIMEOUT_MS || 20000)
+
+// Last line of defence for read-only runs: whatever a spec's own gating says,
+// no mutation leaves this process when SMOKE.readOnly is set. Login is the one
+// exception (it only issues a session token) and goes through `login` below.
+export class ReadOnlyViolationError extends Error {}
+
+const assertSendable = (query: string, allowMutation: boolean): void => {
+  if (!SMOKE.readOnly || allowMutation) return
+  const mutation = parse(query).definitions.find(
+    (d) => d.kind === "OperationDefinition" && d.operation === OperationTypeNode.MUTATION,
+  )
+  if (mutation) {
+    throw new ReadOnlyViolationError(
+      `refusing to send a mutation to ${SMOKE.endpoint} in read-only mode`,
+    )
+  }
+}
+
+const send = async <T = Record<string, unknown>>(
   query: string,
-  variables: Record<string, unknown> = {},
-  token?: string,
+  variables: Record<string, unknown>,
+  token: string | undefined,
+  allowMutation: boolean,
 ): Promise<GqlResponse<T>> => {
+  assertSendable(query, allowMutation)
   const res = await fetch(SMOKE.endpoint, {
     method: "POST",
     headers: {
@@ -19,12 +42,20 @@ export const gql = async <T = Record<string, unknown>>(
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({ query, variables }),
+    // A resolver that hangs must fail the run, not stall it until jest gives up.
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   if (!res.ok && res.status !== 400) {
     throw new Error(`GraphQL HTTP ${res.status}: ${await res.text()}`)
   }
   return (await res.json()) as GqlResponse<T>
 }
+
+export const gql = <T = Record<string, unknown>>(
+  query: string,
+  variables: Record<string, unknown> = {},
+  token?: string,
+): Promise<GqlResponse<T>> => send<T>(query, variables, token, false)
 
 // Throws with the full error list when the response has transport-level errors.
 export const gqlOk = async <T = Record<string, unknown>>(
@@ -57,19 +88,31 @@ export const isUnknownFieldError = (
       (e.extensions?.code === "INVALID_FIELD" && e.extensions?.field === field),
   )
 
+// Phones of deployed test accounts are secrets: never echo one in full.
+const maskPhone = (phone: string): string =>
+  SMOKE.isLocal ? phone : `${"*".repeat(Math.max(phone.length - 2, 0))}${phone.slice(-2)}`
+
 export const login = async (phone: string, code: string): Promise<string> => {
-  const data = await gqlOk<{
+  if (!phone || !code) throw new Error("login needs SMOKE_PHONE_A/B and SMOKE_CODE")
+  const res = await send<{
     userLogin: { authToken: string | null; errors: Array<{ message: string }> }
   }>(
     `mutation smokeLogin($input: UserLoginInput!) {
       userLogin(input: $input) { authToken errors { message } }
     }`,
     { input: { phone, code } },
+    undefined,
+    true,
   )
-  if (!data.userLogin.authToken) {
-    throw new Error(`login failed for ${phone}: ${JSON.stringify(data.userLogin.errors)}`)
+  const authToken = res.data?.userLogin.authToken
+  if (!authToken) {
+    throw new Error(
+      `login failed for ${maskPhone(phone)}: ${JSON.stringify(
+        res.errors ?? res.data?.userLogin.errors,
+      )}`,
+    )
   }
-  return data.userLogin.authToken
+  return authToken
 }
 
 export type WalletInfo = {
