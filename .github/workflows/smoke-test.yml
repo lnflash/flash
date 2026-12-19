@@ -18,6 +18,9 @@ jobs:
       - uses: actions/checkout@v3
       - uses: carvel-dev/setup-action@v1
         with:
+          # Without a token the action looks up releases anonymously and fails
+          # when the runner's shared address is over GitHub's rate limit.
+          token: ${{ github.token }}
           only: ytt, vendir
           # ytt v0.55.2's release notes use a single space in checksum
           # lines; setup-action needs the sha256sum two-space format and
