@@ -102,10 +102,14 @@ jest.mock("@app/payments/mark-outgoing-invoice", () => ({
   },
 }))
 
-// The send notes which IBEX transaction it became, for lnInvoicePaymentSendStatus.
-const mockRecordLnSendAttempt = jest.fn()
+// The send is tracked so lnInvoicePaymentSendStatus can read its outcome back.
+// Passthrough: the tracking itself is covered in ln-send-status.spec.ts.
+const mockTrackLnSend = jest.fn()
 jest.mock("@app/payments/ln-send-status", () => ({
-  recordLnSendAttempt: (args: unknown) => mockRecordLnSendAttempt(args),
+  trackLnSend: async ({ pay, ...args }: { pay: () => Promise<unknown> }) => {
+    mockTrackLnSend(args)
+    return pay()
+  },
 }))
 
 import { ErrorLevel } from "@domain/shared"
@@ -515,13 +519,13 @@ describe("lnInvoicePaymentSend Flash-to-Flash split marker (ENG-653)", () => {
   })
 })
 
-describe("lnInvoicePaymentSend notes the IBEX transaction of the send", () => {
+describe("lnInvoicePaymentSend tracks the send for the status read", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockSendGuardMode.mockReturnValue("log-only")
   })
 
-  it("passes the transaction id IBEX answered with", async () => {
+  it("pays IBEX through trackLnSend, for the paying wallet and invoice", async () => {
     mockPayInvoice.mockResolvedValue({
       transaction: { id: "ibex-tx-1", payment: { status: { id: 1 } } },
     })
@@ -529,18 +533,10 @@ describe("lnInvoicePaymentSend notes the IBEX transaction of the send", () => {
     const result = await resolvePayment()
 
     expect(result.status).toBe("pending")
-    expect(mockRecordLnSendAttempt).toHaveBeenCalledWith({
+    expect(mockTrackLnSend).toHaveBeenCalledWith({
       paymentRequest: "lnbc1",
       senderWalletId: "wallet-1",
-      ibexTransactionId: "ibex-tx-1",
     })
-  })
-
-  it("notes nothing when IBEX refused the send", async () => {
-    mockPayInvoice.mockResolvedValue(new IbexError(new Error("some 400")))
-
-    await resolvePayment()
-
-    expect(mockRecordLnSendAttempt).not.toHaveBeenCalled()
+    expect(mockPayInvoice).toHaveBeenCalledTimes(1)
   })
 })

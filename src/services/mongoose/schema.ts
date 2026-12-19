@@ -1273,11 +1273,19 @@ const InternalTransferInvoiceSchema = new Schema({
     required: true,
   },
   createdAt: { type: Date, required: true, default: Date.now },
-  // ln-send only, for reading the send's outcome back (lnInvoicePaymentSendStatus):
-  // the IBEX transaction of this sender's latest attempt on the hash, and that
-  // attempt's outcome once IBEX has reported it settled or failed.
-  ibexTransactionId: { type: String },
-  sendStatus: { type: String, enum: ["success", "failed"] },
+  // ln-send only, for reading the send's outcome back
+  // (lnInvoicePaymentSendStatus). See app/payments/ln-send-status.ts.
+  // Every IBEX transaction this sender's attempts on the hash became.
+  ibexTransactionIds: { type: [String], default: undefined },
+  // Attempts handed to IBEX whose answer named no transaction and was not an
+  // outright refusal: their outcome cannot be read back.
+  openAttempts: { type: Number },
+  // Set once IBEX reports one of the transactions settled. Never unset.
+  sendStatus: { type: String, enum: ["success"] },
+  // The last answer read from IBEX and when, so polling does not reach IBEX
+  // more than once in a short window. Dropped when a new attempt starts.
+  lastReadStatus: { type: String, enum: ["pending", "failed"] },
+  lastReadAt: { type: Date },
 })
 
 // One marker per (hash, sender, origin), not per hash: two Flash wallets may

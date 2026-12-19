@@ -19,7 +19,7 @@ const LnInvoicePaymentSendStatusInput = GT.Input({
     },
     paymentRequest: {
       type: GT.NonNull(LnPaymentRequest),
-      description: "The invoice that was paid with lnInvoicePaymentSend.",
+      description: "The invoice that was paid.",
     },
   }),
 })
@@ -38,9 +38,9 @@ const LnInvoicePaymentSendStatusQuery = GT.Field<
     complexity: 120,
   },
   type: GT.NonNull(PaymentSendPayload),
-  description: dedent`The current status of a lightning invoice this wallet paid with lnInvoicePaymentSend.
+  description: dedent`The current status of a lightning invoice this wallet paid.
   A send that answered pending can be read again here until it is success or failed.
-  Status is null when there is no send of this invoice by this wallet to read.`,
+  Status is null when the outcome cannot be read: treat it as unknown, never as failed.`,
   args: {
     input: { type: GT.NonNull(LnInvoicePaymentSendStatusInput) },
   },

@@ -1810,7 +1810,7 @@ input LnInvoicePaymentInput
 input LnInvoicePaymentSendStatusInput
   @join__type(graph: PUBLIC)
 {
-  """The invoice that was paid with lnInvoicePaymentSend."""
+  """The invoice that was paid."""
   paymentRequest: LnPaymentRequest!
 
   """
@@ -2835,9 +2835,9 @@ type Query
   latestAccountUpgradeRequest: AccountUpgradeRequestPayload!
 
   """
-  The current status of a lightning invoice this wallet paid with lnInvoicePaymentSend.
+  The current status of a lightning invoice this wallet paid.
   A send that answered pending can be read again here until it is success or failed.
-  Status is null when there is no send of this invoice by this wallet to read.
+  Status is null when the outcome cannot be read: treat it as unknown, never as failed.
   """
   lnInvoicePaymentSendStatus(input: LnInvoicePaymentSendStatusInput!): PaymentSendPayload!
   lnInvoicePaymentStatus(input: LnInvoicePaymentStatusInput!): LnInvoicePaymentStatusPayload!

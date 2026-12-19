@@ -1,8 +1,10 @@
 import { RepositoryError } from "@domain/errors"
 import {
+  closeLnSendAttempt,
   findLnSend,
-  recordLnSendTransaction,
-  storeLnSendFinalStatus,
+  markLnSendSettled,
+  noteLnSendRead,
+  openLnSendAttempt,
 } from "@services/mongoose/internal-transfer-invoices"
 import { InternalTransferInvoice } from "@services/mongoose/schema"
 
@@ -16,40 +18,65 @@ const ownMarker = {
   senderWalletId: { $eq: "alice" },
   origin: { $eq: "ln-send" },
 }
+const dropLastRead = { lastReadStatus: "", lastReadAt: "" }
+
+const stubUpdate = (matchedCount = 1) =>
+  jest
+    .spyOn(InternalTransferInvoice, "updateOne")
+    .mockResolvedValue({ matchedCount } as never)
+const failUpdate = () =>
+  jest
+    .spyOn(InternalTransferInvoice, "updateOne")
+    .mockRejectedValue(new Error("mongo down") as never)
 
 afterEach(() => jest.restoreAllMocks())
 
-describe("recordLnSendTransaction", () => {
-  it("sets the transaction on the sender's own marker and forgets an older outcome", async () => {
-    const updateOne = jest
-      .spyOn(InternalTransferInvoice, "updateOne")
-      .mockResolvedValue({ matchedCount: 1 } as never)
-
-    await expect(
-      recordLnSendTransaction({ ...key, ibexTransactionId: "tx-2" }),
-    ).resolves.toBe(true)
+describe("openLnSendAttempt", () => {
+  it("counts the attempt on the sender's own marker and drops the remembered read", async () => {
+    const updateOne = stubUpdate()
+    await expect(openLnSendAttempt(key)).resolves.toBe(true)
     expect(updateOne).toHaveBeenCalledWith(ownMarker, {
-      $set: { ibexTransactionId: "tx-2" },
-      $unset: { sendStatus: "" },
+      $inc: { openAttempts: 1 },
+      $unset: dropLastRead,
     })
   })
 
   it("is false when there is no marker", async () => {
-    jest
-      .spyOn(InternalTransferInvoice, "updateOne")
-      .mockResolvedValue({ matchedCount: 0 } as never)
-    await expect(
-      recordLnSendTransaction({ ...key, ibexTransactionId: "tx-2" }),
-    ).resolves.toBe(false)
+    stubUpdate(0)
+    await expect(openLnSendAttempt(key)).resolves.toBe(false)
   })
 
   it("returns a repository error when the write fails", async () => {
-    jest
-      .spyOn(InternalTransferInvoice, "updateOne")
-      .mockRejectedValue(new Error("mongo down") as never)
-    await expect(
-      recordLnSendTransaction({ ...key, ibexTransactionId: "tx-2" }),
-    ).resolves.toBeInstanceOf(RepositoryError)
+    failUpdate()
+    await expect(openLnSendAttempt(key)).resolves.toBeInstanceOf(RepositoryError)
+  })
+})
+
+describe("closeLnSendAttempt", () => {
+  it("adds the transaction the attempt became, keeping earlier ones", async () => {
+    const updateOne = stubUpdate()
+    await expect(closeLnSendAttempt({ ...key, ibexTransactionId: "tx-2" })).resolves.toBe(
+      true,
+    )
+    expect(updateOne).toHaveBeenCalledWith(ownMarker, {
+      $inc: { openAttempts: -1 },
+      $addToSet: { ibexTransactionIds: "tx-2" },
+      $unset: dropLastRead,
+    })
+  })
+
+  it("closes a refused attempt without a transaction", async () => {
+    const updateOne = stubUpdate()
+    await closeLnSendAttempt(key)
+    expect(updateOne).toHaveBeenCalledWith(ownMarker, {
+      $inc: { openAttempts: -1 },
+      $unset: dropLastRead,
+    })
+  })
+
+  it("returns a repository error when the write fails", async () => {
+    failUpdate()
+    await expect(closeLnSendAttempt(key)).resolves.toBeInstanceOf(RepositoryError)
   })
 })
 
@@ -60,21 +87,32 @@ describe("findLnSend", () => {
       .mockReturnValue({ lean: jest.fn().mockReturnValue(result) } as never)
 
   it("reads the sender's own marker only", async () => {
+    const at = new Date()
     const findOne = stubFindOne(
-      Promise.resolve({ ibexTransactionId: "tx-1", sendStatus: "failed" }),
+      Promise.resolve({
+        ibexTransactionIds: ["tx-1", "tx-2"],
+        openAttempts: 1,
+        sendStatus: "success",
+        lastReadStatus: "pending",
+        lastReadAt: at,
+      }),
     )
     await expect(findLnSend(key)).resolves.toStrictEqual({
-      ibexTransactionId: "tx-1",
-      sendStatus: "failed",
+      ibexTransactionIds: ["tx-1", "tx-2"],
+      openAttempts: 1,
+      settled: true,
+      lastRead: { status: "pending", at },
     })
     expect((findOne.mock.calls[0] as unknown[])[0]).toStrictEqual(ownMarker)
   })
 
   it("maps a marker with nothing noted on it", async () => {
-    stubFindOne(Promise.resolve({ ibexTransactionId: null, sendStatus: null }))
+    stubFindOne(Promise.resolve({}))
     await expect(findLnSend(key)).resolves.toStrictEqual({
-      ibexTransactionId: undefined,
-      sendStatus: undefined,
+      ibexTransactionIds: [],
+      openAttempts: 0,
+      settled: false,
+      lastRead: undefined,
     })
   })
 
@@ -89,31 +127,41 @@ describe("findLnSend", () => {
   })
 })
 
-describe("storeLnSendFinalStatus", () => {
-  it("stores the outcome only on the attempt it was read from", async () => {
-    const updateOne = jest
-      .spyOn(InternalTransferInvoice, "updateOne")
-      .mockResolvedValue({ matchedCount: 1 } as never)
+describe("markLnSendSettled", () => {
+  it("stores success on the sender's own marker", async () => {
+    const updateOne = stubUpdate()
+    await expect(markLnSendSettled(key)).resolves.toBe(true)
+    expect(updateOne).toHaveBeenCalledWith(ownMarker, {
+      $set: { sendStatus: "success" },
+      $unset: dropLastRead,
+    })
+  })
+})
 
-    await expect(
-      storeLnSendFinalStatus({ ...key, ibexTransactionId: "tx-1", sendStatus: "failed" }),
-    ).resolves.toBe(true)
+describe("noteLnSendRead", () => {
+  const at = new Date()
+  const read = {
+    ...key,
+    status: "failed" as const,
+    at,
+    readFrom: { ibexTransactionIds: ["tx-1"], openAttempts: 0 },
+  }
+
+  it("remembers the answer only while the attempts it was read from still stand", async () => {
+    const updateOne = stubUpdate()
+    await expect(noteLnSendRead(read)).resolves.toBe(true)
     expect(updateOne).toHaveBeenCalledWith(
-      { ...ownMarker, ibexTransactionId: { $eq: "tx-1" } },
-      { $set: { sendStatus: "failed" } },
+      {
+        ...ownMarker,
+        ibexTransactionIds: { $eq: ["tx-1"] },
+        openAttempts: { $eq: 0 },
+      },
+      { $set: { lastReadStatus: "failed", lastReadAt: at } },
     )
   })
 
   it("returns a repository error when the write fails", async () => {
-    jest
-      .spyOn(InternalTransferInvoice, "updateOne")
-      .mockRejectedValue(new Error("mongo down") as never)
-    await expect(
-      storeLnSendFinalStatus({
-        ...key,
-        ibexTransactionId: "tx-1",
-        sendStatus: "success",
-      }),
-    ).resolves.toBeInstanceOf(RepositoryError)
+    failUpdate()
+    await expect(noteLnSendRead(read)).resolves.toBeInstanceOf(RepositoryError)
   })
 })

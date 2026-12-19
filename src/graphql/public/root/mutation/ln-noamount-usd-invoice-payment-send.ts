@@ -17,6 +17,7 @@ import Ibex from "@services/ibex/client"
 
 import { IbexError } from "@services/ibex/errors"
 import { withPaymentIdempotency } from "@app/payments/idempotency"
+import { trackLnSend } from "@app/payments/ln-send-status"
 import { payMarkedBolt11 } from "@app/payments/mark-outgoing-invoice"
 import { authorizeSend } from "@app/payments/authorize-send"
 import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
@@ -150,10 +151,15 @@ const LnNoAmountUsdInvoicePaymentSendMutation = GT.Field<
           paymentRequest,
           senderWalletId: routedWalletId,
           pay: async () => {
-            const PayLightningInvoice = await Ibex.payInvoice({
-              invoice: paymentRequest as Bolt11,
-              accountId: routedWalletId,
-              send: usCents,
+            const PayLightningInvoice = await trackLnSend({
+              paymentRequest,
+              senderWalletId: routedWalletId,
+              pay: () =>
+                Ibex.payInvoice({
+                  invoice: paymentRequest as Bolt11,
+                  accountId: routedWalletId,
+                  send: usCents,
+                }),
             })
             if (PayLightningInvoice instanceof IbexError) return PayLightningInvoice
             return paymentSendStatusOrPending(PayLightningInvoice)
