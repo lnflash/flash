@@ -7,6 +7,13 @@
 //                         against a deployed endpoint, specs that need an
 //                         account skip unless a phone and SMOKE_CODE are set.
 //   SMOKE_CODE            OTP for both accounts (default 000000 = quickstart)
+//   SMOKE_API_KEY         a Flash API key (fk_...) for the signed-in specs,
+//                         instead of a phone and code. The preferred way to
+//                         cover a deployed environment: mint it with the
+//                         read scopes only (read_user, read_wallet,
+//                         read_transactions) and it cannot move money or
+//                         change anything even if it leaks, and the run sends
+//                         no login at all. Takes precedence over the phone.
 //   SMOKE_READ_ONLY       never execute a mutation other than login. Default
 //                         ON for every non-local endpoint, and it cannot be
 //                         turned off for a production host. Set to "false" to
@@ -105,6 +112,10 @@ const deriveWsEndpoint = (): string | undefined => {
   return `wss://ws.${endpointUrl.hostname.slice("api.".length)}/graphql`
 }
 
+const apiKey = (process.env.SMOKE_API_KEY || "").trim()
+if (apiKey && !apiKey.startsWith("fk_")) {
+  throw new Error("SMOKE_API_KEY does not look like a Flash API key (fk_...)")
+}
 const code = process.env.SMOKE_CODE || (isLocal ? "000000" : "")
 const phoneA = process.env.SMOKE_PHONE_A || (isLocal ? "+16505550001" : "")
 const phoneB = process.env.SMOKE_PHONE_B || (isLocal ? "+16505550002" : "")
@@ -128,8 +139,10 @@ export const SMOKE = {
   code,
   // An account to log in as. Deployed targets have no default: without one the
   // account specs skip and only the unauthenticated surface is checked.
-  hasAccountA: Boolean(phoneA && code),
-  hasAccountB: Boolean(phoneB && code),
+  apiKey,
+  hasAccountA: Boolean(apiKey || (phoneA && code)),
+  // An API key stands for one account; two-account specs need phones.
+  hasAccountB: Boolean(!apiKey && phoneB && code),
   expectFlagsOff: bool(process.env.SMOKE_EXPECT_FLAGS_OFF, isLocal),
   allowPayments: bool(process.env.SMOKE_ALLOW_PAYMENTS, true) && !readOnly,
   dockerHelpers: bool(process.env.SMOKE_DOCKER_HELPERS, false) && !readOnly,

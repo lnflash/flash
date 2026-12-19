@@ -64,19 +64,39 @@ boolean, since each environment sets its own flags.
 Every request has a 20 second timeout (`SMOKE_REQUEST_TIMEOUT_MS`), so a
 resolver that hangs fails the run instead of stalling it.
 
-**Signed-in checks are optional.** Without an account, the specs that need one
-are reported as skipped and only the public surface is checked. To include
-them, export the phone and code of an account listed under `test_accounts` in
-that environment (never on the command line, never in a file in this repo):
+**Signed-in checks are optional.** Without a credential, the specs that need
+an account are reported as skipped and only the public surface is checked.
+
+The credential for a deployed environment is a **read-only API key**, not a
+phone login:
 
 ```bash
-export SMOKE_PHONE_A=... SMOKE_CODE=...
-yarn test:smoke:deployed test
+export SMOKE_API_KEY=fk_...        # never on the command line, never in a file in this repo
+yarn test:smoke:deployed prod
 ```
 
-In GitHub Actions the same values come from the optional repository secrets
-`SMOKE_TEST_PHONE` / `SMOKE_TEST_CODE` and `SMOKE_PROD_PHONE` /
-`SMOKE_PROD_CODE`.
+Mint it once per environment from the account the checks should look at (a
+zero-balance account is best), with the read scopes only:
+
+```graphql
+mutation {
+  apiKeyCreate(input: { name: "post-deploy smoke read-only", scopes: [read_user, read_wallet, read_transactions] }) {
+    errors { message }
+    apiKey { keyId apiKey scopes }   # apiKey is shown once
+  }
+}
+```
+
+Scopes are deny-by-default at the gateway (see `docs/api-keys/USAGE.md`), so
+this key cannot send, create invoices, change settings or manage keys even if
+it leaks, and it can be revoked without touching the account's login. With a
+key the run sends no login either. In GitHub Actions the keys come from the
+optional repository secrets `SMOKE_TEST_API_KEY` and `SMOKE_PROD_API_KEY`; on
+the jumpbox, from `/root/.secrets/smoke-api-key-<env>`.
+
+A phone login (`SMOKE_PHONE_A` + `SMOKE_CODE`, for an account under
+`test_accounts`) still works and is what the mutating TEST tier below needs,
+but it is a full-power credential: keep it out of CI.
 
 **The full UAT tier on TEST.** The specs that write (username, invoices,
 validation sends, bridge/cashout responses, and payments between two funded

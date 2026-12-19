@@ -28,6 +28,15 @@ const assertSendable = (query: string, allowMutation: boolean): void => {
   }
 }
 
+// A session token goes in Authorization; an API key (fk_...) has its own
+// header, since the gateway reserves Authorization for sessions.
+const credentialHeader = (credential: string | undefined): Record<string, string> => {
+  if (!credential) return {}
+  return credential.startsWith("fk_")
+    ? { "X-API-KEY": credential }
+    : { Authorization: `Bearer ${credential}` }
+}
+
 const send = async <T = Record<string, unknown>>(
   query: string,
   variables: Record<string, unknown>,
@@ -39,7 +48,7 @@ const send = async <T = Record<string, unknown>>(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...credentialHeader(token),
     },
     body: JSON.stringify({ query, variables }),
     // A resolver that hangs must fail the run, not stall it until jest gives up.
@@ -92,7 +101,11 @@ export const isUnknownFieldError = (
 const maskPhone = (phone: string): string =>
   SMOKE.isLocal ? phone : `${"*".repeat(Math.max(phone.length - 2, 0))}${phone.slice(-2)}`
 
+// Returns the credential the signed-in specs pass back to gql(): the API key
+// when one is configured (no request is made at all), otherwise a session
+// token from a phone login.
 export const login = async (phone: string, code: string): Promise<string> => {
+  if (SMOKE.apiKey) return SMOKE.apiKey
   if (!phone || !code) throw new Error("login needs SMOKE_PHONE_A/B and SMOKE_CODE")
   const res = await send<{
     userLogin: { authToken: string | null; errors: Array<{ message: string }> }
