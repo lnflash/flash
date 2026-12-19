@@ -15,6 +15,7 @@ import { IbexError, InsufficientIbexBalance } from "@services/ibex/errors"
 import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
 import { withPaymentIdempotency } from "@app/payments/idempotency"
 import { payMarkedBolt11 } from "@app/payments/mark-outgoing-invoice"
+import { trackLnSend } from "@app/payments/ln-send-status"
 import {
   authorizeSend,
   gateSend,
@@ -157,9 +158,16 @@ const LnInvoicePaymentSendMutation = GT.Field<
           paymentRequest,
           senderWalletId: walletId,
           pay: async () => {
-            const PayLightningInvoice = await Ibex.payInvoice({
-              invoice: paymentRequest as Bolt11,
-              accountId: walletId,
+            // trackLnSend keeps what lnInvoicePaymentSendStatus needs to
+            // read this payment's final outcome back later.
+            const PayLightningInvoice = await trackLnSend({
+              paymentRequest,
+              senderWalletId: walletId,
+              pay: () =>
+                Ibex.payInvoice({
+                  invoice: paymentRequest as Bolt11,
+                  accountId: walletId,
+                }),
             })
 
             if (PayLightningInvoice instanceof IbexError) {

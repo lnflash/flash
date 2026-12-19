@@ -357,6 +357,42 @@ export const paymentSendStatusFromIbexLnurlPay = (
   )
 }
 
+/**
+ * The `payment` object of a transaction read (`GET /v2/transaction/{id}`):
+ * the same payment-level fields payInvoiceV2 nests under
+ * `transaction.payment`, not that response's uncorroborated top-level `status`
+ * number. A real settled send is committed at
+ * test/flash/mocks/ibex/transaction-details-captured.ts and fills both
+ * `statusId` and `status.id`.
+ */
+export type IbexTransactionPayment = {
+  hash?: unknown
+  statusId?: number | null
+  status?: { id?: number | null } | null
+  failureId?: number | string | null
+}
+
+/**
+ * Map the payment of an IBEX transaction read to a payment status.
+ *
+ * Read after the send, so the app can learn what became of a payment the send
+ * call reported as still in flight. A recognised `status.id` or `statusId`
+ * decides it. Anything else, including id 0 and an omitted field, is Pending:
+ * the read commits to nothing it was not told. Failure in particular must only
+ * ever come from IBEX saying FAILED, because "failed" sends the user back to
+ * pay again.
+ *
+ * OPEN: only a SUCCEEDED payment has been captured. The FAILED shape (id 3) is
+ * still taken from the vendor's status table; an unexpected shape reads as
+ * Pending, which is what the app showed before this read existed.
+ */
+export const paymentSendStatusFromIbexTransactionPayment = (
+  payment: IbexTransactionPayment | null | undefined,
+): PaymentSendStatus =>
+  statusFromField(payment?.status?.id) ??
+  statusFromField(payment?.statusId) ??
+  PaymentSendStatus.Pending
+
 /** Span attribute + event name for the quiet path. Exported for the tests. */
 export const UNCONFIRMED_SPAN_EVENT = "ibex.payment.unconfirmed"
 

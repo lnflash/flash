@@ -36,6 +36,9 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     onChainTxFee: "read:wallet",
     onChainUsdTxFee: "read:wallet",
     onChainUsdTxFeeAsBtcDenominated: "read:wallet",
+    // The outcome of a send the key's own wallet made: the same reach as the
+    // wallet's transaction list.
+    lnInvoicePaymentSendStatus: "read:wallet",
 
     // ── Mutations: session-only (auth/identity/KYC/cashout/key management) ─
     userLoginUpgrade: "BLOCKED",

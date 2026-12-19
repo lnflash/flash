@@ -1807,6 +1807,18 @@ input LnInvoicePaymentInput
   walletId: WalletId!
 }
 
+input LnInvoicePaymentSendStatusInput
+  @join__type(graph: PUBLIC)
+{
+  """The invoice that was paid."""
+  paymentRequest: LnPaymentRequest!
+
+  """
+  Wallet the invoice was paid from. Must belong to the account of the current user.
+  """
+  walletId: WalletId!
+}
+
 input LnInvoicePaymentStatusInput
   @join__type(graph: PUBLIC)
 {
@@ -2821,6 +2833,13 @@ type Query
   invitePreview(token: String!): InvitePreview
   isFlashNpub(input: IsFlashNpubInput!): IsFlashNpubPayload
   latestAccountUpgradeRequest: AccountUpgradeRequestPayload!
+
+  """
+  The current status of a lightning invoice this wallet paid.
+  A send that answered pending can be read again here until it is success or failed.
+  Status is null when the outcome cannot be read: treat it as unknown, never as failed.
+  """
+  lnInvoicePaymentSendStatus(input: LnInvoicePaymentSendStatusInput!): PaymentSendPayload!
   lnInvoicePaymentStatus(input: LnInvoicePaymentStatusInput!): LnInvoicePaymentStatusPayload!
   me: User
   mobileVersions: [MobileVersions]

@@ -83,6 +83,129 @@ export const deleteInternalTransferInvoice = async ({
   }
 }
 
+type LnSendKey = { paymentHash: string; senderWalletId: string }
+
+const lnSendFilter = ({ paymentHash, senderWalletId }: LnSendKey) => ({
+  paymentHash: { $eq: paymentHash.toLowerCase() },
+  senderWalletId: { $eq: senderWalletId },
+  origin: { $eq: "ln-send" satisfies InternalTransferOrigin },
+})
+
+const updateLnSend = async (
+  key: LnSendKey,
+  update: Record<string, unknown>,
+): Promise<boolean | RepositoryError> => {
+  try {
+    const result = await InternalTransferInvoice.updateOne(lnSendFilter(key), update)
+    return result.matchedCount > 0
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * The ln-send marker doubles as the record of this sender's attempts on the
+ * hash (app/payments/ln-send-status.ts). An attempt is opened before IBEX is
+ * asked to pay and closed by its answer: with the transaction it became, or
+ * with nothing when IBEX refused it outright. An attempt that is never closed
+ * (IBEX timed out or answered 5xx) stays open, which is what stops its
+ * unknown outcome being reported as failed. Each returns whether a marker was
+ * there to update.
+ */
+export const openLnSendAttempt = (key: LnSendKey) =>
+  updateLnSend(key, {
+    $inc: { openAttempts: 1 },
+    $unset: { lastReadStatus: "", lastReadAt: "" },
+  })
+
+export const closeLnSendAttempt = ({
+  ibexTransactionId,
+  ...key
+}: LnSendKey & { ibexTransactionId?: string }) =>
+  updateLnSend(key, {
+    $inc: { openAttempts: -1 },
+    ...(ibexTransactionId
+      ? { $addToSet: { ibexTransactionIds: ibexTransactionId } }
+      : {}),
+    $unset: { lastReadStatus: "", lastReadAt: "" },
+  })
+
+export type LnSendRecord = {
+  ibexTransactionIds: string[]
+  openAttempts: number
+  settled: boolean
+  lastRead?: { status: "pending" | "failed"; at: Date }
+}
+
+/**
+ * This sender's own ln-send marker for the hash, or null. Unlike
+ * isInternalTransferInvoice it answers for one wallet only: it is how a read
+ * of a payment's outcome is tied to the wallet that sent it.
+ */
+export const findLnSend = async (
+  key: LnSendKey,
+): Promise<LnSendRecord | null | RepositoryError> => {
+  try {
+    const row = await InternalTransferInvoice.findOne(lnSendFilter(key), {
+      _id: 0,
+      ibexTransactionIds: 1,
+      openAttempts: 1,
+      sendStatus: 1,
+      lastReadStatus: 1,
+      lastReadAt: 1,
+    }).lean()
+    if (!row) return null
+    const lastReadStatus = row.lastReadStatus as "pending" | "failed" | null | undefined
+    return {
+      ibexTransactionIds: row.ibexTransactionIds ?? [],
+      openAttempts: row.openAttempts ?? 0,
+      settled: row.sendStatus === "success",
+      lastRead:
+        lastReadStatus && row.lastReadAt
+          ? { status: lastReadStatus, at: row.lastReadAt }
+          : undefined,
+    }
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/** One of the sender's transactions for the hash settled. Final. */
+export const markLnSendSettled = (key: LnSendKey) =>
+  updateLnSend(key, {
+    $set: { sendStatus: "success" },
+    $unset: { lastReadStatus: "", lastReadAt: "" },
+  })
+
+/**
+ * Remembers a non-final answer for a short while. Only written while the
+ * attempts it was read from are still the only ones: a newer attempt drops it.
+ */
+export const noteLnSendRead = async ({
+  status,
+  at,
+  readFrom,
+  ...key
+}: LnSendKey & {
+  status: "pending" | "failed"
+  at: Date
+  readFrom: { ibexTransactionIds: string[]; openAttempts: number }
+}): Promise<true | RepositoryError> => {
+  try {
+    await InternalTransferInvoice.updateOne(
+      {
+        ...lnSendFilter(key),
+        ibexTransactionIds: { $eq: readFrom.ibexTransactionIds },
+        openAttempts: { $eq: readFrom.openAttempts },
+      },
+      { $set: { lastReadStatus: status, lastReadAt: at } },
+    )
+    return true
+  } catch (error) {
+    return toError(error)
+  }
+}
+
 export type InternalTransferInvoiceRecord = {
   paymentHash: string
   senderWalletId?: string

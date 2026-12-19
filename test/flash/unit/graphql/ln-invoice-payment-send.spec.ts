@@ -102,6 +102,16 @@ jest.mock("@app/payments/mark-outgoing-invoice", () => ({
   },
 }))
 
+// The send is tracked so lnInvoicePaymentSendStatus can read its outcome back.
+// Passthrough: the tracking itself is covered in ln-send-status.spec.ts.
+const mockTrackLnSend = jest.fn()
+jest.mock("@app/payments/ln-send-status", () => ({
+  trackLnSend: async ({ pay, ...args }: { pay: () => Promise<unknown> }) => {
+    mockTrackLnSend(args)
+    return pay()
+  },
+}))
+
 import { ErrorLevel } from "@domain/shared"
 import { WithdrawalLimitsExceededError } from "@domain/errors"
 import { LnInvoiceDecodeError } from "@domain/bitcoin/lightning/errors"
@@ -506,5 +516,27 @@ describe("lnInvoicePaymentSend Flash-to-Flash split marker (ENG-653)", () => {
 
     expect(mockPayInvoice).not.toHaveBeenCalled()
     expect(result.status).toBe("failed")
+  })
+})
+
+describe("lnInvoicePaymentSend tracks the send for the status read", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockSendGuardMode.mockReturnValue("log-only")
+  })
+
+  it("pays IBEX through trackLnSend, for the paying wallet and invoice", async () => {
+    mockPayInvoice.mockResolvedValue({
+      transaction: { id: "ibex-tx-1", payment: { status: { id: 1 } } },
+    })
+
+    const result = await resolvePayment()
+
+    expect(result.status).toBe("pending")
+    expect(mockTrackLnSend).toHaveBeenCalledWith({
+      paymentRequest: "lnbc1",
+      senderWalletId: "wallet-1",
+    })
+    expect(mockPayInvoice).toHaveBeenCalledTimes(1)
   })
 })
