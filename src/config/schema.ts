@@ -1158,6 +1158,20 @@ export const configSchema = {
       required: ["enabled", "minimum", "maximum", "accountLevel"],
       default: { enabled: true },
     },
+    jmdDisplayRate: {
+      type: "object",
+      properties: {
+        // false: JMD display prices come from the market price feed (as before).
+        // true: JMD display prices use the cashout settlement rate from ERPNext
+        // (the weekly NCB buying rate), so balances, JMD-typed amounts and
+        // cashout all quote one rate.
+        useCashoutRate: { type: "boolean", default: false },
+        // How often each process re-reads the rate from ERPNext.
+        refreshSeconds: { type: "integer", minimum: 10, default: 60 },
+      },
+      additionalProperties: false,
+      default: { useCashoutRate: false, refreshSeconds: 60 },
+    },
     topup: {
       type: "object",
       properties: {

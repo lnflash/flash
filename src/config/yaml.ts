@@ -711,6 +711,14 @@ export const Cashout = {
   },
 }
 
+// Which rate prices JMD as a display currency. Off (default): the market price
+// feed. On: the cashout settlement rate (ERPNext Currency Exchange, NCB buying
+// side), so a JMD balance matches what a cashout would pay.
+export const JmdDisplayRate = {
+  useCashoutRate: (yamlConfig.jmdDisplayRate?.useCashoutRate ?? false) as boolean,
+  refreshSeconds: (yamlConfig.jmdDisplayRate?.refreshSeconds ?? 60) as Seconds,
+}
+
 export const Topup = {
   Enabled: (yamlConfig.topup?.enabled ?? false) as boolean,
 }
