@@ -83,27 +83,86 @@ export const deleteInternalTransferInvoice = async ({
   }
 }
 
+type LnSendKey = { paymentHash: string; senderWalletId: string }
+
+const lnSendFilter = ({ paymentHash, senderWalletId }: LnSendKey) => ({
+  paymentHash: { $eq: paymentHash.toLowerCase() },
+  senderWalletId: { $eq: senderWalletId },
+  origin: { $eq: "ln-send" satisfies InternalTransferOrigin },
+})
+
+export type LnSendFinalStatus = "success" | "failed"
+
 /**
- * True while this sender's own marker for the hash and origin exists. Unlike
+ * Notes, on this sender's ln-send marker, the IBEX transaction of its latest
+ * attempt on the hash, and forgets the outcome stored for an earlier attempt.
+ * Returns whether a marker was there to update.
+ */
+export const recordLnSendTransaction = async ({
+  paymentHash,
+  senderWalletId,
+  ibexTransactionId,
+}: LnSendKey & { ibexTransactionId: string }): Promise<boolean | RepositoryError> => {
+  try {
+    const result = await InternalTransferInvoice.updateOne(
+      lnSendFilter({ paymentHash, senderWalletId }),
+      { $set: { ibexTransactionId }, $unset: { sendStatus: "" } },
+    )
+    return result.matchedCount > 0
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * This sender's own ln-send marker for the hash, or null. Unlike
  * isInternalTransferInvoice it answers for one wallet only: it is how a read
  * of a payment's outcome is tied to the wallet that sent it.
  */
-export const hasInternalTransferInvoice = async ({
+export const findLnSend = async (
+  key: LnSendKey,
+): Promise<
+  { ibexTransactionId?: string; sendStatus?: LnSendFinalStatus } | null | RepositoryError
+> => {
+  try {
+    const row = await InternalTransferInvoice.findOne(lnSendFilter(key), {
+      _id: 0,
+      ibexTransactionId: 1,
+      sendStatus: 1,
+    }).lean()
+    if (!row) return null
+    return {
+      ibexTransactionId: row.ibexTransactionId ?? undefined,
+      sendStatus: (row.sendStatus as LnSendFinalStatus | null | undefined) ?? undefined,
+    }
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * Stores the final outcome of the attempt `ibexTransactionId` names, so later
+ * reads need not ask IBEX again. A newer attempt (another transaction id) is
+ * left alone.
+ */
+export const storeLnSendFinalStatus = async ({
   paymentHash,
   senderWalletId,
-  origin,
-}: {
-  paymentHash: string
-  senderWalletId: string
-  origin: InternalTransferOrigin
-}): Promise<boolean | RepositoryError> => {
+  ibexTransactionId,
+  sendStatus,
+}: LnSendKey & {
+  ibexTransactionId: string
+  sendStatus: LnSendFinalStatus
+}): Promise<true | RepositoryError> => {
   try {
-    const found = await InternalTransferInvoice.exists({
-      paymentHash: { $eq: paymentHash.toLowerCase() },
-      senderWalletId: { $eq: senderWalletId },
-      origin: { $eq: origin },
-    })
-    return found !== null
+    await InternalTransferInvoice.updateOne(
+      {
+        ...lnSendFilter({ paymentHash, senderWalletId }),
+        ibexTransactionId: { $eq: ibexTransactionId },
+      },
+      { $set: { sendStatus } },
+    )
+    return true
   } catch (error) {
     return toError(error)
   }

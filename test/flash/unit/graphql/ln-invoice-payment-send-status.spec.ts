@@ -1,5 +1,5 @@
 const mockGetLnSendStatus = jest.fn()
-jest.mock("@app/payments/get-ln-send-status", () => ({
+jest.mock("@app/payments/ln-send-status", () => ({
   getLnSendStatus: (args: unknown) => mockGetLnSendStatus(args),
 }))
 

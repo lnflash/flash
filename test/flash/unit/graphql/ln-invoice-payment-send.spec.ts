@@ -102,6 +102,12 @@ jest.mock("@app/payments/mark-outgoing-invoice", () => ({
   },
 }))
 
+// The send notes which IBEX transaction it became, for lnInvoicePaymentSendStatus.
+const mockRecordLnSendAttempt = jest.fn()
+jest.mock("@app/payments/ln-send-status", () => ({
+  recordLnSendAttempt: (args: unknown) => mockRecordLnSendAttempt(args),
+}))
+
 import { ErrorLevel } from "@domain/shared"
 import { WithdrawalLimitsExceededError } from "@domain/errors"
 import { LnInvoiceDecodeError } from "@domain/bitcoin/lightning/errors"
@@ -506,5 +512,35 @@ describe("lnInvoicePaymentSend Flash-to-Flash split marker (ENG-653)", () => {
 
     expect(mockPayInvoice).not.toHaveBeenCalled()
     expect(result.status).toBe("failed")
+  })
+})
+
+describe("lnInvoicePaymentSend notes the IBEX transaction of the send", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockSendGuardMode.mockReturnValue("log-only")
+  })
+
+  it("passes the transaction id IBEX answered with", async () => {
+    mockPayInvoice.mockResolvedValue({
+      transaction: { id: "ibex-tx-1", payment: { status: { id: 1 } } },
+    })
+
+    const result = await resolvePayment()
+
+    expect(result.status).toBe("pending")
+    expect(mockRecordLnSendAttempt).toHaveBeenCalledWith({
+      paymentRequest: "lnbc1",
+      senderWalletId: "wallet-1",
+      ibexTransactionId: "ibex-tx-1",
+    })
+  })
+
+  it("notes nothing when IBEX refused the send", async () => {
+    mockPayInvoice.mockResolvedValue(new IbexError(new Error("some 400")))
+
+    await resolvePayment()
+
+    expect(mockRecordLnSendAttempt).not.toHaveBeenCalled()
   })
 })

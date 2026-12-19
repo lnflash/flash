@@ -15,6 +15,7 @@ import { IbexError, InsufficientIbexBalance } from "@services/ibex/errors"
 import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
 import { withPaymentIdempotency } from "@app/payments/idempotency"
 import { payMarkedBolt11 } from "@app/payments/mark-outgoing-invoice"
+import { recordLnSendAttempt } from "@app/payments/ln-send-status"
 import {
   authorizeSend,
   gateSend,
@@ -165,6 +166,14 @@ const LnInvoicePaymentSendMutation = GT.Field<
             if (PayLightningInvoice instanceof IbexError) {
               return PayLightningInvoice
             }
+
+            // So lnInvoicePaymentSendStatus can read this payment's final
+            // outcome back later. Never throws and never changes the answer.
+            await recordLnSendAttempt({
+              paymentRequest,
+              senderWalletId: walletId,
+              ibexTransactionId: PayLightningInvoice.transaction?.id,
+            })
 
             return paymentSendStatusOrPending(PayLightningInvoice)
           },

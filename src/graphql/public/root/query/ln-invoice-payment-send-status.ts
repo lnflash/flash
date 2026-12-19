@@ -1,6 +1,6 @@
 import dedent from "dedent"
 
-import { getLnSendStatus } from "@app/payments/get-ln-send-status"
+import { getLnSendStatus } from "@app/payments/ln-send-status"
 
 import { InputValidationError } from "@graphql/error"
 import { mapError } from "@graphql/error-map"
@@ -40,7 +40,7 @@ const LnInvoicePaymentSendStatusQuery = GT.Field<
   type: GT.NonNull(PaymentSendPayload),
   description: dedent`The current status of a lightning invoice this wallet paid with lnInvoicePaymentSend.
   A send that answered pending can be read again here until it is success or failed.
-  Status is null when this wallet has no record of sending the invoice.`,
+  Status is null when there is no send of this invoice by this wallet to read.`,
   args: {
     input: { type: GT.NonNull(LnInvoicePaymentSendStatusInput) },
   },

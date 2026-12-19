@@ -358,22 +358,22 @@ export const paymentSendStatusFromIbexLnurlPay = (
 }
 
 /**
- * The `GET /payment/from-hash/{hash}` shape: the payment object itself, so the
- * status sits at the top level as `statusId` and a nested `status.id`, with
- * `failureId` / `failureReason` beside them. These are the same payment-level
- * fields payInvoiceV2 nests under `transaction.payment`, not that response's
- * uncorroborated top-level `status` number.
+ * The `payment` object of a transaction read (`GET /v2/transaction/{id}`):
+ * the same payment-level fields payInvoiceV2 nests under
+ * `transaction.payment`, not that response's uncorroborated top-level `status`
+ * number. A real settled send is committed at
+ * test/flash/mocks/ibex/transaction-details-captured.ts and fills both
+ * `statusId` and `status.id`.
  */
-export type IbexPaymentInfoResponse = {
+export type IbexTransactionPayment = {
   hash?: unknown
   statusId?: number | null
   status?: { id?: number | null } | null
   failureId?: number | string | null
-  failureReason?: { id?: number | null; name?: unknown } | null
 }
 
 /**
- * Map an IBEX payment read (`/payment/from-hash`) to a payment status.
+ * Map the payment of an IBEX transaction read to a payment status.
  *
  * Read after the send, so the app can learn what became of a payment the send
  * call reported as still in flight. A recognised `status.id` or `statusId`
@@ -382,16 +382,15 @@ export type IbexPaymentInfoResponse = {
  * ever come from IBEX saying FAILED, because "failed" sends the user back to
  * pay again.
  *
- * OPEN: schema-derived, like the other readers here. The vendor's example for
- * this endpoint has every string empty and `statusId: 1`; no real response has
- * been captured yet. An unexpected shape reads as Pending, which is what the
- * app showed before this read existed.
+ * OPEN: only a SUCCEEDED payment has been captured. The FAILED shape (id 3) is
+ * still taken from the vendor's status table; an unexpected shape reads as
+ * Pending, which is what the app showed before this read existed.
  */
-export const paymentSendStatusFromIbexPaymentInfo = (
-  response: IbexPaymentInfoResponse | null | undefined,
+export const paymentSendStatusFromIbexTransactionPayment = (
+  payment: IbexTransactionPayment | null | undefined,
 ): PaymentSendStatus =>
-  statusFromField(response?.status?.id) ??
-  statusFromField(response?.statusId) ??
+  statusFromField(payment?.status?.id) ??
+  statusFromField(payment?.statusId) ??
   PaymentSendStatus.Pending
 
 /** Span attribute + event name for the quiet path. Exported for the tests. */
