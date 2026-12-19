@@ -13,7 +13,11 @@ The repository variable `RELEASE_MODE` controls writes.
 | unset or `shadow` | Builds and computes everything and writes nothing. The run summary shows the version, the notes and the chart diff it would have produced. Safe next to Concourse. |
 | `live` | Pushes images, tags and publishes the release, opens the charts pull request. Only on `main`. Pause the Concourse pipeline first. |
 
-To roll back, set `RELEASE_MODE` back to `shadow` and unpause Concourse.
+To roll back, set `RELEASE_MODE` back to `shadow`. Before unpausing Concourse,
+set its version file (`app-version` in the GCS bucket `flash-concourse`) to the
+newest release tag. Concourse reads its last version from that file, which the
+workflow never updates, so without this step it would reuse version numbers
+that were already released.
 
 ## Credentials
 

@@ -18,29 +18,40 @@ mkdir -p "$OUT_DIR"
 head_sha="$(git rev-parse HEAD)"
 
 # Release tags are bare semver (0.9.114), no "v" prefix.
-prev_version="$(git tag --list --sort=-v:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)"
+semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+prev_version="$(git tag --merged HEAD --list --sort=-v:refname | grep -E "$semver" | head -n1 || true)"
+newest_version="$(git tag --list --sort=-v:refname | grep -E "$semver" | head -n1 || true)"
 
 if [[ -z "$prev_version" ]]; then
-  echo "No release tag found. Refusing to guess a first version." >&2
+  echo "No release tag found in the history of HEAD. Refusing to guess a first version." >&2
   exit 1
 fi
 
 prev_sha="$(git rev-list -n 1 "$prev_version")"
 echo "Previous version: ${prev_version} (${prev_sha})"
 
+# A newer release tag that HEAD does not contain. Either HEAD is an older
+# commit (a re-run of an old build), or the tag sits off this branch, where
+# it would otherwise collide with the next version number.
+if [[ "$newest_version" != "$prev_version" ]]; then
+  newest_sha="$(git rev-list -n 1 "$newest_version")"
+  if git merge-base --is-ancestor "$head_sha" "$newest_sha"; then
+    echo "Release ${newest_version} already contains HEAD, so HEAD is older than the last release."
+    echo "$newest_version" > "$OUT_DIR/version"
+    : > "$OUT_DIR/notes.md"
+    echo stale > "$OUT_DIR/action"
+    exit 0
+  fi
+  echo "Release tag ${newest_version} (${newest_sha}) is not in the history of HEAD." >&2
+  echo "Refusing to release until that tag is removed or its commit is merged." >&2
+  exit 1
+fi
+
 if [[ "$prev_sha" == "$head_sha" ]]; then
   echo "HEAD is already released as ${prev_version}."
   echo "$prev_version" > "$OUT_DIR/version"
   : > "$OUT_DIR/notes.md"
   echo existing > "$OUT_DIR/action"
-  exit 0
-fi
-
-if ! git merge-base --is-ancestor "$prev_sha" "$head_sha"; then
-  echo "Release ${prev_version} is not an ancestor of HEAD, so HEAD is older than the last release."
-  echo "$prev_version" > "$OUT_DIR/version"
-  : > "$OUT_DIR/notes.md"
-  echo stale > "$OUT_DIR/action"
   exit 0
 fi
 

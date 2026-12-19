@@ -61,10 +61,37 @@ jobs:
       - run: yarn install --frozen-lockfile
       - run: make unit-in-ci
 
+  # Decides up front whether this commit is still the newest one. A re-run of
+  # an old build must not move :edge back to older images.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Install git-cliff
+        run: npm install --global --ignore-scripts "git-cliff@${GIT_CLIFF_VERSION}"
+      - name: Check this commit against the last release
+        id: plan
+        run: |
+          ci/gha/release-version.sh
+          echo "action=$(cat release-out/action)" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.name }} image
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      PUSH: ${{ vars.RELEASE_MODE == 'live' && github.ref == 'refs/heads/main' && needs.plan.outputs.action != 'stale' }}
     permissions:
       contents: read
       id-token: write # Docker Hub OIDC sign-in
@@ -114,7 +141,7 @@ jobs:
           echo "::error::RELEASE_MODE is live but no Docker Hub credentials are configured."
           exit 1
 
-      - name: Build${{ env.LIVE == 'true' && ' and push :edge' || ' (shadow, not pushed)' }}
+      - name: Build${{ env.PUSH == 'true' && ' and push :edge' || ' (not pushed)' }}
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -122,7 +149,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           build-args: |
             COMMITHASH=${{ github.sha }}
-          push: ${{ env.LIVE == 'true' }}
+          push: ${{ env.PUSH == 'true' }}
           tags: ${{ env.REGISTRY }}/${{ matrix.image }}:edge
           # One plain image manifest per tag, as Concourse pushed. The charts
           # smoketest and the clusters pull these by digest.
@@ -137,16 +164,17 @@ jobs:
           NAME: ${{ matrix.name }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          if [[ "$LIVE" == "true" && -z "$DIGEST" ]]; then
+          if [[ "$PUSH" == "true" && -z "$DIGEST" ]]; then
             echo "::error::The push returned no digest."
             exit 1
           fi
           echo "${NAME}=${DIGEST}" >> "$GITHUB_OUTPUT"
-          echo "- \`${NAME}\`: \`${DIGEST:-not pushed (shadow)}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`${NAME}\`: \`${DIGEST:-not pushed}\`" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: Release
-    needs: [unit-test, build]
+    needs: [plan, unit-test, build]
+    if: needs.plan.outputs.action != 'stale'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -182,7 +210,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sign in to Docker Hub (OIDC)
-        if: env.LIVE == 'true' && steps.version.outputs.action == 'release' && vars.DOCKERHUB_OIDC_CONNECTIONID != ''
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale' && vars.DOCKERHUB_OIDC_CONNECTIONID != ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         env:
           DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
@@ -190,16 +218,18 @@ jobs:
           username: ${{ vars.DOCKERHUB_ORGANIZATION || 'lnflash' }}
 
       - name: Sign in to Docker Hub (access token)
-        if: env.LIVE == 'true' && steps.version.outputs.action == 'release' && vars.DOCKERHUB_OIDC_CONNECTIONID == ''
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale' && vars.DOCKERHUB_OIDC_CONNECTIONID == ''
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Concourse tagged the app and migrate images with the version and
-      # :latest. The websocket image only ever had :edge.
+      # :latest. The websocket image only ever had :edge. On a full re-run of
+      # an already released commit the images were rebuilt, so the tags move to
+      # the new digests and stay equal to what the chart pull request pins.
       - name: Tag versioned images
-        if: env.LIVE == 'true' && steps.version.outputs.action == 'release'
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale'
         env:
           VERSION: ${{ steps.version.outputs.version }}
           APP_DIGEST: ${{ needs.build.outputs.app }}
@@ -228,8 +258,8 @@ jobs:
 
   bump-chart:
     name: Bump image in chart
-    needs: [build, release]
-    if: needs.release.outputs.action != 'stale'
+    needs: [plan, build, release]
+    if: needs.plan.outputs.action != 'stale'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -272,8 +302,9 @@ jobs:
           repository: ${{ env.CHARTS_REPO }}
           ref: ${{ env.CHARTS_BRANCH }}
           path: charts
-          token: ${{ steps.app.outputs.token || secrets.CHARTS_PAT || github.token }}
-          persist-credentials: ${{ env.LIVE == 'true' }}
+          # lnflash/charts is public. The write token is not stored in this
+          # checkout; it is handed to git only in the push step below.
+          persist-credentials: false
 
       - name: Install git-cliff
         run: npm install --global --ignore-scripts "git-cliff@${GIT_CLIFF_VERSION}"
@@ -321,6 +352,7 @@ jobs:
           BREAKING: ${{ steps.bump.outputs.breaking }}
           APP_DIGEST: ${{ needs.build.outputs.app }}
         run: |
+          gh auth setup-git
           git config user.email "bot@flash.io"
           git config user.name "CI Bot"
           git checkout -B "$BOT_BRANCH"
