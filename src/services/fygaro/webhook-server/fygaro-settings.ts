@@ -40,6 +40,7 @@ export type FygaroSettings = {
 const CACHE_TTL_MS = 60_000
 
 let cache: { value: FygaroSettings | undefined; at: number } | undefined
+let inFlight: Promise<FygaroSettings | undefined> | undefined
 
 // Validates the raw doctype into a typed FygaroSettings, or undefined when any
 // fee-relevant field is missing / non-numeric / negative (i.e. "garbage").
@@ -92,14 +93,7 @@ export const validateFygaroSettings = (
   }
 }
 
-/**
- * Returns the current Fygaro Settings, or `undefined` when unavailable
- * (ERPNext unreachable, no row, or a malformed row). Memoised for ~60s.
- */
-export const getFygaroSettings = async (): Promise<FygaroSettings | undefined> => {
-  const now = Date.now()
-  if (cache && now - cache.at < CACHE_TTL_MS) return cache.value
-
+const readFygaroSettings = async (now: number): Promise<FygaroSettings | undefined> => {
   const doc = ErpNext?.getFygaroSettings ? await ErpNext.getFygaroSettings() : undefined
   if (doc instanceof Error) {
     baseLogger.warn(
@@ -118,7 +112,26 @@ export const getFygaroSettings = async (): Promise<FygaroSettings | undefined> =
   return validated
 }
 
+/**
+ * Returns the current Fygaro Settings, or `undefined` when unavailable
+ * (ERPNext unreachable, no row, or a malformed row). Memoised for ~60s.
+ */
+export const getFygaroSettings = async (): Promise<FygaroSettings | undefined> => {
+  const now = Date.now()
+  if (cache && now - cache.at < CACHE_TTL_MS) return cache.value
+
+  // Single flight: while one read is in the air every caller shares it, so a
+  // slow ERPNext gets one request per TTL rather than one per waiting caller.
+  if (!inFlight) {
+    inFlight = readFygaroSettings(now).finally(() => {
+      inFlight = undefined
+    })
+  }
+  return inFlight
+}
+
 /** Test-only: clears the module cache so specs start from a cold read. */
 export const _resetFygaroSettingsCache = (): void => {
   cache = undefined
+  inFlight = undefined
 }

@@ -140,6 +140,23 @@ describe("getFygaroSettings", () => {
     expect((await getFygaroSettings())?.processorFeePercent).toBe(2.99)
   })
 
+  it("shares one ERPNext read between callers that arrive while it is in flight", async () => {
+    let release: (doc: typeof GOOD_DOC) => void = () => undefined
+    mockGetFygaroSettings.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+
+    const first = getFygaroSettings()
+    const second = getFygaroSettings()
+    release({ ...GOOD_DOC })
+
+    expect(await first).toBeDefined()
+    expect(await second).toEqual(await first)
+    expect(mockGetFygaroSettings).toHaveBeenCalledTimes(1)
+  })
+
   it("treats a malformed row as unavailable", async () => {
     mockGetFygaroSettings.mockResolvedValue({ ...GOOD_DOC, processor_fee_percent: "N/A" })
     expect(await getFygaroSettings()).toBeUndefined()

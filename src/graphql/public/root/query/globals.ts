@@ -20,6 +20,16 @@ import Globals from "@graphql/public/types/object/globals"
 
 const feesConfig = getFeesConfig()
 
+const FYGARO_SETTINGS_WAIT_MS = 1_500
+
+// Resolves to `undefined` if `promise` has not settled within `ms`. The
+// underlying read keeps running and fills the settings cache for later calls.
+const withinMs = <T>(promise: Promise<T>, ms: number): Promise<T | undefined> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(undefined), ms)
+    promise.then(resolve, () => resolve(undefined)).finally(() => clearTimeout(timer))
+  })
+
 const GlobalsQuery = GT.Field({
   type: Globals,
   resolve: async () => {
@@ -28,7 +38,9 @@ const GlobalsQuery = GT.Field({
 
     // Fee params for the card-topup "you'll receive $X" preview. Sourced from
     // the cached Fygaro Settings; null when unavailable so the app degrades.
-    const fygaroSettings = await getFygaroSettings()
+    // Bounded wait: `globals` is the app's startup query, so a slow ERPNext
+    // must cost it the fee preview (null), never the whole response.
+    const fygaroSettings = await withinMs(getFygaroSettings(), FYGARO_SETTINGS_WAIT_MS)
 
     return {
       nodesIds: [],

@@ -63,6 +63,26 @@ describe("globals query — fygaroTopup", () => {
     expect(result.fygaroTopup).toBeNull()
   })
 
+  it("answers without the fee preview when Fygaro Settings never arrive", async () => {
+    jest.useFakeTimers()
+    try {
+      mockGetFygaroSettings.mockReturnValue(new Promise(() => undefined))
+
+      const pending = resolveGlobals()
+      await jest.advanceTimersByTimeAsync(1_500)
+
+      expect((await pending).fygaroTopup).toBeNull()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it("answers without the fee preview when the settings read rejects", async () => {
+    mockGetFygaroSettings.mockRejectedValue(new Error("boom"))
+
+    expect((await resolveGlobals()).fygaroTopup).toBeNull()
+  })
+
   it("maps each field from its exact settings source (no swaps)", async () => {
     mockGetFygaroSettings.mockResolvedValue({ ...SETTINGS })
 

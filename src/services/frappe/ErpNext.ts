@@ -322,6 +322,8 @@ export type AllowedCountryDoc = {
   flash_allowed?: number | boolean | string
 }
 
+const FYGARO_SETTINGS_TIMEOUT_MS = 5_000
+
 export class ErpNext {
   url: string
   headers: Record<string, string>
@@ -1142,7 +1144,10 @@ export class ErpNext {
     try {
       const resp = await axios.get(
         `${this.url}/api/resource/${encodeURIComponent("Fygaro Settings")}/${encodeURIComponent("Fygaro Settings")}`,
-        { headers: this.headers },
+        // Bounded: the public `globals` query and the payment webhook both wait
+        // on this read, so an ERPNext that accepts the connection but never
+        // answers must fail here rather than hang its callers.
+        { headers: this.headers, timeout: FYGARO_SETTINGS_TIMEOUT_MS },
       )
       const data = resp.data?.data
       if (!data)
