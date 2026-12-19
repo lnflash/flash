@@ -10,10 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-      - uses: carvel-dev/setup-action@v1
+      - uses: carvel-dev/setup-action@v2
         with:
           # Without a token the action looks up releases anonymously and fails
           # when the runner's shared address is over GitHub's rate limit.
