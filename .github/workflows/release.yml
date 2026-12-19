@@ -1,0 +1,375 @@
+# Replaces the Concourse pipeline in ci/flash-pipeline.yml.
+#
+# On every push to main:
+#   unit-test   run the unit tests                    (Concourse: test-unit)
+#   build       build the app, migrate and websocket images and push them as
+#               :edge                                 (Concourse: build-*-edge-image)
+#   release     work out the next version, tag the app and migrate images with
+#               it, publish the GitHub release        (Concourse: release)
+#   bump-chart  open the image bump pull request in lnflash/charts
+#                                                     (Concourse: bump-image-in-chart)
+#
+# The repository variable RELEASE_MODE decides whether anything is written:
+#   unset or "shadow"  build and compute everything, write nothing. Images are
+#                      not pushed, no tag or release is made, no pull request
+#                      is opened. The run summary shows what would have
+#                      happened. Safe to run next to Concourse.
+#   "live"             do it for real. Only on main. Pause the Concourse
+#                      pipeline first, or both will release the same commit.
+#
+# Credentials (see ci/gha/README.md):
+#   Docker Hub   vars.DOCKERHUB_OIDC_CONNECTIONID (OIDC, no secret), or
+#                vars.DOCKERHUB_USERNAME + secrets.DOCKERHUB_TOKEN
+#   charts repo  vars.FLASH_CI_APP_CLIENT_ID (GitHub App, OIDC or
+#                secrets.FLASH_CI_APP_PRIVATE_KEY), or secrets.CHARTS_PAT
+#   This repo    the built-in token
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One release at a time, in order. A run is never cancelled part way through.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: docker.io/lnflash
+  LIVE: ${{ vars.RELEASE_MODE == 'live' && github.ref == 'refs/heads/main' }}
+  GIT_CLIFF_VERSION: 2.14.2
+
+jobs:
+  unit-test:
+    name: Unit test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: yarn
+      - run: yarn install --frozen-lockfile
+      - run: make unit-in-ci
+
+  # Decides up front whether this commit is still the newest one. A re-run of
+  # an old build must not move :edge back to older images.
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Install git-cliff
+        run: npm install --global --ignore-scripts "git-cliff@${GIT_CLIFF_VERSION}"
+      - name: Check this commit against the last release
+        id: plan
+        run: |
+          ci/gha/release-version.sh
+          echo "action=$(cat release-out/action)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.name }} image
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PUSH: ${{ vars.RELEASE_MODE == 'live' && github.ref == 'refs/heads/main' && needs.plan.outputs.action != 'stale' }}
+    permissions:
+      contents: read
+      id-token: write # Docker Hub OIDC sign-in
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: app
+            image: flash-app
+            dockerfile: Dockerfile
+          - name: migrate
+            image: galoy-app-migrate
+            dockerfile: Dockerfile-migrate
+          - name: websocket
+            image: galoy-app-websocket
+            dockerfile: Dockerfile-websocket
+    outputs:
+      # Each matrix leg fills in only its own key.
+      app: ${{ steps.digest.outputs.app }}
+      migrate: ${{ steps.digest.outputs.migrate }}
+      websocket: ${{ steps.digest.outputs.websocket }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Sign in to Docker Hub (OIDC)
+        if: vars.DOCKERHUB_OIDC_CONNECTIONID != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+        with:
+          username: ${{ vars.DOCKERHUB_ORGANIZATION || 'lnflash' }}
+
+      - name: Sign in to Docker Hub (access token)
+        if: vars.DOCKERHUB_OIDC_CONNECTIONID == '' && vars.DOCKERHUB_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Refuse to go live without Docker Hub credentials
+        if: env.LIVE == 'true' && vars.DOCKERHUB_OIDC_CONNECTIONID == '' && vars.DOCKERHUB_USERNAME == ''
+        run: |
+          echo "::error::RELEASE_MODE is live but no Docker Hub credentials are configured."
+          exit 1
+
+      - name: Build${{ env.PUSH == 'true' && ' and push :edge' || ' (not pushed)' }}
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: |
+            COMMITHASH=${{ github.sha }}
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ env.REGISTRY }}/${{ matrix.image }}:edge
+          # One plain image manifest per tag, as Concourse pushed. The charts
+          # smoketest and the clusters pull these by digest.
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+
+      - name: Record digest
+        id: digest
+        env:
+          NAME: ${{ matrix.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [[ "$PUSH" == "true" && -z "$DIGEST" ]]; then
+            echo "::error::The push returned no digest."
+            exit 1
+          fi
+          echo "${NAME}=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "- \`${NAME}\`: \`${DIGEST:-not pushed}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Release
+    needs: [plan, unit-test, build]
+    if: needs.plan.outputs.action != 'stale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # create the tag and the GitHub release
+      id-token: write # Docker Hub OIDC sign-in
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      action: ${{ steps.version.outputs.action }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Install git-cliff
+        run: npm install --global --ignore-scripts "git-cliff@${GIT_CLIFF_VERSION}"
+
+      - name: Work out version and notes
+        id: version
+        run: |
+          ci/gha/release-version.sh
+          version="$(cat release-out/version)"
+          action="$(cat release-out/action)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "action=${action}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Release"
+            echo "- mode: $([[ "$LIVE" == "true" ]] && echo live || echo shadow)"
+            echo "- version: \`${version}\` (${action})"
+            echo
+            cat release-out/notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign in to Docker Hub (OIDC)
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale' && vars.DOCKERHUB_OIDC_CONNECTIONID != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKERHUB_OIDC_CONNECTIONID: ${{ vars.DOCKERHUB_OIDC_CONNECTIONID }}
+        with:
+          username: ${{ vars.DOCKERHUB_ORGANIZATION || 'lnflash' }}
+
+      - name: Sign in to Docker Hub (access token)
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale' && vars.DOCKERHUB_OIDC_CONNECTIONID == ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Concourse tagged the app and migrate images with the version and
+      # :latest. The websocket image only ever had :edge. On a full re-run of
+      # an already released commit the images were rebuilt, so the tags move to
+      # the new digests and stay equal to what the chart pull request pins.
+      - name: Tag versioned images
+        if: env.LIVE == 'true' && steps.version.outputs.action != 'stale'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          APP_DIGEST: ${{ needs.build.outputs.app }}
+          MIGRATE_DIGEST: ${{ needs.build.outputs.migrate }}
+        run: |
+          docker buildx imagetools create \
+            --tag "${REGISTRY}/flash-app:${VERSION}" \
+            --tag "${REGISTRY}/flash-app:latest" \
+            "${REGISTRY}/flash-app@${APP_DIGEST}"
+          docker buildx imagetools create \
+            --tag "${REGISTRY}/galoy-app-migrate:${VERSION}" \
+            --tag "${REGISTRY}/galoy-app-migrate:latest" \
+            "${REGISTRY}/galoy-app-migrate@${MIGRATE_DIGEST}"
+
+      - name: Publish GitHub release
+        if: env.LIVE == 'true' && steps.version.outputs.action == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v${VERSION} Release" \
+            --notes-file release-out/notes.md
+
+  bump-chart:
+    name: Bump image in chart
+    needs: [plan, build, release]
+    if: needs.plan.outputs.action != 'stale'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # GitHub App sign-in without a stored key
+    env:
+      CHARTS_REPO: lnflash/charts
+      CHARTS_BRANCH: main
+      BOT_BRANCH: bot-bump-flash-image
+      HAS_CHARTS_PAT: ${{ secrets.CHARTS_PAT != '' }}
+    steps:
+      - name: Refuse to go live without a charts token
+        if: env.LIVE == 'true' && vars.FLASH_CI_APP_CLIENT_ID == '' && env.HAS_CHARTS_PAT != 'true'
+        run: |
+          echo "::error::RELEASE_MODE is live but there is no token that can write to ${CHARTS_REPO}."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: flash
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A short-lived token limited to the charts repo. A pull request opened
+      # with it starts the charts checks, which the built-in token cannot do.
+      - name: Get charts token (GitHub App)
+        id: app
+        if: vars.FLASH_CI_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.FLASH_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FLASH_CI_APP_PRIVATE_KEY }}
+          owner: lnflash
+          repositories: charts
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.CHARTS_REPO }}
+          ref: ${{ env.CHARTS_BRANCH }}
+          path: charts
+          # lnflash/charts is public. The write token is not stored in this
+          # checkout; it is handed to git only in the push step below.
+          persist-credentials: false
+
+      - name: Install git-cliff
+        run: npm install --global --ignore-scripts "git-cliff@${GIT_CLIFF_VERSION}"
+
+      - name: Edit chart
+        id: bump
+        env:
+          FLASH_DIR: flash
+          CHARTS_DIR: charts
+          OUT_DIR: bump-out
+          APP_VERSION: ${{ needs.release.outputs.version }}
+          APP_DIGEST: ${{ needs.build.outputs.app }}
+          MIGRATE_DIGEST: ${{ needs.build.outputs.migrate }}
+          WEBSOCKET_DIGEST: ${{ needs.build.outputs.websocket }}
+        run: |
+          if [[ "$LIVE" != "true" ]]; then
+            # Nothing was pushed in shadow mode, so there are no real digests.
+            placeholder="sha256:$(printf '0%.0s' {1..64})"
+            export APP_DIGEST="${APP_DIGEST:-$placeholder}"
+            export MIGRATE_DIGEST="${MIGRATE_DIGEST:-$placeholder}"
+            export WEBSOCKET_DIGEST="${WEBSOCKET_DIGEST:-$placeholder}"
+          fi
+          flash/ci/gha/bump-chart.sh
+          for f in changed ref chart_version breaking; do
+            [[ -f "bump-out/$f" ]] && echo "${f}=$(cat "bump-out/$f")" >> "$GITHUB_OUTPUT"
+          done
+          {
+            echo "## Chart bump"
+            if [[ "$(cat bump-out/changed)" == "true" ]]; then
+              echo '```diff'
+              git -C charts diff -- charts/flash/values.yaml charts/flash/Chart.yaml
+              echo '```'
+            else
+              echo "Chart already points at this commit."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Push bot branch and open pull request
+        if: env.LIVE == 'true' && steps.bump.outputs.changed == 'true'
+        working-directory: charts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.CHARTS_PAT }}
+          REF: ${{ steps.bump.outputs.ref }}
+          CHART_VERSION: ${{ steps.bump.outputs.chart_version }}
+          BREAKING: ${{ steps.bump.outputs.breaking }}
+          APP_DIGEST: ${{ needs.build.outputs.app }}
+        run: |
+          gh auth setup-git
+          git config user.email "bot@flash.io"
+          git config user.name "CI Bot"
+          git checkout -B "$BOT_BRANCH"
+          git add -A
+          git commit -m "chore(deps): bump flash image to '${APP_DIGEST}' (chart ${CHART_VERSION})"
+          git push --force origin "$BOT_BRANCH"
+
+          labels=(--label flashbot --label flash)
+          if [[ "$BREAKING" == "true" ]]; then
+            labels+=(--label breaking)
+          fi
+
+          gh pr close "$BOT_BRANCH" --repo "$CHARTS_REPO" || true
+          gh pr create \
+            --repo "$CHARTS_REPO" \
+            --title "chore(deps): bump-flash-image-${REF}" \
+            --body-file ../bump-out/body.md \
+            --base "$CHARTS_BRANCH" \
+            --head "$BOT_BRANCH" \
+            "${labels[@]}"
