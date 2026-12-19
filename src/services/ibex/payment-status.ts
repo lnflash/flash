@@ -357,6 +357,43 @@ export const paymentSendStatusFromIbexLnurlPay = (
   )
 }
 
+/**
+ * The `GET /payment/from-hash/{hash}` shape: the payment object itself, so the
+ * status sits at the top level as `statusId` and a nested `status.id`, with
+ * `failureId` / `failureReason` beside them. These are the same payment-level
+ * fields payInvoiceV2 nests under `transaction.payment`, not that response's
+ * uncorroborated top-level `status` number.
+ */
+export type IbexPaymentInfoResponse = {
+  hash?: unknown
+  statusId?: number | null
+  status?: { id?: number | null } | null
+  failureId?: number | string | null
+  failureReason?: { id?: number | null; name?: unknown } | null
+}
+
+/**
+ * Map an IBEX payment read (`/payment/from-hash`) to a payment status.
+ *
+ * Read after the send, so the app can learn what became of a payment the send
+ * call reported as still in flight. A recognised `status.id` or `statusId`
+ * decides it. Anything else, including id 0 and an omitted field, is Pending:
+ * the read commits to nothing it was not told. Failure in particular must only
+ * ever come from IBEX saying FAILED, because "failed" sends the user back to
+ * pay again.
+ *
+ * OPEN: schema-derived, like the other readers here. The vendor's example for
+ * this endpoint has every string empty and `statusId: 1`; no real response has
+ * been captured yet. An unexpected shape reads as Pending, which is what the
+ * app showed before this read existed.
+ */
+export const paymentSendStatusFromIbexPaymentInfo = (
+  response: IbexPaymentInfoResponse | null | undefined,
+): PaymentSendStatus =>
+  statusFromField(response?.status?.id) ??
+  statusFromField(response?.statusId) ??
+  PaymentSendStatus.Pending
+
 /** Span attribute + event name for the quiet path. Exported for the tests. */
 export const UNCONFIRMED_SPAN_EVENT = "ibex.payment.unconfirmed"
 

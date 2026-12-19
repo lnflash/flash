@@ -83,6 +83,32 @@ export const deleteInternalTransferInvoice = async ({
   }
 }
 
+/**
+ * True while this sender's own marker for the hash and origin exists. Unlike
+ * isInternalTransferInvoice it answers for one wallet only: it is how a read
+ * of a payment's outcome is tied to the wallet that sent it.
+ */
+export const hasInternalTransferInvoice = async ({
+  paymentHash,
+  senderWalletId,
+  origin,
+}: {
+  paymentHash: string
+  senderWalletId: string
+  origin: InternalTransferOrigin
+}): Promise<boolean | RepositoryError> => {
+  try {
+    const found = await InternalTransferInvoice.exists({
+      paymentHash: { $eq: paymentHash.toLowerCase() },
+      senderWalletId: { $eq: senderWalletId },
+      origin: { $eq: origin },
+    })
+    return found !== null
+  } catch (error) {
+    return toError(error)
+  }
+}
+
 export type InternalTransferInvoiceRecord = {
   paymentHash: string
   senderWalletId?: string

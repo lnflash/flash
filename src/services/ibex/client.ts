@@ -1,4 +1,5 @@
 import IbexClient, {
+  ApiError,
   AddInvoiceBodyParam,
   AddInvoiceResponse201,
   CreateAccountResponse201,
@@ -8,6 +9,7 @@ import IbexClient, {
   DecodeLnurlResponse200,
   EstimateFeeCopyResponse200,
   GenerateBitcoinAddressResponse201,
+  GetPaymentInfoFromHashResponse200,
   GetTransactionDetails1Response200,
   GMetadataParam,
   GResponse200,
@@ -199,6 +201,19 @@ const invoiceFromHash = async (
   invoice_hash: PaymentHash,
 ): Promise<InvoiceFromHashResponse200 | IbexError> => {
   return Ibex.invoiceFromHash({ invoice_hash }).then(errorHandler)
+}
+
+// The outgoing payment IBEX holds for this hash (`GET /payment/from-hash`).
+// payInvoiceV2 answers while a payment is still in flight; this read is how
+// its final status is learned afterwards. The SDK generates the call but the
+// client class does not wrap it, so the wrapper's pattern is repeated here.
+const paymentFromHash = async (
+  hash: PaymentHash,
+): Promise<GetPaymentInfoFromHashResponse200 | IbexError> => {
+  return Ibex.authentication
+    .withAuth(() => Ibex.ibex.getPaymentInfoFromHash({ hash }))
+    .catch((err) => new ApiError(err))
+    .then(errorHandler)
 }
 
 const getLnFeeEstimation = async (
@@ -562,6 +577,7 @@ export default wrapAsyncFunctionsToRunInSpan({
     generateBitcoinAddress,
     addInvoice,
     invoiceFromHash,
+    paymentFromHash,
     getLnFeeEstimation,
     payInvoice,
     sendOnchain,
