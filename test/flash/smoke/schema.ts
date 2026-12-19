@@ -57,12 +57,19 @@ const isFederationNoise = (description: string): boolean =>
     description,
   )
 
+// Directives that belong to the GraphQL spec or library rather than to Flash.
+// Which of them a server lists depends on its graphql-js and router versions
+// (the first live run showed `oneOf` only locally and `defer` only on the
+// router), so a difference there is not a change to the API.
+const BUILT_IN_DIRECTIVES =
+  /^DIRECTIVE_\w+: (oneOf|defer|stream|specifiedBy|deprecated|skip|include) /
+
 // Everything `from` offers that `to` does not: removed types, fields, enum
 // values and arguments, changed field types, arguments that became required.
 export const schemaRegressions = (from: GraphQLSchema, to: GraphQLSchema): string[] =>
   findBreakingChanges(from, to)
     .map((change) => `${change.type}: ${change.description}`)
-    .filter((line) => !isFederationNoise(line))
+    .filter((line) => !isFederationNoise(line) && !BUILT_IN_DIRECTIVES.test(line))
 
 // Pulls the bodies of gql`...` template literals out of a TypeScript source.
 const extractGqlTemplates = (source: string): string =>
