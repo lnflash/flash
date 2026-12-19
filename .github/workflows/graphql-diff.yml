@@ -6,8 +6,13 @@ jobs:
   test:
     name: Check Schema
     runs-on: ubuntu-latest
+    # The inspector reports its result as a check run. Without this it fails
+    # with "Resource not accessible by integration".
+    permissions:
+      contents: read
+      checks: write
     steps:
       - uses: actions/checkout@v3
-      - uses: kamilkisiela/graphql-inspector@master
+      - uses: kamilkisiela/graphql-inspector@2890a60ada5d80eb82e39caba56e81cb8f61f5a1 # master, 2026-12-19
         with:
           schema: "main:src/graphql/public/schema.graphql"
