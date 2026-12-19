@@ -1,5 +1,5 @@
 import { getMe, gql, gqlOk, isUnknownFieldError, login, usdWalletOf } from "../client"
-import { SMOKE } from "../config"
+import { SMOKE, describeWithAccountA, itWritable } from "../config"
 
 // UAT: BRIDGE-01..05 (flags-off behavior: entry points cleanly disabled, no
 //      crashes and no accidental enablement), NOTIF-01 (device token accepted)
@@ -7,7 +7,7 @@ import { SMOKE } from "../config"
 // With SMOKE_EXPECT_FLAGS_OFF=true (launch baseline) this suite asserts the
 // kill switches actually hold at the API layer — the backend counterpart of
 // the mobile bridgeTopupEnabled remote-config gate.
-describe("Phase 4: feature flags + bridge surface", () => {
+describeWithAccountA("Phase 4: feature flags + bridge surface", () => {
   let token: string
   let walletId: string
 
@@ -66,39 +66,45 @@ describe("Phase 4: feature flags + bridge surface", () => {
       ? null
       : `${field} did not return a structured response`
 
-  it("BRIDGE-03: bridgeInitiateKyc responds structurally (no resolver crash)", async () => {
-    const res = await gql<{
-      bridgeInitiateKyc: { errors: Array<{ message: string }> } | null
-    }>(
-      `mutation smokeKyc($input: BridgeInitiateKycInput!) {
+  itWritable(
+    "BRIDGE-03: bridgeInitiateKyc responds structurally (no resolver crash)",
+    async () => {
+      const res = await gql<{
+        bridgeInitiateKyc: { errors: Array<{ message: string }> } | null
+      }>(
+        `mutation smokeKyc($input: BridgeInitiateKycInput!) {
         bridgeInitiateKyc(input: $input) { errors { message } }
       }`,
-      { input: { email: "smoke@example.com", full_name: "Smoke Test" } },
-      token,
-    )
-    const failure = evaluate(res, "bridgeInitiateKyc", () =>
-      structuredFailure(res, "bridgeInitiateKyc"),
-    )
-    expect(failure).toBeNull()
-  })
+        { input: { email: "smoke@example.com", full_name: "Smoke Test" } },
+        token,
+      )
+      const failure = evaluate(res, "bridgeInitiateKyc", () =>
+        structuredFailure(res, "bridgeInitiateKyc"),
+      )
+      expect(failure).toBeNull()
+    },
+  )
 
-  it("BRIDGE-05/cashout: requestCashout responds structurally (no resolver crash)", async () => {
-    const res = await gql<{ requestCashout: { __typename: string } | null }>(
-      `mutation smokeCashout($input: RequestCashoutInput!) {
+  itWritable(
+    "BRIDGE-05/cashout: requestCashout responds structurally (no resolver crash)",
+    async () => {
+      const res = await gql<{ requestCashout: { __typename: string } | null }>(
+        `mutation smokeCashout($input: RequestCashoutInput!) {
         requestCashout(input: $input) { __typename }
       }`,
-      { input: { walletId, amount: 100, bankAccountId: "smoke-nonexistent" } },
-      token,
-    )
-    const failure = evaluate(res, "requestCashout", () =>
-      structuredFailure(res, "requestCashout"),
-    )
-    expect(failure).toBeNull()
-  })
+        { input: { walletId, amount: 100, bankAccountId: "smoke-nonexistent" } },
+        token,
+      )
+      const failure = evaluate(res, "requestCashout", () =>
+        structuredFailure(res, "requestCashout"),
+      )
+      expect(failure).toBeNull()
+    },
+  )
 
   // Device-token registration touches notification infra that the mock stack
   // doesn't provide — full-backend only.
-  const describeFull = SMOKE.backendFull ? describe : describe.skip
+  const describeFull = SMOKE.backendFull && !SMOKE.readOnly ? describe : describe.skip
 
   describeFull("full backend", () => {
     it("NOTIF-01: device notification token registration succeeds", async () => {

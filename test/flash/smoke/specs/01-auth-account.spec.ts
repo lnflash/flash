@@ -1,16 +1,18 @@
 import { getMe, gql, gqlOk, login } from "../client"
-import { SMOKE } from "../config"
+import { SMOKE, describeWithAccountA } from "../config"
 
 // UAT: AUTH-01/02 (session works across requests), AUTH-03 (usernames),
 //      AUTH-04 (re-login preserves account state)
-describe("Phase 0: account + session", () => {
+describeWithAccountA("Phase 0: account + session", () => {
   let tokenA: string
   let tokenB: string
 
   it("AUTH-01/02: both test accounts can log in with phone code", async () => {
     tokenA = await login(SMOKE.phoneA, SMOKE.code)
-    tokenB = await login(SMOKE.phoneB, SMOKE.code)
     expect(tokenA).toBeTruthy()
+    // A deployed target may only have one smoke account (e.g. production).
+    if (!SMOKE.hasAccountB) return
+    tokenB = await login(SMOKE.phoneB, SMOKE.code)
     expect(tokenB).toBeTruthy()
   })
 
@@ -25,6 +27,7 @@ describe("Phase 0: account + session", () => {
     const setUsername = async (token: string, username: string): Promise<string> => {
       const me = await getMe(token)
       if (me.username) return me.username // persistent env: keep existing
+      if (SMOKE.readOnly) return username // read-only: never register one
       const res = await gql<{
         userUpdateUsername: {
           errors: Array<{ message: string }>
@@ -47,6 +50,7 @@ describe("Phase 0: account + session", () => {
       return res.data?.userUpdateUsername.user?.username ?? username
     }
 
+    if (!SMOKE.hasAccountB) return
     const usernameA = await setUsername(tokenA, SMOKE.usernameA)
     const usernameB = await setUsername(tokenB, SMOKE.usernameB)
     expect(usernameA).not.toBe(usernameB)
@@ -54,7 +58,7 @@ describe("Phase 0: account + session", () => {
     // Recipient resolution — the same lookup Send-by-username uses. Only
     // meaningful once usernames actually persist (full backend); the mock
     // accepts the mutation but does not persist the handle.
-    if (!SMOKE.backendFull) return
+    if (!SMOKE.backendFull || SMOKE.readOnly) return
     const resolved = await gqlOk<{ accountDefaultWallet: { id: string } }>(
       `query smokeResolve($username: Username!) {
         accountDefaultWallet(username: $username) { id }

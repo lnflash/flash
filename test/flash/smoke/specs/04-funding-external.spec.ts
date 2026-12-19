@@ -15,7 +15,10 @@ import { SMOKE } from "../config"
 // Requires the quickstart docker stack (lnd-outside) AND a backend that
 // actually settles balances. Gated behind SMOKE_DOCKER_HELPERS + a resolvable
 // balance (checked at runtime), so it skips against the IBEX-mock stack.
-const describeMaybe = SMOKE.dockerHelpers && SMOKE.backendFull ? describe : describe.skip
+const describeMaybe =
+  SMOKE.dockerHelpers && SMOKE.backendFull && SMOKE.hasAccountA && !SMOKE.readOnly
+    ? describe
+    : describe.skip
 
 const usdBalance = async (token: string, walletId: string): Promise<number> => {
   const b = await getBalance(token, walletId)
