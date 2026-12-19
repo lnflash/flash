@@ -146,6 +146,13 @@ exchangeRates:
       bid: 150
       ask: 160
 
+# JMD as a display currency. false: market price feed. true: the cashout
+# settlement rate from ERPNext (weekly NCB buying rate), so JMD balances,
+# JMD-typed amounts and cashout all quote one rate.
+jmdDisplayRate:
+  useCashoutRate: false
+  refreshSeconds: 60
+
 cashout:
   enabled: false
   skipPayment: true

@@ -3,11 +3,18 @@ import { SECS_PER_10_MINS } from "@config"
 import { CacheKeys } from "@domain/cache"
 import { WalletCurrency } from "@domain/shared"
 import { PriceNotAvailableError } from "@domain/price"
-import { checkedToDisplayCurrency, getCurrencyMajorExponent } from "@domain/fiat"
+import {
+  CENTS_PER_USD,
+  UsdDisplayCurrency,
+  checkedToDisplayCurrency,
+  getCurrencyMajorExponent,
+} from "@domain/fiat"
 import { toDisplayPriceRatio, toWalletPriceRatio } from "@domain/payments"
 
 import { PriceService } from "@services/price"
 import { LocalCacheService } from "@services/cache/local-cache"
+
+import { getJmdPerUsdCashoutRate, usesJmdCashoutRate } from "./jmd-cashout-rate"
 
 export const getCurrentSatPrice = ({
   currency,
@@ -33,6 +40,15 @@ const getCurrentPrice = async ({
 }: GetCurrentPriceArgs): Promise<RealTimePrice<DisplayCurrency> | ApplicationError> => {
   const checkedDisplayCurrency = checkedToDisplayCurrency(displayCurrency)
   if (checkedDisplayCurrency instanceof Error) return checkedDisplayCurrency
+
+  if (checkedDisplayCurrency === JMD_DISPLAY_CURRENCY && usesJmdCashoutRate()) {
+    // With the switch on, JMD is priced at the cashout rate or not at all:
+    // quoting the market feed while the rate is unreadable would show users
+    // two different JMD rates.
+    const jmdPerUsd = await getJmdPerUsdCashoutRate()
+    if (jmdPerUsd === undefined) return new PriceNotAvailableError()
+    return jmdPriceAtCashoutRate({ walletCurrency, jmdPerUsd })
+  }
 
   const priceService = PriceService()
   let cacheKey: CacheKeys = CacheKeys.CurrentSatPrice
@@ -64,6 +80,42 @@ const getCurrentPrice = async ({
     ttlSecs: SECS_PER_10_MINS,
   })
   return cachedPrices[displayCurrency]
+}
+
+const JMD_DISPLAY_CURRENCY = WalletCurrency.Jmd as DisplayCurrency
+
+// JMD priced off the cashout settlement rate (see jmd-cashout-rate.ts) instead
+// of the market JMD feed:
+//  - USD wallet: JMD per US cent is the rate itself, no price feed involved;
+//  - BTC wallet: the market BTC/USD price converted to JMD at that same rate.
+// A BTC/USD failure is returned as is rather than falling back to the market
+// JMD feed, so the JMD rate users see never flips between the two sources.
+const jmdPriceAtCashoutRate = async ({
+  walletCurrency,
+  jmdPerUsd,
+}: {
+  walletCurrency: WalletCurrency
+  jmdPerUsd: number
+}): Promise<RealTimePrice<DisplayCurrency> | ApplicationError> => {
+  if (walletCurrency === WalletCurrency.Usd) {
+    return {
+      timestamp: new Date(),
+      price: jmdPerUsd / CENTS_PER_USD,
+      currency: JMD_DISPLAY_CURRENCY,
+    }
+  }
+
+  const usdPerSat = await getCurrentPrice({
+    walletCurrency: WalletCurrency.Btc,
+    displayCurrency: UsdDisplayCurrency,
+  })
+  if (usdPerSat instanceof Error) return usdPerSat
+
+  return {
+    timestamp: usdPerSat.timestamp,
+    price: usdPerSat.price * jmdPerUsd,
+    currency: JMD_DISPLAY_CURRENCY,
+  }
 }
 
 export const getCurrentPriceAsWalletPriceRatio = async ({

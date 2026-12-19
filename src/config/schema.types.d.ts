@@ -363,6 +363,10 @@ type YamlSchema = {
   bridge: BridgeConfig
   grid: GridConfig
   exchangeRates: StaticRates
+  jmdDisplayRate?: {
+    useCashoutRate?: boolean
+    refreshSeconds?: number
+  }
   cashout: {
     enabled: boolean
     skipPayment?: boolean
