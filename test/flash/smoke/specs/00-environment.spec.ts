@@ -18,7 +18,13 @@ describe("SETUP: environment", () => {
     console.log(
       `smoke target: ${SMOKE.endpoint} network=${data.globals.network} ` +
         `mode=${SMOKE.isLocal ? "local" : "deployed"} readOnly=${SMOKE.readOnly} ` +
-        `account=${SMOKE.hasAccountA ? "configured" : "none (signed-in specs skip)"} ` +
+        `account=${
+          SMOKE.apiKey
+            ? "api key"
+            : SMOKE.hasAccountA
+              ? "phone login"
+              : "none (signed-in specs skip)"
+        } ` +
         `deployedChecks=${SMOKE.deployedChecks} flagsOff=${SMOKE.expectFlagsOff}`,
     )
   })
