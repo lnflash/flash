@@ -12,7 +12,7 @@ jobs:
       contents: read
       checks: write
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - uses: kamilkisiela/graphql-inspector@2890a60ada5d80eb82e39caba56e81cb8f61f5a1 # master, 2026-12-19
         with:
           schema: "main:src/graphql/public/schema.graphql"

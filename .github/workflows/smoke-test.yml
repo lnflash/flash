@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v3
-      - uses: carvel-dev/setup-action@v1
+      - uses: actions/checkout@v7
+      - uses: carvel-dev/setup-action@v2
         with:
           # Without a token the action looks up releases anonymously and fails
           # when the runner's shared address is over GitHub's rate limit.
@@ -26,7 +26,7 @@ jobs:
           # lines; setup-action needs the sha256sum two-space format and
           # fails verification. Pin until a fixed release lands upstream.
           ytt: v0.55.1
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: "yarn"
