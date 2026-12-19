@@ -40,6 +40,11 @@ cd "$(dirname "$0")/../.."
 if [ -n "${SMOKE_ENDPOINT_OVERRIDE:-}" ]; then
   echo "smoke: WARNING endpoint overridden, this run does NOT check $ENV_NAME: $SMOKE_ENDPOINT_OVERRIDE" >&2
   ENDPOINT="$SMOKE_ENDPOINT_OVERRIDE"
+  if [ -n "${SMOKE_API_KEY:-}" ]; then
+    # The key belongs to $ENV_NAME; it is never sent to another endpoint.
+    echo "smoke: SMOKE_API_KEY ignored for the overridden endpoint" >&2
+    unset SMOKE_API_KEY
+  fi
 fi
 export SMOKE_ENDPOINT="$ENDPOINT"
 # Deployed environments run a real IBEX backend, so balances resolve.
