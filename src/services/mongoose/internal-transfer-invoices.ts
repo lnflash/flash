@@ -174,32 +174,48 @@ export const findLnSend = async (
  * The send's own answer to the user was "pending": IBEX accepted it but had
  * not settled or failed it yet. Marks it for the outcome push.
  */
-export const markLnSendAnsweredPending = (key: LnSendKey) =>
-  updateLnSend(key, { $set: { outcomeNotifyPending: true } })
+export const markLnSendAnsweredPending = (
+  key: LnSendKey,
+  { at, checkAfter }: { at: Date; checkAfter: Date },
+) =>
+  updateLnSend(key, {
+    $set: {
+      outcomeNotifyPending: true,
+      outcomeNotifyPendingAt: at,
+      outcomeCheckAfter: checkAfter,
+    },
+  })
+
+export type LnSendAwaitingOutcome = LnSendKey & { pendingAt: Date }
 
 /**
- * Sends waiting for their outcome push, oldest first, created inside
- * [createdAfter, createdBefore].
+ * Sends waiting for their outcome push whose next check is due, the longest
+ * due first. A send that is still undecided is pushed back
+ * (deferLnSendOutcomeCheck), so it cannot hold a place ahead of newer sends.
  */
 export const listLnSendsAwaitingOutcome = async ({
-  createdAfter,
-  createdBefore,
+  dueBy,
   limit,
 }: {
-  createdAfter: Date
-  createdBefore: Date
+  dueBy: Date
   limit: number
-}): Promise<LnSendKey[] | RepositoryError> => {
+}): Promise<LnSendAwaitingOutcome[] | RepositoryError> => {
   try {
     const rows = await InternalTransferInvoice.find(
       {
         outcomeNotifyPending: { $eq: true },
         origin: { $eq: "ln-send" satisfies InternalTransferOrigin },
-        createdAt: { $gte: createdAfter, $lte: createdBefore },
+        outcomeCheckAfter: { $lte: dueBy },
       },
-      { _id: 0, paymentHash: 1, senderWalletId: 1 },
+      {
+        _id: 0,
+        paymentHash: 1,
+        senderWalletId: 1,
+        outcomeNotifyPendingAt: 1,
+        createdAt: 1,
+      },
     )
-      .sort({ createdAt: 1 })
+      .sort({ outcomeCheckAfter: 1 })
       .limit(limit)
       .lean()
     return rows
@@ -207,11 +223,16 @@ export const listLnSendsAwaitingOutcome = async ({
       .map((row) => ({
         paymentHash: row.paymentHash,
         senderWalletId: row.senderWalletId as string,
+        pendingAt: row.outcomeNotifyPendingAt ?? row.createdAt,
       }))
   } catch (error) {
     return toError(error)
   }
 }
+
+/** Not decided yet: look again at `checkAfter`. */
+export const deferLnSendOutcomeCheck = (key: LnSendKey, checkAfter: Date) =>
+  updateLnSend(key, { $set: { outcomeCheckAfter: checkAfter } })
 
 /**
  * Takes the right to send this send's outcome push. True for exactly one

@@ -17,6 +17,7 @@ import {
 } from "@services/mongoose"
 import {
   claimLnSendOutcomeNotice,
+  deferLnSendOutcomeCheck,
   dropLnSendOutcomeNotice,
   listLnSendsAwaitingOutcome,
 } from "@services/mongoose/internal-transfer-invoices"
@@ -27,14 +28,23 @@ import { getLnSendStatusByHash } from "./ln-send-status"
 const logger = baseLogger.child({ module: "ln-send-outcomes" })
 const i18n = getI18nInstance()
 
-// A send is first looked at a minute after it was made (most settle well
-// inside that, and the app is usually still open on the result), and given up
-// on after a day: IBEX resolves Lightning payments long before then, and a
-// push about a day-old payment would confuse more than it helps.
-export const LN_SEND_OUTCOME_MIN_AGE_MS = 60 * 1000
+// A send is first looked at a minute after its pending answer (most settle
+// well inside that, and the app is usually still open on the result), then
+// less and less often, and given up on a day after the answer: IBEX resolves
+// Lightning payments long before then, and a push about a day-old payment
+// would confuse more than it helps.
 export const LN_SEND_OUTCOME_MAX_AGE_MS = 24 * 60 * 60 * 1000
+const MIN_RECHECK_MS = 60 * 1000
+const MAX_RECHECK_MS = 30 * 60 * 1000
 const BATCH_SIZE = 50
 export const LN_SEND_OUTCOME_LOOP_INTERVAL_MS = 60 * 1000
+
+// Next look at an undecided send: a tenth of its age, between 1 and 30 min.
+export const nextOutcomeCheck = (pendingAt: Date, now: Date): Date => {
+  const age = Math.max(0, now.getTime() - pendingAt.getTime())
+  const delay = Math.min(MAX_RECHECK_MS, Math.max(MIN_RECHECK_MS, age / 10))
+  return new Date(now.getTime() + delay)
+}
 
 type Outcome = "succeeded" | "failed"
 
@@ -90,38 +100,36 @@ export const notifyLnSendOutcomes = async ({
 }: { now?: Date } = {}): Promise<{ sent: number; waiting: number; errors: number }> => {
   const tally = { sent: 0, waiting: 0, errors: 0 }
 
-  const sends = await listLnSendsAwaitingOutcome({
-    createdAfter: new Date(now.getTime() - LN_SEND_OUTCOME_MAX_AGE_MS),
-    createdBefore: new Date(now.getTime() - LN_SEND_OUTCOME_MIN_AGE_MS),
-    limit: BATCH_SIZE,
-  })
+  const sends = await listLnSendsAwaitingOutcome({ dueBy: now, limit: BATCH_SIZE })
   if (sends instanceof Error) {
     logger.error({ err: sends }, "could not list sends awaiting an outcome")
     tally.errors += 1
     return tally
   }
 
-  for (const key of sends) {
+  for (const { pendingAt, ...key } of sends) {
     const walletId = key.senderWalletId as WalletId
     try {
+      if (now.getTime() - pendingAt.getTime() > LN_SEND_OUTCOME_MAX_AGE_MS) {
+        await dropLnSendOutcomeNotice(key)
+        continue
+      }
+
       const status = await getLnSendStatusByHash({
         walletId,
         paymentHash: key.paymentHash,
         now,
       })
-      if (status instanceof Error) {
-        // IBEX unreachable or a read error: try again next pass.
-        tally.errors += 1
-        continue
-      }
-      if (status === null) {
-        // Nothing this read can vouch for (an attempt IBEX never answered,
-        // too many attempts). It stays waiting until it ages out.
-        tally.waiting += 1
-        continue
-      }
-      if (status === PaymentSendStatus.Pending) {
-        tally.waiting += 1
+      // An IBEX or read error, nothing this read can vouch for yet (an attempt
+      // IBEX never answered), or still in flight: look again later.
+      if (
+        status instanceof Error ||
+        status === null ||
+        status === PaymentSendStatus.Pending
+      ) {
+        if (status instanceof Error) tally.errors += 1
+        else tally.waiting += 1
+        await deferLnSendOutcomeCheck(key, nextOutcomeCheck(pendingAt, now))
         continue
       }
 
@@ -147,19 +155,6 @@ export const notifyLnSendOutcomes = async ({
   return tally
 }
 
-/** Drops the flag on sends that aged out, so the scan stays small. */
-export const dropAgedLnSendOutcomes = async ({
-  now = new Date(),
-}: { now?: Date } = {}): Promise<void> => {
-  const aged = await listLnSendsAwaitingOutcome({
-    createdAfter: new Date(0),
-    createdBefore: new Date(now.getTime() - LN_SEND_OUTCOME_MAX_AGE_MS),
-    limit: BATCH_SIZE,
-  })
-  if (aged instanceof Error) return
-  for (const key of aged) await dropLnSendOutcomeNotice(key)
-}
-
 export type LnSendOutcomeLoop = { stop: () => Promise<void> }
 
 /** Runs notifyLnSendOutcomes every minute in the ibex-webhook workload. */
@@ -176,7 +171,6 @@ export const startLnSendOutcomeLoop = (
       if (tally.sent > 0 || tally.errors > 0) {
         logger.info({ tally }, "ln send outcome pass finished")
       }
-      await dropAgedLnSendOutcomes()
     })()
       .catch((err) => logger.error({ err }, "ln send outcome loop tick errored"))
       .finally(() => {

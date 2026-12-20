@@ -25,7 +25,8 @@ jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
   closeLnSendAttempt: (args: unknown) => mockClose(args),
   markLnSendSettled: (args: unknown) => mockMarkSettled(args),
   noteLnSendRead: (args: unknown) => mockNoteRead(args),
-  markLnSendAnsweredPending: (args: unknown) => mockMarkAnsweredPending(args),
+  markLnSendAnsweredPending: (args: unknown, opts: unknown) =>
+    mockMarkAnsweredPending(args, opts),
 }))
 
 const mockPaymentHashFromBolt11 = jest.fn()
@@ -152,7 +153,12 @@ describe("trackLnSend", () => {
   it("marks a send whose answer was pending for the outcome push", async () => {
     const response = { transaction: { id: "tx-1", payment: { statusId: 1 } } }
     await expect(track(response).result).resolves.toBe(response)
-    expect(mockMarkAnsweredPending).toHaveBeenCalledWith(key)
+    expect(mockMarkAnsweredPending).toHaveBeenCalledWith(key, {
+      at: expect.any(Date),
+      checkAfter: expect.any(Date),
+    })
+    const [, { at, checkAfter }] = mockMarkAnsweredPending.mock.calls[0]
+    expect(checkAfter.getTime() - at.getTime()).toBe(60_000)
   })
 
   it.each([[2], [3]])(

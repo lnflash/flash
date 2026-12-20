@@ -30,6 +30,10 @@ export const MAX_READABLE_ATTEMPTS = 5
 // reaches IBEX at most once per window per invoice.
 export const LN_SEND_READ_REUSE_MS = 3_000
 
+// A send that answered pending is first re-read for its outcome push this long
+// after the answer (app/payments/notify-ln-send-outcomes.ts).
+export const LN_SEND_OUTCOME_FIRST_CHECK_MS = 60 * 1000
+
 const readableHash = (paymentRequest: string): string | undefined => {
   const paymentHash = paymentHashFromBolt11(paymentRequest)
   return paymentHash && PaymentHashRegex.test(paymentHash) ? paymentHash : undefined
@@ -105,7 +109,13 @@ export const trackLnSend = async <
       answered !== PaymentSendStatus.Success &&
       answered !== PaymentSendStatus.Failure
     ) {
-      await quietly("mark a pending answer", key, () => markLnSendAnsweredPending(key))
+      const at = new Date()
+      await quietly("mark a pending answer", key, () =>
+        markLnSendAnsweredPending(key, {
+          at,
+          checkAfter: new Date(at.getTime() + LN_SEND_OUTCOME_FIRST_CHECK_MS),
+        }),
+      )
     }
   }
   return response

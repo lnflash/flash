@@ -1290,6 +1290,10 @@ const InternalTransferInvoiceSchema = new Schema({
   // ended (app/payments/notify-ln-send-outcomes.ts). Unset once that push is
   // claimed, together with outcomeNotifiedAt being set.
   outcomeNotifyPending: { type: Boolean },
+  // When the pending answer was given (a retry of an old invoice gets a fresh
+  // one), and when the outcome loop may next read this send.
+  outcomeNotifyPendingAt: { type: Date },
+  outcomeCheckAfter: { type: Date },
   outcomeNotifiedAt: { type: Date },
 })
 
@@ -1311,7 +1315,7 @@ InternalTransferInvoiceSchema.index(
 
 // The outcome loop's scan: only sends still waiting for their outcome push.
 InternalTransferInvoiceSchema.index(
-  { outcomeNotifyPending: 1, createdAt: 1 },
+  { outcomeNotifyPending: 1, outcomeCheckAfter: 1 },
   { partialFilterExpression: { outcomeNotifyPending: true } },
 )
 
