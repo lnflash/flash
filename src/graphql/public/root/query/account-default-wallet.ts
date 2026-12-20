@@ -1,4 +1,5 @@
 import { resolveCashWalletPresentationForAccount } from "@app/cash-wallet-cutover"
+import { clientDefaultWalletId } from "@app/cash-wallet-cutover/presentation"
 import { hasEnabledSplits } from "@app/payment-splits/receive-account"
 import { SplitReceiveAccountsRepository } from "@services/mongoose/split-receive-accounts"
 import { CouldNotFindWalletFromUsernameAndCurrencyError } from "@domain/errors"
@@ -36,8 +37,12 @@ const AccountDefaultWalletQuery = GT.Field<null, GraphQLPublicContext>({
     if (presentation instanceof Error) throw mapError(presentation)
 
     if (!walletCurrency) {
+      const defaultWalletId = clientDefaultWalletId({
+        storedDefaultWalletId: account.defaultWalletId,
+        presentation,
+      })
       return withShadowLnurlp(
-        presentation.wallets.find((wallet) => wallet.id === presentation.defaultWalletId),
+        presentation.wallets.find((wallet) => wallet.id === defaultWalletId),
       )
     }
 

@@ -26,6 +26,7 @@ import RealtimePrice from "@graphql/public/types/object/realtime-price"
 import DisplayCurrency from "@graphql/shared/types/scalar/display-currency"
 
 import { listEndpoints } from "@app/callback"
+import { clientDefaultWalletId } from "@app/cash-wallet-cutover/presentation"
 
 import AccountLevel from "../../../shared/types/scalar/account-level"
 import AccountCapabilities from "../../../shared/types/object/account-capabilities"
@@ -78,7 +79,10 @@ const ConsumerAccount = GT.Object<Account, GraphQLPublicContextAuth>({
         })
         if (presentation instanceof Error) throw mapError(presentation)
 
-        return presentation.defaultWalletId
+        return clientDefaultWalletId({
+          storedDefaultWalletId: source.defaultWalletId,
+          presentation,
+        })
       },
     },
 

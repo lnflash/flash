@@ -1,4 +1,5 @@
 import { WalletCurrency } from "@domain/shared"
+import { WalletType } from "@domain/wallets"
 
 import { CashWalletCutoverDecision } from "./guard"
 import {
@@ -120,4 +121,30 @@ export const cashWalletHistoryWalletsForPresentation = ({
   return historyWalletIds
     .map((walletId) => walletById.get(walletId))
     .filter((wallet): wallet is Wallet => Boolean(wallet))
+}
+
+/**
+ * The default wallet a client should see for the account: the stored choice
+ * when it is the account's external (self-custody Bitcoin) wallet, otherwise
+ * the presented cash wallet.
+ *
+ * Only the client-facing reads use this (`defaultWalletId` on the account and
+ * the public `accountDefaultWallet`, which resolves Lightning addresses). The
+ * cash presentation's `defaultWalletId` stays the cash wallet, because POS,
+ * history and settlement paths compare against it and must not follow a
+ * Bitcoin choice. A stored id that is not an external wallet of the account
+ * (a cash wallet id from before the cutover, a removed wallet) falls back to
+ * cash, as it always did.
+ */
+export const clientDefaultWalletId = ({
+  storedDefaultWalletId,
+  presentation,
+}: {
+  storedDefaultWalletId: WalletId | undefined
+  presentation: CashWalletPresentationResult
+}): WalletId => {
+  const chosen = presentation.wallets.find(
+    (wallet) => wallet.id === storedDefaultWalletId && wallet.type === WalletType.External,
+  )
+  return chosen ? chosen.id : presentation.defaultWalletId
 }

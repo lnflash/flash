@@ -1,5 +1,6 @@
 import {
   cashWalletHistoryWalletIdsForPresentation,
+  clientDefaultWalletId,
   cashWalletHistoryWalletsForPresentation,
 } from "@app/cash-wallet-cutover/presentation"
 import { WalletCurrency } from "@domain/shared"
@@ -103,5 +104,43 @@ describe("cash wallet history expansion for presentation", () => {
         presentation: legacyCompatPresentation,
       }),
     ).toEqual([usdtWallet, legacyUsdWallet])
+  })
+})
+
+describe("client default wallet", () => {
+  const externalBtc = {
+    ...btcWallet,
+    id: "44444444-4444-4444-8444-444444444444" as WalletId,
+    type: WalletType.External,
+  } as Wallet
+  const presentation = {
+    wallets: [externalBtc, usdtWallet],
+    defaultWalletId: usdtWallet.id,
+    legacyUsdWallet,
+    activeSettlementWallet: usdtWallet,
+  }
+
+  it("follows a stored external wallet", () => {
+    expect(
+      clientDefaultWalletId({ storedDefaultWalletId: externalBtc.id, presentation }),
+    ).toBe(externalBtc.id)
+  })
+
+  it("stays on cash for a stored cash, legacy or unknown id", () => {
+    for (const stored of [usdtWallet.id, legacyUsdWallet.id, undefined]) {
+      expect(clientDefaultWalletId({ storedDefaultWalletId: stored, presentation })).toBe(
+        usdtWallet.id,
+      )
+    }
+  })
+
+  it("ignores a checking BTC wallet that is not external", () => {
+    const withChecking = { ...presentation, wallets: [btcWallet, usdtWallet] }
+    expect(
+      clientDefaultWalletId({
+        storedDefaultWalletId: btcWallet.id,
+        presentation: withChecking,
+      }),
+    ).toBe(usdtWallet.id)
   })
 })
