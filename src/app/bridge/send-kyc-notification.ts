@@ -98,7 +98,7 @@ export const sendBridgeKycNotification = async ({
     deviceTokens: user.deviceTokens,
     title,
     body,
-    notificationCategory: FlashNotificationCategories.Payments,
+    notificationCategory: FlashNotificationCategories.Account,
     notificationSettings: account.notificationSettings,
     data: {
       type: `bridge_kyc_${outcome}`,

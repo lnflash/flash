@@ -69,7 +69,7 @@ const sendReferralNotification = async ({
     deviceTokens: user.deviceTokens,
     title,
     body,
-    notificationCategory: FlashNotificationCategories.Payments,
+    notificationCategory: FlashNotificationCategories.Account,
     notificationSettings: account.notificationSettings,
     data: {
       type: `referral_${kind}`,

@@ -8,6 +8,8 @@ import {
   NotificationChannel,
   NotificationsServiceError,
   NotificationsServiceUnreachableServerError,
+  FlashNotificationCategories,
+  androidChannelForCategory,
   UnknownNotificationsServiceError,
   shouldSendNotification,
 } from "@domain/notifications"
@@ -22,16 +24,24 @@ import { messaging } from "./firebase"
 
 const logger = baseLogger.child({ module: "notifications" })
 
-type MessagingPayload = admin.messaging.MessagingPayload
-type NotificationMessagePayload = admin.messaging.NotificationMessagePayload
+type PushMessage = Omit<admin.messaging.MulticastMessage, "tokens"> & {
+  notification: admin.messaging.Notification
+  data: { [key: string]: string }
+}
 
-const sendToDevice = async (
-  tokens: DeviceToken[],
-  message: MessagingPayload & {
-    notification: NotificationMessagePayload
-  },
-) => {
-  logger.info({ tokens, ...message })
+// What a send logs about itself. Device tokens are long-lived identifiers that
+// can address this user's phone, and the body carries amounts and usernames,
+// so neither goes to the log: a count and the push's type are enough to trace
+// a delivery.
+const describeMessage = (tokens: DeviceToken[], message: PushMessage) => ({
+  deviceTokenCount: tokens.length,
+  type: message.data?.type,
+  category: message.data?.NotificationCategory,
+  androidChannelId: message.android?.notification?.channelId,
+})
+
+const sendToDevice = async (tokens: DeviceToken[], message: PushMessage) => {
+  logger.info(describeMessage(tokens, message), "sending push notification")
   try {
     if (!messaging) {
       baseLogger.error("Firebase messaging module not loaded")
@@ -49,7 +59,7 @@ const sendToDevice = async (
       if (!r.success) {
         failureCodes.add(r.error?.code ?? "unknown")
         logger.warn(
-          { error: r.error, token: tokens[idx] },
+          { error: r.error, tokenIndex: idx },
           "Error sending notification to device",
         )
         recordExceptionInCurrentSpan({
@@ -106,7 +116,10 @@ const sendToDevice = async (
 
     return true
   } catch (err) {
-    logger.error({ err, tokens, message }, "impossible to send notification")
+    logger.error(
+      { err, ...describeMessage(tokens, message) },
+      "impossible to send notification",
+    )
     const error = handleCommonNotificationErrors(err)
     recordExceptionInCurrentSpan({ error, level: ErrorLevel.Warn })
     return error
@@ -129,18 +142,29 @@ export const PushNotificationsService = (): IPushNotificationsService => {
     title,
     body,
     data,
+    notificationCategory,
   }: SendPushNotificationArgs): Promise<true | NotificationsServiceError> => {
-    const message: MessagingPayload & { notification: NotificationMessagePayload } = {
+    const message: PushMessage = {
       // if we set notification, it will appears on both background and quit stage for iOS.
       // if we don't set notification, this will appear for background but not quit stage
       // we may be able to use data only, but this should be implemented first:
       // https://rnfirebase.io/messaging/usage#background-application-state
       notification: { title, body },
       data: data || {},
+      android: {
+        notification: {
+          channelId: androidChannelForCategory(
+            notificationCategory ?? FlashNotificationCategories.Payments,
+          ),
+        },
+      },
     }
 
     if (deviceTokens.length <= 0) {
-      logger.info({ message, deviceTokens }, "no token. skipping notification")
+      logger.info(
+        describeMessage(deviceTokens, message),
+        "no token. skipping notification",
+      )
       return new InvalidDeviceNotificationsServiceError()
     }
 
@@ -169,6 +193,7 @@ export const PushNotificationsService = (): IPushNotificationsService => {
 
     const result = await sendNotification({
       ...sendNotificationArgs,
+      notificationCategory,
       data: {
         ...data,
         NotificationCategory: notificationCategory,

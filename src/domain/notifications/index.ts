@@ -17,12 +17,54 @@ export const NotificationChannel = {
   Push: "push",
 } as const
 
+// The categories a user can see and switch in the app are Payments, Account,
+// Price and Marketing. Security is never filtered: a sign-in or contact-detail
+// alert the user muted would defeat its purpose. Balance, Cashout and
+// AdminPushNotification predate that list; they stay valid so settings already
+// stored with them keep parsing, but no new push should be filed under them.
 export const FlashNotificationCategories = {
   Payments: "Payments" as NotificationCategory,
+  Account: "Account" as NotificationCategory,
+  Security: "Security" as NotificationCategory,
+  Price: "Price" as NotificationCategory,
+  Marketing: "Marketing" as NotificationCategory,
   Balance: "Balance" as NotificationCategory,
   AdminPushNotification: "AdminPushNotification" as NotificationCategory,
   Cashout: "Cashout" as NotificationCategory,
 } as const
+
+// Categories that ignore the user's settings (but not an empty token list).
+const UnfilteredNotificationCategories: readonly NotificationCategory[] = [
+  FlashNotificationCategories.Security,
+]
+
+// The Android notification channel each category is delivered on. The app
+// creates these channels at start-up (flash-mobile push-channels.ts); a push
+// naming a channel the device does not have falls back to the FCM default, so
+// an older app still shows it. Keep the ids in step with the app.
+export const AndroidChannelId = {
+  Payments: "payments",
+  Account: "account",
+  Security: "security",
+  Price: "price",
+  Marketing: "marketing",
+} as const
+
+export const androidChannelForCategory = (category: NotificationCategory): string => {
+  switch (category) {
+    case FlashNotificationCategories.Security:
+      return AndroidChannelId.Security
+    case FlashNotificationCategories.Account:
+    case FlashNotificationCategories.AdminPushNotification:
+      return AndroidChannelId.Account
+    case FlashNotificationCategories.Price:
+      return AndroidChannelId.Price
+    case FlashNotificationCategories.Marketing:
+      return AndroidChannelId.Marketing
+    default:
+      return AndroidChannelId.Payments
+  }
+}
 
 export const checkedToNotificationCategory = (
   notificationCategory: string,
@@ -169,6 +211,8 @@ export const shouldSendNotification = ({
   notificationSettings: NotificationSettings
   notificationCategory: NotificationCategory
 }): boolean => {
+  if (UnfilteredNotificationCategories.includes(notificationCategory)) return true
+
   const channelNotificationSettings = notificationSettings[notificationChannel]
 
   if (channelNotificationSettings.enabled) {

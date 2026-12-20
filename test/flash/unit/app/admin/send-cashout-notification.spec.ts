@@ -38,16 +38,19 @@ describe("sendCashoutNotification", () => {
     toString: () => "100",
   } as unknown as MoneyAmount
 
+  const notificationSettings = { push: { enabled: true, disabledCategories: [] } }
   const mockAccount = {
     uuid: accountId,
     kratosUserId: "user-id",
+    notificationSettings,
   }
 
   const mockUser = {
     deviceTokens: ["token-1", "token-2"],
+    language: "es",
   }
 
-  const sendNotification = jest.fn().mockReturnValue(true)
+  const sendFilteredNotification = jest.fn().mockResolvedValue({ status: "Sent" })
   const mockI18n = getI18nInstance()
 
   beforeEach(() => {
@@ -59,27 +62,38 @@ describe("sendCashoutNotification", () => {
       findById: jest.fn().mockResolvedValue(mockUser),
     })
     ;(PushNotificationsService as jest.Mock).mockReturnValue({
-      sendNotification,
+      sendFilteredNotification,
     })
     ;(getI18nInstance as jest.Mock).mockReturnValue(mockI18n)
   })
 
-  it("sends notification to user device tokens", async () => {
+  it("sends a filtered, localized push on the Payments category", async () => {
     const result = await sendCashoutNotification(accountId, amount)
 
     expect(result).toBe(true)
-    expect(sendNotification).toHaveBeenCalledWith({
+    expect(sendFilteredNotification).toHaveBeenCalledWith({
       deviceTokens: mockUser.deviceTokens,
       title: mockI18n.__(
-        { phrase: "notification.cashout.title", locale: "en" },
+        { phrase: "notification.cashout.title", locale: "es" },
         { currency: amount.currencyCode },
       ),
       body: mockI18n.__(
-        { phrase: "notification.cashout.body", locale: "en" },
+        { phrase: "notification.cashout.body", locale: "es" },
         { amount: amount.i18n() },
       ),
-      data: { amount: String(amount), currency: amount.currencyCode },
+      data: {
+        type: "cashout_sent",
+        amount: String(amount),
+        currency: amount.currencyCode,
+      },
+      notificationCategory: "Payments",
+      notificationSettings,
     })
+  })
+
+  it("reports success when the user muted Payments", async () => {
+    sendFilteredNotification.mockResolvedValueOnce({ status: "Filtered" })
+    expect(await sendCashoutNotification(accountId, amount)).toBe(true)
   })
 
   it("returns error if account is not found", async () => {
@@ -91,7 +105,7 @@ describe("sendCashoutNotification", () => {
     const result = await sendCashoutNotification(accountId, amount)
 
     expect(result).toBe(error)
-    expect(sendNotification).not.toHaveBeenCalled()
+    expect(sendFilteredNotification).not.toHaveBeenCalled()
   })
 
   it("returns error if user is not found", async () => {
@@ -103,6 +117,6 @@ describe("sendCashoutNotification", () => {
     const result = await sendCashoutNotification(accountId, amount)
 
     expect(result).toBe(error)
-    expect(sendNotification).not.toHaveBeenCalled()
+    expect(sendFilteredNotification).not.toHaveBeenCalled()
   })
 })

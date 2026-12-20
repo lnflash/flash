@@ -71,7 +71,7 @@ describe("sendBridgeWithdrawalNotification", () => {
     ;(getI18nInstance as jest.Mock).mockReturnValue(mockI18n)
   })
 
-  it("sends a completed withdrawal notification with Cashout category", async () => {
+  it("sends a completed withdrawal notification with Payments category", async () => {
     const result = await sendBridgeWithdrawalNotification({
       accountId,
       amount: "100.00",
@@ -83,7 +83,7 @@ describe("sendBridgeWithdrawalNotification", () => {
     expect(sendFilteredNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         deviceTokens: mockUser.deviceTokens,
-        notificationCategory: "Cashout",
+        notificationCategory: "Payments",
         data: expect.objectContaining({ type: "bridge_withdrawal_completed" }),
       }),
     )
@@ -180,7 +180,7 @@ describe("sendBridgeWithdrawalNotification", () => {
     expect(sendFilteredNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         deviceTokens: mockUser.deviceTokens,
-        notificationCategory: "Cashout",
+        notificationCategory: "Payments",
         data: expect.objectContaining({ type: "bridge_withdrawal_cancelled" }),
       }),
     )

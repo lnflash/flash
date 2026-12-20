@@ -71,6 +71,12 @@ export const NotificationsService = (): INotificationsService => {
           deviceTokens: recipientDeviceTokens,
           title,
           body,
+          data: {
+            type: NotificationType.LnInvoicePaid,
+            walletId: recipientWalletId,
+            currency: paymentAmount.currency,
+            paymentHash,
+          },
           notificationCategory,
           notificationSettings: recipientNotificationSettings,
         })
@@ -142,6 +148,11 @@ export const NotificationsService = (): INotificationsService => {
           deviceTokens: recipientDeviceTokens,
           title,
           body,
+          data: {
+            type: NotificationType.IntraLedgerReceipt,
+            walletId: recipientWalletId,
+            currency: paymentAmount.currency,
+          },
           notificationCategory,
           notificationSettings: recipientNotificationSettings,
         })
@@ -220,6 +231,12 @@ export const NotificationsService = (): INotificationsService => {
           deviceTokens,
           title,
           body,
+          data: {
+            type,
+            walletId,
+            currency: paymentAmount.currency,
+            txHash,
+          },
           notificationCategory,
           notificationSettings,
         })
@@ -359,6 +376,7 @@ export const NotificationsService = (): INotificationsService => {
         deviceTokens,
         title,
         body,
+        data: { type: "balance", currency: balanceAmount.currency },
         notificationCategory,
         notificationSettings,
       })
