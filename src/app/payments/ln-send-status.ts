@@ -2,11 +2,16 @@ import { PaymentSendStatus, paymentHashFromBolt11 } from "@domain/bitcoin/lightn
 
 import Ibex from "@services/ibex/client"
 import { IbexError } from "@services/ibex/errors"
-import { paymentSendStatusFromIbexTransactionPayment } from "@services/ibex/payment-status"
+import {
+  IbexPaymentStatusResponse,
+  paymentSendStatusFromIbex,
+  paymentSendStatusFromIbexTransactionPayment,
+} from "@services/ibex/payment-status"
 import { baseLogger } from "@services/logger"
 import {
   closeLnSendAttempt,
   findLnSend,
+  markLnSendAnsweredPending,
   markLnSendSettled,
   noteLnSendRead,
   openLnSendAttempt,
@@ -24,6 +29,10 @@ export const MAX_READABLE_ATTEMPTS = 5
 // A pending or failed answer is reused for this long, so a polling client
 // reaches IBEX at most once per window per invoice.
 export const LN_SEND_READ_REUSE_MS = 3_000
+
+// A send that answered pending is first re-read for its outcome push this long
+// after the answer (app/payments/notify-ln-send-outcomes.ts).
+export const LN_SEND_OUTCOME_FIRST_CHECK_MS = 60 * 1000
 
 const readableHash = (paymentRequest: string): string | undefined => {
   const paymentHash = paymentHashFromBolt11(paymentRequest)
@@ -93,6 +102,21 @@ export const trackLnSend = async <
     await quietly("close an attempt", key, () =>
       closeLnSendAttempt({ ...key, ibexTransactionId }),
     )
+    // The user was told "pending" (anything short of a settled or failed
+    // payment reads that way): tell them later how it ended.
+    const answered = paymentSendStatusFromIbex(response as IbexPaymentStatusResponse)
+    if (
+      answered !== PaymentSendStatus.Success &&
+      answered !== PaymentSendStatus.Failure
+    ) {
+      const at = new Date()
+      await quietly("mark a pending answer", key, () =>
+        markLnSendAnsweredPending(key, {
+          at,
+          checkAfter: new Date(at.getTime() + LN_SEND_OUTCOME_FIRST_CHECK_MS),
+        }),
+      )
+    }
   }
   return response
 }
@@ -134,6 +158,20 @@ export const getLnSendStatus = async ({
 }): Promise<PaymentSendStatus | null | ApplicationError> => {
   const paymentHash = readableHash(paymentRequest)
   if (!paymentHash) return null
+  return getLnSendStatusByHash({ walletId, paymentHash, now })
+}
+
+/** getLnSendStatus for a caller that holds the hash (the outcome loop). */
+export const getLnSendStatusByHash = async ({
+  walletId,
+  paymentHash,
+  now = new Date(),
+}: {
+  walletId: WalletId
+  paymentHash: string
+  now?: Date
+}): Promise<PaymentSendStatus | null | ApplicationError> => {
+  if (!PaymentHashRegex.test(paymentHash)) return null
   const key = { paymentHash, senderWalletId: walletId }
 
   const send = await findLnSend(key)

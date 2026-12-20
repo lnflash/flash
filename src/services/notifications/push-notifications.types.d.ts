@@ -3,6 +3,8 @@ type SendPushNotificationArgs = {
   title: string
   body: string
   data?: { [key: string]: string }
+  // Picks the Android channel; the filtered send sets it from its own category.
+  notificationCategory?: NotificationCategory
 }
 
 type SendFilteredPushNotificationArgs = {

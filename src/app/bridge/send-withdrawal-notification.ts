@@ -74,7 +74,7 @@ export const sendBridgeWithdrawalNotification = async ({
     deviceTokens: user.deviceTokens,
     title,
     body,
-    notificationCategory: FlashNotificationCategories.Cashout,
+    notificationCategory: FlashNotificationCategories.Payments,
     notificationSettings: account.notificationSettings,
     data: {
       type: `bridge_withdrawal_${outcome}`,

@@ -1,5 +1,9 @@
 import { getI18nInstance } from "@config"
-import { NotificationsServiceError } from "@domain/notifications"
+import {
+  FlashNotificationCategories,
+  NotificationsServiceError,
+} from "@domain/notifications"
+import { getLanguageOrDefault } from "@domain/locale"
 import { MoneyAmount } from "@domain/shared"
 import { AccountsRepository } from "@services/mongoose/accounts"
 import { UsersRepository } from "@services/mongoose/users"
@@ -21,17 +25,22 @@ export const sendCashoutNotification = async (
   if (user instanceof Error) return user
 
   const currency = amount.currencyCode
+  const locale = getLanguageOrDefault(user.language)
 
-  const result = PushNotificationsService().sendNotification({
+  // Filtered on Payments like every other money push: the user's settings and
+  // language apply, and a muted category reports success (nothing to deliver).
+  const result = await PushNotificationsService().sendFilteredNotification({
     deviceTokens: user.deviceTokens,
-    title: i18n.__({ phrase: "notification.cashout.title", locale: "en" }, { currency }),
+    title: i18n.__({ phrase: "notification.cashout.title", locale }, { currency }),
     body: i18n.__(
-      { phrase: "notification.cashout.body", locale: "en" },
+      { phrase: "notification.cashout.body", locale },
       { amount: amount.i18n() },
     ),
-    data: { amount: String(amount), currency },
+    data: { type: "cashout_sent", amount: String(amount), currency },
+    notificationCategory: FlashNotificationCategories.Payments,
+    notificationSettings: account.notificationSettings,
   })
   if (result instanceof NotificationsServiceError) return result
 
-  return result
+  return true
 }

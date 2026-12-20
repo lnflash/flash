@@ -1,3 +1,7 @@
+import {
+  notifySecurityEvent,
+  SecurityNotificationKind,
+} from "@app/notifications/send-security-notification"
 import { AccountAlreadyHasEmailError } from "@domain/authentication/errors"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { AuthWithEmailPasswordlessService } from "@services/kratos"
@@ -82,6 +86,10 @@ export const verifyEmail = async ({
     email: res.email,
     meta: { emailFlowId: emailRegistrationId },
   })
+  notifySecurityEvent({
+    userId: res.kratosUserId,
+    kind: SecurityNotificationKind.EmailAdded,
+  })
 
   return user
 }
@@ -107,5 +115,6 @@ export const removeEmail = async ({
   })
   if (updatedUser instanceof Error) return updatedUser
 
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.EmailRemoved })
   return user
 }

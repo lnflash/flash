@@ -18,12 +18,15 @@ const mockOpen = jest.fn()
 const mockClose = jest.fn()
 const mockMarkSettled = jest.fn()
 const mockNoteRead = jest.fn()
+const mockMarkAnsweredPending = jest.fn()
 jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
   findLnSend: (args: unknown) => mockFindLnSend(args),
   openLnSendAttempt: (args: unknown) => mockOpen(args),
   closeLnSendAttempt: (args: unknown) => mockClose(args),
   markLnSendSettled: (args: unknown) => mockMarkSettled(args),
   noteLnSendRead: (args: unknown) => mockNoteRead(args),
+  markLnSendAnsweredPending: (args: unknown, opts: unknown) =>
+    mockMarkAnsweredPending(args, opts),
 }))
 
 const mockPaymentHashFromBolt11 = jest.fn()
@@ -73,7 +76,13 @@ beforeEach(() => {
   jest.clearAllMocks()
   mockPaymentHashFromBolt11.mockReturnValue(HASH)
   mockFindLnSend.mockResolvedValue(record())
-  for (const write of [mockOpen, mockClose, mockMarkSettled, mockNoteRead]) {
+  for (const write of [
+    mockOpen,
+    mockClose,
+    mockMarkSettled,
+    mockNoteRead,
+    mockMarkAnsweredPending,
+  ]) {
     write.mockResolvedValue(true)
   }
 })
@@ -141,14 +150,37 @@ describe("trackLnSend", () => {
     expect(mockClose).not.toHaveBeenCalled()
   })
 
+  it("marks a send whose answer was pending for the outcome push", async () => {
+    const response = { transaction: { id: "tx-1", payment: { statusId: 1 } } }
+    await expect(track(response).result).resolves.toBe(response)
+    expect(mockMarkAnsweredPending).toHaveBeenCalledWith(key, {
+      at: expect.any(Date),
+      checkAfter: expect.any(Date),
+    })
+    const [, { at, checkAfter }] = mockMarkAnsweredPending.mock.calls[0]
+    expect(checkAfter.getTime() - at.getTime()).toBe(60_000)
+  })
+
+  it.each([[2], [3]])(
+    "does not mark a send IBEX already settled or failed (status %p)",
+    async (statusId) => {
+      const response = {
+        transaction: { id: "tx-1", payment: { statusId, status: { id: statusId } } },
+      }
+      await track(response).result
+      expect(mockMarkAnsweredPending).not.toHaveBeenCalled()
+    },
+  )
+
   it("still pays, once, and returns IBEX's answer when every write fails or throws", async () => {
     mockOpen.mockRejectedValue(new Error("boom"))
     mockClose.mockResolvedValue(new Error("mongo down"))
+    mockMarkAnsweredPending.mockResolvedValue(new Error("mongo down"))
     const response = { transaction: { id: "tx-1" } }
     const { pay, result } = track(response)
     await expect(result).resolves.toBe(response)
     expect(pay).toHaveBeenCalledTimes(1)
-    expect(baseLogger.warn).toHaveBeenCalledTimes(2)
+    expect(baseLogger.warn).toHaveBeenCalledTimes(3)
   })
 
   it("does not swallow a throwing pay", async () => {

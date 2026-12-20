@@ -170,3 +170,52 @@ describe("Notifications - push notification filtering", () => {
     })
   })
 })
+
+describe("Notifications - categories and Android channels", () => {
+  const {
+    FlashNotificationCategories,
+    androidChannelForCategory,
+    checkedToNotificationCategory,
+  } = jest.requireActual("@domain/notifications")
+
+  it("never filters Security, even with push turned off", () => {
+    expect(
+      shouldSendNotification({
+        notificationSettings: {
+          push: {
+            enabled: false,
+            disabledCategories: ["Security" as NotificationCategory],
+          },
+        },
+        notificationCategory: FlashNotificationCategories.Security,
+        notificationChannel: NotificationChannel.Push,
+      }),
+    ).toBe(true)
+  })
+
+  it("accepts the categories the app shows and rejects unknown ones", () => {
+    for (const category of ["Payments", "Account", "Price", "Marketing"]) {
+      expect(checkedToNotificationCategory(category)).toBe(category)
+    }
+    expect(checkedToNotificationCategory("Circles")).toBeInstanceOf(Error)
+  })
+
+  it("maps each category to its Android channel", () => {
+    expect(androidChannelForCategory(FlashNotificationCategories.Payments)).toBe(
+      "payments",
+    )
+    expect(androidChannelForCategory(FlashNotificationCategories.Cashout)).toBe(
+      "payments",
+    )
+    expect(androidChannelForCategory(FlashNotificationCategories.Security)).toBe(
+      "security",
+    )
+    expect(
+      androidChannelForCategory(FlashNotificationCategories.AdminPushNotification),
+    ).toBe("account")
+    expect(androidChannelForCategory(FlashNotificationCategories.Price)).toBe("price")
+    expect(androidChannelForCategory(FlashNotificationCategories.Marketing)).toBe(
+      "marketing",
+    )
+  })
+})

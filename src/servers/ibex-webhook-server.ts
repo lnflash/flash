@@ -2,6 +2,7 @@ import {
   startPaymentSplitsLoop,
   stopPaymentSplitsLoopOnShutdown,
 } from "@app/payment-splits/split-loop"
+import { startLnSendOutcomeLoop } from "@app/payments/notify-ln-send-outcomes"
 import WebookServer from "@services/ibex/webhook-server"
 import { setupMongoConnection } from "@services/mongodb"
 import { warnIfDevContext } from "@utils/dev-context"
@@ -22,6 +23,10 @@ if (require.main === module) {
       // no new one starts, so a deploy does not strand a row in `sending`.
       const splitsLoop = startPaymentSplitsLoop()
       if (splitsLoop) stopPaymentSplitsLoopOnShutdown(splitsLoop)
+      // Tells a sender how a Lightning payment that answered "pending" ended.
+      // Read-only toward IBEX; the push is claimed per send, so every replica
+      // can run it.
+      startLnSendOutcomeLoop()
     })
     .catch(exitOnBootFailure)
 }

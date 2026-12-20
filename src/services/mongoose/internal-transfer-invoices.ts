@@ -170,6 +170,96 @@ export const findLnSend = async (
   }
 }
 
+/**
+ * The send's own answer to the user was "pending": IBEX accepted it but had
+ * not settled or failed it yet. Marks it for the outcome push.
+ */
+export const markLnSendAnsweredPending = (
+  key: LnSendKey,
+  { at, checkAfter }: { at: Date; checkAfter: Date },
+) =>
+  updateLnSend(key, {
+    $set: {
+      outcomeNotifyPending: true,
+      outcomeNotifyPendingAt: at,
+      outcomeCheckAfter: checkAfter,
+    },
+  })
+
+export type LnSendAwaitingOutcome = LnSendKey & { pendingAt: Date }
+
+/**
+ * Sends waiting for their outcome push whose next check is due, the longest
+ * due first. A send that is still undecided is pushed back
+ * (deferLnSendOutcomeCheck), so it cannot hold a place ahead of newer sends.
+ */
+export const listLnSendsAwaitingOutcome = async ({
+  dueBy,
+  limit,
+}: {
+  dueBy: Date
+  limit: number
+}): Promise<LnSendAwaitingOutcome[] | RepositoryError> => {
+  try {
+    const rows = await InternalTransferInvoice.find(
+      {
+        outcomeNotifyPending: { $eq: true },
+        origin: { $eq: "ln-send" satisfies InternalTransferOrigin },
+        outcomeCheckAfter: { $lte: dueBy },
+      },
+      {
+        _id: 0,
+        paymentHash: 1,
+        senderWalletId: 1,
+        outcomeNotifyPendingAt: 1,
+        createdAt: 1,
+      },
+    )
+      .sort({ outcomeCheckAfter: 1 })
+      .limit(limit)
+      .lean()
+    return rows
+      .filter((row) => typeof row.senderWalletId === "string")
+      .map((row) => ({
+        paymentHash: row.paymentHash,
+        senderWalletId: row.senderWalletId as string,
+        pendingAt: row.outcomeNotifyPendingAt ?? row.createdAt,
+      }))
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/** Not decided yet: look again at `checkAfter`. */
+export const deferLnSendOutcomeCheck = (key: LnSendKey, checkAfter: Date) =>
+  updateLnSend(key, { $set: { outcomeCheckAfter: checkAfter } })
+
+/**
+ * Takes the right to send this send's outcome push. True for exactly one
+ * caller, however many loops race for it; false once it is taken.
+ */
+export const claimLnSendOutcomeNotice = async (
+  key: LnSendKey,
+  now: Date,
+): Promise<boolean | RepositoryError> => {
+  try {
+    const result = await InternalTransferInvoice.updateOne(
+      { ...lnSendFilter(key), outcomeNotifyPending: { $eq: true } },
+      { $unset: { outcomeNotifyPending: "" }, $set: { outcomeNotifiedAt: now } },
+    )
+    return result.modifiedCount > 0
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * Stops waiting for an outcome that will not be read back (too many attempts,
+ * or the window passed) without sending anything.
+ */
+export const dropLnSendOutcomeNotice = (key: LnSendKey) =>
+  updateLnSend(key, { $unset: { outcomeNotifyPending: "" } })
+
 /** One of the sender's transactions for the hash settled. Final. */
 export const markLnSendSettled = (key: LnSendKey) =>
   updateLnSend(key, {

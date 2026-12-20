@@ -1,5 +1,9 @@
 import { upgradeAccountFromDeviceToPhone } from "@app/accounts"
 import { createAccountForDeviceAccount } from "@app/accounts/create-account"
+import {
+  notifySecurityEvent,
+  SecurityNotificationKind,
+} from "@app/notifications/send-security-notification"
 import { getBalanceForWallet } from "@app/wallets"
 
 import {
@@ -84,6 +88,19 @@ const refuseLockedAccount = async (
   return true
 }
 
+// A sign-in to an account that already existed tells the account's other
+// devices (see app/notifications/send-security-notification.ts). Off the login's
+// path: the identity lookup and the send run after the answer is decided.
+const notifyNewSignInForIdentifier = (identifier: string): void => {
+  IdentityRepository()
+    .getUserIdFromIdentifier(identifier)
+    .then((userId) => {
+      if (userId instanceof Error) return
+      notifySecurityEvent({ userId, kind: SecurityNotificationKind.NewSignIn })
+    })
+    .catch(() => undefined)
+}
+
 /**
  * Same check for the login paths that know the identifier (email, device
  * username) but not yet the identity id. An identifier Kratos does not know is
@@ -156,6 +173,7 @@ export const loginWithPhoneToken = async ({
 
   const kratosResult = await authService.loginToken({ phone })
   if (kratosResult instanceof Error) return kratosResult
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.NewSignIn })
 
   // if kratosUserId is not returned, it means that 2fa is required
   const totpRequired = !kratosResult.kratosUserId
@@ -217,6 +235,7 @@ export const loginWithPhoneCookie = async ({
 
   const kratosResult = await authService.loginCookie({ phone })
   if (kratosResult instanceof Error) return kratosResult
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.NewSignIn })
   return kratosResult
 }
 
@@ -259,6 +278,7 @@ export const loginWithEmailToken = async ({
 
   const res = await authServiceEmail.loginToken({ email })
   if (res instanceof Error) return res
+  notifyNewSignInForIdentifier(email)
   return { authToken: res.authToken, totpRequired }
 }
 
@@ -301,6 +321,7 @@ export const loginWithEmailCookie = async ({
 
   const kratosResult = await authServiceEmail.loginCookie({ email })
   if (kratosResult instanceof Error) return kratosResult
+  notifyNewSignInForIdentifier(email)
   return { ...kratosResult, totpRequired }
 }
 

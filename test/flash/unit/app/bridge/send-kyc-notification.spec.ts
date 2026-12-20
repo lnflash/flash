@@ -109,7 +109,7 @@ describe("sendBridgeKycNotification", () => {
     ;(getI18nInstance as jest.Mock).mockReturnValue(mockI18n)
   })
 
-  it("sends an approved KYC notification with Payments category", async () => {
+  it("sends an approved KYC notification with Account category", async () => {
     const result = await sendBridgeKycNotification({
       accountId,
       outcome: "approved",
@@ -120,7 +120,7 @@ describe("sendBridgeKycNotification", () => {
     expect(sendFilteredNotification).toHaveBeenCalledWith(
       expect.objectContaining({
         deviceTokens: mockUser.deviceTokens,
-        notificationCategory: "Payments",
+        notificationCategory: "Account",
         data: expect.objectContaining({
           type: "bridge_kyc_approved",
           status: "approved",
