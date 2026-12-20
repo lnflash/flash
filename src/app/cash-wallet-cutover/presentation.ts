@@ -144,7 +144,8 @@ export const clientDefaultWalletId = ({
   presentation: CashWalletPresentationResult
 }): WalletId => {
   const chosen = presentation.wallets.find(
-    (wallet) => wallet.id === storedDefaultWalletId && wallet.type === WalletType.External,
+    (wallet) =>
+      wallet.id === storedDefaultWalletId && wallet.type === WalletType.External,
   )
   return chosen ? chosen.id : presentation.defaultWalletId
 }
