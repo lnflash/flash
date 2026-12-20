@@ -1,3 +1,7 @@
+import {
+  notifySecurityEvent,
+  SecurityNotificationKind,
+} from "@app/notifications/send-security-notification"
 import { AuthTokenUserIdMismatchError } from "@domain/authentication/errors"
 import {
   validateKratosToken,
@@ -36,6 +40,8 @@ export const validateTotpRegistration = async ({
 
   if (res.kratosUserId !== userId) return new AuthTokenUserIdMismatchError()
 
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.TotpEnabled })
+
   const me = await UsersRepository().findById(res.kratosUserId)
   if (me instanceof Error) return me
 
@@ -66,6 +72,8 @@ export const removeTotp = async ({
 
   const res2 = await kratosRemoveTotp(authToken)
   if (res2 instanceof Error) return res2
+
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.TotpDisabled })
 
   const me = await UsersRepository().findById(userId)
   if (me instanceof Error) return me

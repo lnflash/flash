@@ -1,3 +1,8 @@
+import {
+  notifySecurityEvent,
+  SecurityNotificationKind,
+} from "@app/notifications/send-security-notification"
+
 import { PhoneAlreadyExistsError } from "@domain/authentication/errors"
 
 import { notifyOpsEvent } from "@services/alerts/ops-events"
@@ -88,6 +93,7 @@ const executeVerifyPhone = async ({
   const res = await authService.addPhoneToIdentity({ phone, userId })
   if (res instanceof Error) return res
 
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.PhoneAdded })
   return update
 }
 
@@ -114,5 +120,6 @@ export const removePhoneFromIdentity = async ({
   user = await usersRepo.update(newUser)
   if (user instanceof Error) return user
 
+  notifySecurityEvent({ userId, kind: SecurityNotificationKind.PhoneRemoved })
   return user
 }

@@ -158,6 +158,44 @@
         "title": "Card declined",
         "body": "{{amount}} at {{{merchant}}} was declined"
       }
+    },
+    "security": {
+      "newSignIn": {
+        "title": "New sign-in to your Flash account",
+        "body": "Your account was just signed in on a device. If this wasn't you, contact Flash support right away."
+      },
+      "phoneAdded": {
+        "title": "Phone number added",
+        "body": "A phone number was added to your Flash account. If this wasn't you, contact Flash support right away."
+      },
+      "phoneRemoved": {
+        "title": "Phone number removed",
+        "body": "The phone number was removed from your Flash account. If this wasn't you, contact Flash support right away."
+      },
+      "emailAdded": {
+        "title": "Email added",
+        "body": "An email address was added to your Flash account. If this wasn't you, contact Flash support right away."
+      },
+      "emailRemoved": {
+        "title": "Email removed",
+        "body": "The email address was removed from your Flash account. If this wasn't you, contact Flash support right away."
+      },
+      "totpEnabled": {
+        "title": "Two-factor authentication on",
+        "body": "Two-factor authentication was turned on for your Flash account."
+      },
+      "totpDisabled": {
+        "title": "Two-factor authentication off",
+        "body": "Two-factor authentication was turned off for your Flash account. If this wasn't you, contact Flash support right away."
+      },
+      "accountLocked": {
+        "title": "Your account is locked",
+        "body": "Your Flash account has been locked. Contact Flash support to find out why and what to do next."
+      },
+      "accountUnlocked": {
+        "title": "Your account is unlocked",
+        "body": "Your Flash account is active again."
+      }
     }
   }
 }

@@ -16,6 +16,7 @@ import {
   IdentityRepository,
 } from "@services/kratos"
 import { AccountsRepository } from "@services/mongoose"
+import { notifySecurityEvent } from "@app/notifications/send-security-notification"
 
 jest.mock("@app/accounts/create-account", () => ({
   createAccountForDeviceAccount: jest.fn().mockResolvedValue({ id: "new-account" }),
@@ -51,6 +52,11 @@ jest.mock("@services/tracing", () => ({
 }))
 
 jest.mock("@services/alerts/ops-events", () => ({ notifyOpsEvent: jest.fn() }))
+
+jest.mock("@app/notifications/send-security-notification", () => ({
+  ...jest.requireActual("@app/notifications/send-security-notification"),
+  notifySecurityEvent: jest.fn(),
+}))
 
 jest.mock("@domain/accounts-ips/ip-metadata-authorizer", () => ({
   IPMetadataAuthorizer: jest.fn(),
@@ -196,5 +202,28 @@ describe("login refuses a locked account before any session is created", () => {
 
     expect(await loginWithPhoneToken({ phone, code, ip })).toBe(down)
     expect(phoneAuth.loginToken).not.toHaveBeenCalled()
+  })
+
+  const signInPaths = paths.filter(([name]) => name !== "loginWithDevice")
+
+  it.each(signInPaths)(
+    "%s: a sign-in to an existing account alerts its other devices",
+    async (_, login) => {
+      await login()
+      await new Promise(setImmediate)
+
+      expect(notifySecurityEvent).toHaveBeenCalledWith({
+        userId: USER_ID,
+        kind: "newSignIn",
+      })
+    },
+  )
+
+  it.each(signInPaths)("%s: a refused sign-in sends no alert", async (_, login) => {
+    findByUserId.mockResolvedValue({ id: "account-id", status: "locked" })
+    await login()
+    await new Promise(setImmediate)
+
+    expect(notifySecurityEvent).not.toHaveBeenCalled()
   })
 })

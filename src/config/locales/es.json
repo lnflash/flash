@@ -154,6 +154,48 @@
         "title": "Tarjeta rechazada",
         "body": "{{amount}} en {{{merchant}}} fue rechazado"
       }
+    },
+    "security": {
+      "newSignIn": {
+        "title": "Nuevo inicio de sesión en tu cuenta Flash",
+        "body": "Se acaba de iniciar sesión en tu cuenta desde un dispositivo. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "phoneAdded": {
+        "title": "Número de teléfono agregado",
+        "body": "Se agregó un número de teléfono a tu cuenta Flash. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "phoneRemoved": {
+        "title": "Número de teléfono eliminado",
+        "body": "Se eliminó el número de teléfono de tu cuenta Flash. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "emailAdded": {
+        "title": "Correo agregado",
+        "body": "Se agregó un correo electrónico a tu cuenta Flash. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "emailRemoved": {
+        "title": "Correo eliminado",
+        "body": "Se eliminó el correo electrónico de tu cuenta Flash. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "totpEnabled": {
+        "title": "Verificación en dos pasos activada",
+        "body": "Se activó la verificación en dos pasos en tu cuenta Flash."
+      },
+      "totpDisabled": {
+        "title": "Verificación en dos pasos desactivada",
+        "body": "Se desactivó la verificación en dos pasos en tu cuenta Flash. Si no fuiste tú, contacta al soporte de Flash de inmediato."
+      },
+      "accountLocked": {
+        "title": "Tu cuenta está bloqueada",
+        "body": "Tu cuenta Flash fue bloqueada. Contacta al soporte de Flash para saber por qué y qué hacer."
+      },
+      "accountUnlocked": {
+        "title": "Tu cuenta está desbloqueada",
+        "body": "Tu cuenta Flash está activa de nuevo."
+      }
+    },
+    "cashout": {
+      "body": "Tu retiro de {{amount}} fue depositado en tu cuenta bancaria.",
+      "title": "Retiro"
     }
   }
 }

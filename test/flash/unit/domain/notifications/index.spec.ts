@@ -182,7 +182,10 @@ describe("Notifications - categories and Android channels", () => {
     expect(
       shouldSendNotification({
         notificationSettings: {
-          push: { enabled: false, disabledCategories: ["Security"] },
+          push: {
+            enabled: false,
+            disabledCategories: ["Security" as NotificationCategory],
+          },
         },
         notificationCategory: FlashNotificationCategories.Security,
         notificationChannel: NotificationChannel.Push,
