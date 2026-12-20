@@ -196,6 +196,16 @@
     "cashout": {
       "body": "Tu retiro de {{amount}} fue depositado en tu cuenta bancaria.",
       "title": "Retiro"
+    },
+    "lnSend": {
+      "succeeded": {
+        "title": "Pago enviado",
+        "body": "Tu pago Lightning que estaba pendiente se completó."
+      },
+      "failed": {
+        "title": "El pago no se completó",
+        "body": "Tu pago Lightning pendiente falló. Abre Flash para revisar tu saldo e intentarlo de nuevo."
+      }
     }
   }
 }

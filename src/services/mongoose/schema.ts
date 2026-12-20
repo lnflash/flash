@@ -1286,6 +1286,11 @@ const InternalTransferInvoiceSchema = new Schema({
   // more than once in a short window. Dropped when a new attempt starts.
   lastReadStatus: { type: String, enum: ["pending", "failed"] },
   lastReadAt: { type: Date },
+  // Set when the send's own answer was "pending", so the user is told how it
+  // ended (app/payments/notify-ln-send-outcomes.ts). Unset once that push is
+  // claimed, together with outcomeNotifiedAt being set.
+  outcomeNotifyPending: { type: Boolean },
+  outcomeNotifiedAt: { type: Date },
 })
 
 // One marker per (hash, sender, origin), not per hash: two Flash wallets may
@@ -1302,6 +1307,12 @@ InternalTransferInvoiceSchema.index(
 InternalTransferInvoiceSchema.index(
   { createdAt: 1 },
   { expireAfterSeconds: INTERNAL_TRANSFER_INVOICE_TTL_SECONDS },
+)
+
+// The outcome loop's scan: only sends still waiting for their outcome push.
+InternalTransferInvoiceSchema.index(
+  { outcomeNotifyPending: 1, createdAt: 1 },
+  { partialFilterExpression: { outcomeNotifyPending: true } },
 )
 
 export const InternalTransferInvoice = mongoose.model(

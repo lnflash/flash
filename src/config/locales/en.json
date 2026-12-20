@@ -196,6 +196,16 @@
         "title": "Your account is unlocked",
         "body": "Your Flash account is active again."
       }
+    },
+    "lnSend": {
+      "succeeded": {
+        "title": "Payment sent",
+        "body": "Your Lightning payment that was still pending has gone through."
+      },
+      "failed": {
+        "title": "Payment didn't go through",
+        "body": "Your Lightning payment that was pending failed. Open Flash to check your balance and try again."
+      }
     }
   }
 }

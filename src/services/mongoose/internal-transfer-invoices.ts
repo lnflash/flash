@@ -170,6 +170,75 @@ export const findLnSend = async (
   }
 }
 
+/**
+ * The send's own answer to the user was "pending": IBEX accepted it but had
+ * not settled or failed it yet. Marks it for the outcome push.
+ */
+export const markLnSendAnsweredPending = (key: LnSendKey) =>
+  updateLnSend(key, { $set: { outcomeNotifyPending: true } })
+
+/**
+ * Sends waiting for their outcome push, oldest first, created inside
+ * [createdAfter, createdBefore].
+ */
+export const listLnSendsAwaitingOutcome = async ({
+  createdAfter,
+  createdBefore,
+  limit,
+}: {
+  createdAfter: Date
+  createdBefore: Date
+  limit: number
+}): Promise<LnSendKey[] | RepositoryError> => {
+  try {
+    const rows = await InternalTransferInvoice.find(
+      {
+        outcomeNotifyPending: { $eq: true },
+        origin: { $eq: "ln-send" satisfies InternalTransferOrigin },
+        createdAt: { $gte: createdAfter, $lte: createdBefore },
+      },
+      { _id: 0, paymentHash: 1, senderWalletId: 1 },
+    )
+      .sort({ createdAt: 1 })
+      .limit(limit)
+      .lean()
+    return rows
+      .filter((row) => typeof row.senderWalletId === "string")
+      .map((row) => ({
+        paymentHash: row.paymentHash,
+        senderWalletId: row.senderWalletId as string,
+      }))
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * Takes the right to send this send's outcome push. True for exactly one
+ * caller, however many loops race for it; false once it is taken.
+ */
+export const claimLnSendOutcomeNotice = async (
+  key: LnSendKey,
+  now: Date,
+): Promise<boolean | RepositoryError> => {
+  try {
+    const result = await InternalTransferInvoice.updateOne(
+      { ...lnSendFilter(key), outcomeNotifyPending: { $eq: true } },
+      { $unset: { outcomeNotifyPending: "" }, $set: { outcomeNotifiedAt: now } },
+    )
+    return result.modifiedCount > 0
+  } catch (error) {
+    return toError(error)
+  }
+}
+
+/**
+ * Stops waiting for an outcome that will not be read back (too many attempts,
+ * or the window passed) without sending anything.
+ */
+export const dropLnSendOutcomeNotice = (key: LnSendKey) =>
+  updateLnSend(key, { $unset: { outcomeNotifyPending: "" } })
+
 /** One of the sender's transactions for the hash settled. Final. */
 export const markLnSendSettled = (key: LnSendKey) =>
   updateLnSend(key, {
