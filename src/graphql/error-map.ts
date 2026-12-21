@@ -1238,8 +1238,6 @@ export const mapError = (error: Error): CustomApolloError => {
     case "InvalidFlowId":
     case "CallbackError":
     case "InvalidUrlError":
-    case "SvixEventError":
-    case "UnknownSvixError":
     case "MissingSecretForAuthNCallbackError":
     case "InvalidSecretForAuthNCallbackError":
     case "MissingRegistrationPayloadPropertiesError":
@@ -1254,6 +1252,13 @@ export const mapError = (error: Error): CustomApolloError => {
       message = `Unexpected error occurred, please try again or contact support if it persists (code: ${
         error.name
       }${error.message ? ": " + error.message : ""})`
+      return new UnexpectedClientError({ message, logger: baseLogger })
+
+    // The webhook provider's own error text (status, headers, body) is not
+    // the client's business: name the error, keep the detail for logs.
+    case "SvixEventError":
+    case "UnknownSvixError":
+      message = `Webhook service unavailable, please try again or contact support if it persists (code: ${error.name})`
       return new UnexpectedClientError({ message, logger: baseLogger })
 
     // parseRepositoryError keeps the Mongo driver text on this error for logs

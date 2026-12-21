@@ -137,3 +137,30 @@ describe("add-invoice-for-wallet shadow routing (ENG-717)", () => {
     expect(ROUTED_MINT_SITES).toContain("src/app/wallets/add-invoice-for-wallet.ts")
   })
 })
+
+// API clients read `satoshis` off lnUsdInvoiceCreate; it resolves to `amount`.
+// The fixture's BOLT11 is lnbc20u: 2,000 sats.
+describe("add-invoice-for-wallet invoice amount", () => {
+  it("returns the amount from the BOLT11 on a self invoice", async () => {
+    const invoice = await addInvoiceForSelfForUsdWallet({
+      walletId: WALLET,
+      amount: 10 as FractionalCentAmount,
+      memo: "",
+    })
+    if (invoice instanceof Error) throw invoice
+
+    expect(invoice.amount).toBe(2000)
+    expect(invoice.paymentAmount).toEqual({ amount: 2000n, currency: WalletCurrency.Btc })
+  })
+
+  it("returns the amount from the BOLT11 on a recipient invoice", async () => {
+    const invoice = await addInvoiceForRecipientForUsdWallet({
+      recipientWalletId: WALLET,
+      amount: 10 as FractionalCentAmount,
+      memo: "",
+    })
+    if (invoice instanceof Error) throw invoice
+
+    expect(invoice.amount).toBe(2000)
+  })
+})
