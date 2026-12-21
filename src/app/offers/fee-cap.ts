@@ -6,7 +6,7 @@ import { USDAmount } from "@domain/shared"
  * 2% pays $100 and anything larger pays the same $100.
  *
  * Applied after any Fee Discount: a discount can only lower the fee further,
- * never lift it above the cap. An unparseable cap leaves the fee as it is.
+ * never lift it above the cap. An unparsable cap leaves the fee as it is.
  */
 export const capCashoutServiceFee = (
   serviceFee: USDAmount,
