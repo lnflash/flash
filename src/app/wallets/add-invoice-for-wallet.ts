@@ -298,8 +298,10 @@ const toDomainInvoice = (ibex: AddInvoiceResponse201): LnInvoice | ApplicationEr
     milliSatsAmount: decodedInvoice.milliSatsAmount,
     description: decodedInvoice.description,
     cltvDelta: decodedInvoice.cltvDelta,
-    amount: null,
-    paymentAmount: null,
+    // The amount comes from the BOLT11 IBEX returned. It used to be hardcoded to
+    // null, so every amount invoice answered `satoshis: null` to API clients.
+    amount: decodedInvoice.amount,
+    paymentAmount: decodedInvoice.paymentAmount,
     routeHints: decodedInvoice.routeHints,
     features: decodedInvoice.features,
     expiresAt: decodedInvoice.expiresAt,

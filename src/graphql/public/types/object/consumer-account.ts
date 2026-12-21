@@ -52,7 +52,12 @@ const ConsumerAccount = GT.Object<Account, GraphQLPublicContextAuth>({
     callbackEndpoints: {
       type: GT.NonNullList(CallbackEndpoint),
       resolve: async (source, args, { domainAccount }) => {
-        return listEndpoints(domainAccount.uuid)
+        const endpoints = await listEndpoints(domainAccount.uuid)
+        // Returned bare, an error became the raw upstream text
+        // ("HTTP-Code: 401") and nulled the whole `me` object.
+        if (endpoints instanceof Error) throw mapError(endpoints)
+        // Undefined when no callback service is configured: no endpoints exist.
+        return endpoints ?? []
       },
     },
 
