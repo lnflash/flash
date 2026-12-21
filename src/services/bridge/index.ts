@@ -69,6 +69,7 @@ import {
   presentBridgeWithdrawal,
   receiptFeesFromTransfer,
   resolveWithdrawalCustomerFeeEstimate,
+  virtualAccountFeeFields,
   type PresentedBridgeWithdrawal,
 } from "./withdrawal-fees"
 
@@ -653,7 +654,7 @@ const createVirtualAccount = async (
           payment_rail: "ethereum",
           address: ethereumAddress,
         },
-        developer_fee_percent: String(BridgeConfig.developerFeePercent),
+        ...virtualAccountFeeFields(),
       },
       vaIdempotencyKey,
     )

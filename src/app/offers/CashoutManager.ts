@@ -16,6 +16,7 @@ import { getFlashFeeDiscountPercent } from "@services/frappe/fee-discounts"
 import { BankAccountQueryError, ExchangeRateQueryError } from "@services/frappe/errors"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 
+import { capCashoutServiceFee } from "./fee-cap"
 import { getCashoutRiskSignalsForAccountId } from "./risk-signals"
 import PersistedOffer from "./storage/PersistedOffer"
 import Storage from "./storage/Redis"
@@ -112,12 +113,14 @@ const CashoutManager = {
       flow: "cashout",
     })
     const fullServiceFee = userPayment.multiplyBips(config.fee)
-    const serviceFee =
+    const discountedServiceFee =
       feeDiscountPercent > 0
         ? fullServiceFee.multiplyBips(
             BigInt(10000 - Math.round(feeDiscountPercent * 100)) as BasisPoints,
           )
         : fullServiceFee
+    // Large cashouts pay at most config.maxFeeCents ($100 by default).
+    const serviceFee = capCashoutServiceFee(discountedServiceFee, config.maxFeeCents)
     const usdPayout = userPayment.subtract(serviceFee)
 
     const bankAccounts = await ErpNext.getBankAccountsByCustomer(account.erpParty!)

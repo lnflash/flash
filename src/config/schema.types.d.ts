@@ -95,6 +95,8 @@ type BridgeConfig = {
   baseUrl: string
   minWithdrawalAmount: number
   developerFeePercent: number
+  developerFeeMaxUsd?: number
+  virtualAccountFeeCap?: boolean
   withdrawalFeeEstimate?: BridgeWithdrawalFeeEstimateConfig
   timeoutMs?: number
   kycGate: BridgeKycGateConfig
@@ -380,6 +382,7 @@ type YamlSchema = {
     }
     accountLevel: 0 | 1 | 2
     fee: number
+    maxFeeCents?: number
     duration: number
     email: CashoutEmail
   }

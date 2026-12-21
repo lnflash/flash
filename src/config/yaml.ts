@@ -691,6 +691,7 @@ export const Cashout = {
   SkipPayment: (yamlConfig.cashout.skipPayment ?? false) as boolean,
   OfferConfig: {
     fee: BigInt(yamlConfig.cashout.fee) as BasisPoints,
+    maxFeeCents: BigInt(yamlConfig.cashout.maxFeeCents ?? 10000),
     duration: yamlConfig.cashout.duration as Seconds,
   } as CashoutConfig,
   validations: {

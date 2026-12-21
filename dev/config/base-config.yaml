@@ -80,6 +80,8 @@ bridge:
   baseUrl: "https://api.sandbox.bridge.xyz/v0"
   minWithdrawalAmount: 2
   developerFeePercent: 2.0
+  developerFeeMaxUsd: 100 # most Flash's developer fee may be on one transfer
+  virtualAccountFeeCap: false # needs Bridge's fee_config beta enabled first
   withdrawalFeeEstimate:
     bridgeFixedFeePercent: 0.6
     usdtTransferGasLimit: 65000
@@ -164,6 +166,7 @@ cashout:
     currency: USD
   accountLevel: 2
   fee: 200 # basis points
+  maxFeeCents: 10000 # most the service fee may be on one cashout ($100)
   duration: 600 # seconds
   email:
     to: "" # add to the overrides.yaml

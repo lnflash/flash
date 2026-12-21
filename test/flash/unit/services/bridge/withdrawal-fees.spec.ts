@@ -1,6 +1,7 @@
 jest.mock("@config", () => ({
   BridgeConfig: {
     developerFeePercent: 2,
+    developerFeeMaxUsd: 100,
     timeoutMs: 10_000,
     withdrawalFeeEstimate: {
       bridgeFixedFeePercent: 0.6,
@@ -22,8 +23,10 @@ jest.mock("@config", () => ({
 
 import * as EthereumGasEstimate from "@services/bridge/ethereum-gas-estimate"
 import {
+  capDeveloperFeeUsd,
   computeCustomerFeeEstimateFromGasMarket,
   computePendingAmountEstimates,
+  virtualAccountFeeFields,
   resolveWithdrawalCustomerFeeEstimate,
   presentBridgeWithdrawal,
   receiptFeesFromTransfer,
@@ -212,6 +215,52 @@ describe("bridge withdrawal fees", () => {
       bridgeExchangeFee: "0.10",
       subtotalAmount: "48.90",
       finalAmount: "48.90",
+    })
+  })
+})
+
+describe("Flash developer fee cap ($100)", () => {
+  it("keeps 2% below the cap", () => {
+    const estimate = computeCustomerFeeEstimateFromGasMarket({
+      amount: "1000.00",
+      gasMarket: { gasPriceGwei: 20, ethUsd: 3000 },
+      config: feeConfig,
+    })
+    expect(estimate.flashFee).toBe("20.00")
+  })
+
+  it("stops at the cap on a large withdrawal", () => {
+    const estimate = computeCustomerFeeEstimateFromGasMarket({
+      amount: "100000.00",
+      gasMarket: { gasPriceGwei: 20, ethUsd: 3000 },
+      config: feeConfig,
+    })
+    // 2% would be $2,000; capped at $100. Bridge's own fee is untouched.
+    expect(estimate.flashFee).toBe("100.00")
+    expect(estimate.estimatedBridgeFee).toBe("600.00")
+    expect(parseFloat(estimate.estimatedCustomerFee)).toBeCloseTo(
+      100 + 600 + parseFloat(estimate.estimatedGasBuffer),
+      2,
+    )
+  })
+
+  it("pays exactly the cap at $5,000", () => {
+    expect(capDeveloperFeeUsd(100, 100)).toBe(100)
+  })
+
+  it("leaves the fee alone with no or a bad cap", () => {
+    expect(capDeveloperFeeUsd(2000, undefined)).toBe(2000)
+    expect(capDeveloperFeeUsd(2000, NaN)).toBe(2000)
+    expect(capDeveloperFeeUsd(2000, -1)).toBe(2000)
+  })
+
+  it("keeps plain developer_fee_percent on virtual accounts until the switch is on", () => {
+    expect(virtualAccountFeeFields()).toEqual({ developer_fee_percent: "2" })
+  })
+
+  it("sends Bridge fee_config with maximum_fee when the switch is on", () => {
+    expect(virtualAccountFeeFields({ virtualAccountFeeCap: true })).toEqual({
+      fee_config: { source: { fee_percent: "2", maximum_fee: "100.00" } },
     })
   })
 })
