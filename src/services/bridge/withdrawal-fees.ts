@@ -2,7 +2,7 @@
  * Bridge withdrawal customer fee estimates.
  *
  * estimatedCustomerFee = flashFee + estimatedBridgeFee + estimatedGasBuffer
- * flashFee = amount * developerFeePercent (Flash fee passed to Bridge)
+ * flashFee = min(amount * developerFeePercent, developerFeeMaxUsd) (Flash fee passed to Bridge)
  * estimatedBridgeFee = amount * bridgeFixedFeePercent (0.60% for USDT ETH -> USD ACH)
  * estimatedGasBuffer = gasLimit * gasPriceGwei * ethUsd / 1e9 * bufferMultiplier
  */
@@ -59,18 +59,68 @@ export const getWithdrawalFeeEstimateConfig = (): BridgeWithdrawalFeeEstimateCon
   ...BridgeConfig.withdrawalFeeEstimate,
 })
 
+/**
+ * Caps Flash's developer fee on one Bridge transfer (Dread, 2026-12-21: 2% up
+ * to $5,000, then a flat $100). An absent or invalid cap leaves the fee as is.
+ */
+export const capDeveloperFeeUsd = (feeUsd: number, maxUsd?: number): number => {
+  if (maxUsd === undefined || !Number.isFinite(maxUsd) || maxUsd < 0) return feeUsd
+  return Math.min(feeUsd, maxUsd)
+}
+
+/**
+ * The fee fields for a Bridge virtual account (USD deposits). With
+ * `virtualAccountFeeCap` on, Bridge's fee_config carries the same percent plus
+ * maximum_fee, so Bridge itself stops the fee at the cap on each deposit. Off
+ * (the default, until Bridge enables fee_config for us) it is the plain
+ * uncapped developer_fee_percent, exactly as before.
+ */
+export const virtualAccountFeeFields = ({
+  developerFeePercent = BridgeConfig.developerFeePercent,
+  developerFeeMaxUsd = BridgeConfig.developerFeeMaxUsd,
+  virtualAccountFeeCap = BridgeConfig.virtualAccountFeeCap ?? false,
+}: {
+  developerFeePercent?: number
+  developerFeeMaxUsd?: number
+  virtualAccountFeeCap?: boolean
+} = {}):
+  | { developer_fee_percent: string }
+  | { fee_config: { source: { fee_percent: string; maximum_fee: string } } } => {
+  if (
+    !virtualAccountFeeCap ||
+    developerFeeMaxUsd === undefined ||
+    !Number.isFinite(developerFeeMaxUsd) ||
+    developerFeeMaxUsd < 0
+  ) {
+    return { developer_fee_percent: String(developerFeePercent) }
+  }
+  return {
+    fee_config: {
+      source: {
+        fee_percent: String(developerFeePercent),
+        maximum_fee: developerFeeMaxUsd.toFixed(2),
+      },
+    },
+  }
+}
+
 export const computeCustomerFeeEstimateFromGasMarket = ({
   amount,
   gasMarket,
   config = getWithdrawalFeeEstimateConfig(),
   developerFeePercent = BridgeConfig.developerFeePercent,
+  developerFeeMaxUsd = BridgeConfig.developerFeeMaxUsd,
 }: {
   amount: string
   gasMarket: EthereumGasMarketSnapshot
   config?: BridgeWithdrawalFeeEstimateConfig
   developerFeePercent?: number
+  developerFeeMaxUsd?: number
 }): CustomerFeeEstimate => {
-  const flashFee = ((parseFloat(amount) * developerFeePercent) / 100).toFixed(2)
+  const flashFee = capDeveloperFeeUsd(
+    (parseFloat(amount) * developerFeePercent) / 100,
+    developerFeeMaxUsd,
+  ).toFixed(2)
   const estimatedBridgeFee = (
     (parseFloat(amount) * config.bridgeFixedFeePercent) /
     100

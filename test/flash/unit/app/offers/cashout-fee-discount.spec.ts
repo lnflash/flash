@@ -24,7 +24,11 @@ jest.mock("@services/alerts/ops-events", () => ({
 jest.mock("@config", () => ({
   Cashout: {
     // 100 bips = 1% Flash service fee.
-    OfferConfig: { fee: 100n as BasisPoints, duration: 3600 as Seconds },
+    OfferConfig: {
+      fee: 100n as BasisPoints,
+      maxFeeCents: 10000n,
+      duration: 3600 as Seconds,
+    },
     SkipPayment: false,
   },
   ExchangeRates: {},
@@ -193,6 +197,51 @@ describe("CashoutManager fee discount", () => {
     const payout = offeredPayout()
     expect(payout.serviceFee.asCents()).toBe("0")
     expect(payout.amount.asCents()).toBe("50000")
+  })
+
+  describe("fee cap ($100)", () => {
+    const large = USDAmount.dollars(20000) as USDAmount
+
+    it("charges at most the cap on a large cashout", async () => {
+      await CashoutManager.createOffer(walletId, large, "bank-1", accountId)
+
+      // 1% of $20,000 = $200, capped at $100; payout $19,900.
+      const payout = offeredPayout()
+      expect(payout.serviceFee.asCents()).toBe("10000")
+      expect(payout.amount.asCents()).toBe("1990000")
+    })
+
+    it("caps after the discount, so a discount still above the cap pays the cap", async () => {
+      mockGetFlashFeeDiscountPercent.mockResolvedValue(25)
+
+      await CashoutManager.createOffer(walletId, large, "bank-1", accountId)
+
+      // $200 less 25% = $150, still over the cap -> $100.
+      expect(offeredPayout().serviceFee.asCents()).toBe("10000")
+    })
+
+    it("leaves a fee exactly at the cap alone", async () => {
+      await CashoutManager.createOffer(
+        walletId,
+        USDAmount.dollars(10000) as USDAmount,
+        "bank-1",
+        accountId,
+      )
+
+      expect(offeredPayout().serviceFee.asCents()).toBe("10000")
+    })
+
+    it("caps the JMD payout too, converting the larger USD remainder", async () => {
+      mockGetBankAccounts.mockResolvedValue([{ name: "bank-1", currency: "JMD" }])
+
+      await CashoutManager.createOffer(walletId, large, "bank-1", accountId)
+
+      const payout = offeredPayout()
+      expect(payout.serviceFee.asCents()).toBe("10000")
+      expect(payout.amount.asCents()).toBe(
+        (USDAmount.cents("1990000") as USDAmount).convertAtRate(jmdRate).asCents(),
+      )
+    })
   })
 
   describe("JMD payout (the primary Jamaican cashout rail)", () => {

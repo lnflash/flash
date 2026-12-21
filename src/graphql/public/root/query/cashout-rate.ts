@@ -14,6 +14,7 @@ import { getFlashFeeDiscountPercent } from "@services/frappe/fee-discounts"
 type CashoutRateSource = {
   exchangeRate: JMDAmount
   feeBasisPoints: number
+  maxFeeCents: number
 }
 
 const CashoutRateType = GT.Object({
@@ -30,6 +31,12 @@ const CashoutRateType = GT.Object({
       description:
         "Flash cashout service fee in basis points for the calling account, deducted from the USD amount before conversion. Already net of any Fee Discount the account is whitelisted for. The offer may still charge more than quoted: up to 1 bip from rounding when the discount is a fraction of a percent, or the full standard fee if the Fee Discount list is unreadable at the moment the offer is built.",
       resolve: (source: CashoutRateSource) => source.feeBasisPoints,
+    },
+    maxFeeCents: {
+      type: GT.NonNull(GT.Int),
+      description:
+        "Most the Flash cashout service fee can be on one cashout, in USD cents. The fee is feeBasisPoints of the USD amount, but never more than this.",
+      resolve: (source: CashoutRateSource) => source.maxFeeCents,
     },
   }),
 })
@@ -84,6 +91,7 @@ const CashoutRateQuery = GT.Field({
     return {
       exchangeRate,
       feeBasisPoints,
+      maxFeeCents: Number(Cashout.OfferConfig.maxFeeCents),
     }
   },
 })

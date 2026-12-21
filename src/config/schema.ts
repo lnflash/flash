@@ -959,6 +959,16 @@ export const configSchema = {
         baseUrl: { type: "string" },
         minWithdrawalAmount: { type: "number" },
         developerFeePercent: { type: "number" },
+        // Most Flash's developer fee may be on one Bridge transfer, in USD.
+        // Withdrawals send a fixed developer_fee, so the cap is applied here.
+        // Deposits to a virtual account are charged by Bridge itself from the
+        // account's fee settings; see virtualAccountFeeCap.
+        developerFeeMaxUsd: { type: "number", minimum: 0, default: 100 },
+        // true: new virtual accounts carry Bridge's fee_config with
+        // maximum_fee = developerFeeMaxUsd instead of a bare
+        // developer_fee_percent. fee_config is a Bridge beta that Bridge must
+        // enable for our developer account first; leave false until it has.
+        virtualAccountFeeCap: { type: "boolean", default: false },
         withdrawalFeeEstimate: {
           type: "object",
           properties: {
@@ -1154,6 +1164,10 @@ export const configSchema = {
       properties: {
         enabled: { type: "boolean" },
         skipPayment: { type: "boolean", default: false },
+        // Most the Flash service fee (`fee`, basis points) may charge on one
+        // cashout, in USD cents. Dread, 2026-12-21: 2% up to $5,000, then a
+        // flat $100, so a large cashout never costs more than a bank wire.
+        maxFeeCents: { type: "integer", minimum: 0, default: 10000 },
       },
       required: ["enabled", "minimum", "maximum", "accountLevel"],
       default: { enabled: true },

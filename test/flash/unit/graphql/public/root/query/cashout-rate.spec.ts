@@ -19,6 +19,7 @@ import { ExchangeRateQueryError } from "@services/frappe/errors"
 type CashoutRateResult = {
   exchangeRate: JMDAmount
   feeBasisPoints: number
+  maxFeeCents: number
 }
 
 const USERNAME = "civilizedbarbarian"
@@ -66,6 +67,15 @@ describe("cashoutRate query", () => {
     expect(Number(result.exchangeRate.asCents())).toBe(15270)
     expect(result.feeBasisPoints).toBe(Number(Cashout.OfferConfig.fee))
     expect(Number.isInteger(result.feeBasisPoints)).toBe(true)
+  })
+
+  it("quotes the fee cap so the preview can stop at it on large amounts", async () => {
+    okRate()
+
+    const result = await resolveQuery()
+
+    expect(result.maxFeeCents).toBe(Number(Cashout.OfferConfig.maxFeeCents))
+    expect(result.maxFeeCents).toBe(10000)
   })
 
   it("quotes the DISCOUNTED fee for a whitelisted account so the preview matches the offer", async () => {

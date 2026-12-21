@@ -10,6 +10,8 @@ type BasisPoints = bigint & { readonly brand: unique symbol }
 
 type CashoutConfig = {
   fee: BasisPoints
+  // Upper bound on the service fee of one cashout, in USD cents.
+  maxFeeCents: bigint
   duration: Seconds
 }
 

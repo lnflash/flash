@@ -162,8 +162,20 @@ export type SourceCurrency = "usd" | "eur" | "mxn" | "brl" | "gbp" | "cop"
 // Extended currencies to include USDT
 export type Currency = "usdb" | "usdt" | "dai" | "pyusd" | "usdc" | "eurc"
 
+// Bridge's per-account fee settings (beta, enabled by Bridge on request).
+// Cannot be sent together with developer_fee_percent; sending it clears that.
+export interface VirtualAccountFeeConfig {
+  source: {
+    fee_percent?: string
+    fee_amount?: string
+    minimum_fee?: string
+    maximum_fee?: string
+  }
+}
+
 export interface CreateVirtualAccountRequest {
   developer_fee_percent?: string
+  fee_config?: VirtualAccountFeeConfig
   source: {
     currency: SourceCurrency
   }
@@ -613,6 +625,21 @@ export class BridgeClient {
       `/customers/${customerId}/virtual_accounts`,
       data,
       idempotencyKey,
+    )
+  }
+
+  async updateVirtualAccountFees(
+    customerId: BridgeCustomerId,
+    virtualAccountId: BridgeVirtualAccountId,
+    fees: { developer_fee_percent: string } | { fee_config: VirtualAccountFeeConfig },
+  ): Promise<VirtualAccount> {
+    return this.request<VirtualAccount>(
+      "PUT",
+      `/customers/${customerId}/virtual_accounts/${virtualAccountId}`,
+      fees,
+      // Bridge documents Idempotency-Key for POST only; a PUT is idempotent
+      // by itself, so send none.
+      null,
     )
   }
 
