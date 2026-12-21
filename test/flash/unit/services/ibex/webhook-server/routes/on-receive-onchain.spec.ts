@@ -7,6 +7,7 @@ const mockFindAccountById = jest.fn()
 const mockFindUserById = jest.fn()
 const mockOnChainTxReceived = jest.fn()
 const mockOnChainTxReceivedPending = jest.fn()
+const mockOnChainReceiveLiveStatus = jest.fn()
 const mockNotifyOpsEvent = jest.fn()
 
 // In-memory stand-in with the repository's semantics (one record per IBEX
@@ -101,6 +102,8 @@ jest.mock("@services/notifications", () => ({
     onChainTxReceived: (...args: unknown[]) => mockOnChainTxReceived(...args),
     onChainTxReceivedPending: (...args: unknown[]) =>
       mockOnChainTxReceivedPending(...args),
+    onChainReceiveLiveStatus: (...args: unknown[]) =>
+      mockOnChainReceiveLiveStatus(...args),
   })),
 }))
 
@@ -127,6 +130,7 @@ jest.mock("@app/payment-splits/receive-account", () => ({
 jest.mock("@domain/locale", () => ({ getLanguageOrDefault: () => "en" }))
 
 import { WalletCurrency } from "@domain/shared"
+import { onChainLiveStatusKey } from "@domain/notifications/onchain-live-status"
 import { paths, router } from "@services/ibex/webhook-server/routes/on-receive"
 
 const WALLET = "11111111-1111-4111-8111-111111111111"
@@ -213,6 +217,7 @@ beforeEach(() => {
   })
   mockOnChainTxReceived.mockResolvedValue(true)
   mockOnChainTxReceivedPending.mockResolvedValue(true)
+  mockOnChainReceiveLiveStatus.mockResolvedValue(true)
 })
 
 describe("IBEX on-chain webhook (ENG-925)", () => {
@@ -347,5 +352,53 @@ describe("IBEX on-chain webhook (ENG-925)", () => {
     expect(fakeRecords.size).toBe(0)
     expect(mockOnChainTxReceived).not.toHaveBeenCalled()
     expect(mockOnChainTxReceivedPending).not.toHaveBeenCalled()
+  })
+})
+
+describe("IBEX on-chain webhook: lock screen live status", () => {
+  const liveData = () =>
+    mockOnChainReceiveLiveStatus.mock.calls.map(
+      (c) => c[0].data as Record<string, string>,
+    )
+
+  it("sends a silent status push on every status, keyed one way", async () => {
+    await post(onchainBody("MEMPOOL"))
+    await post(onchainBody("BLOCKCHAIN"))
+    await post(onchainBody("CONFIRMED"))
+    expect(liveData().map((d) => [d.status, d.stage, d.outcome])).toEqual([
+      ["MEMPOOL", "1", "0"],
+      ["BLOCKCHAIN", "2", "0"],
+      ["CONFIRMED", "3", "1"],
+    ])
+    const [first] = liveData()
+    expect(first).toMatchObject({
+      type: "onchain_receive_status",
+      key: onChainLiveStatusKey("ibex-onchain-tx-1"),
+      walletId: WALLET,
+      currency: WalletCurrency.Usdt,
+      amount: "12.5",
+      amountSat: "20000",
+      address: "bc1qexampledestination",
+    })
+    expect(JSON.stringify(liveData())).not.toContain("ibex-onchain-tx-1")
+    expect(mockOnChainReceiveLiveStatus.mock.calls[0][0]).toMatchObject({
+      deviceTokens: ["device-token"],
+    })
+  })
+
+  it("sends nothing for an open status that arrives after the receive was final", async () => {
+    await post(onchainBody("CONFIRMED"))
+    await post(onchainBody("MEMPOOL"))
+    expect(liveData().map((d) => d.status)).toEqual(["CONFIRMED"])
+  })
+
+  it("ends the status on FAILED, and still answers 200 when the push fails", async () => {
+    mockOnChainReceiveLiveStatus.mockRejectedValueOnce(new Error("fcm down"))
+    expect((await post(onchainBody("MEMPOOL"))).statusCode).toBe(200)
+    await post(onchainBody("FAILED"))
+    expect(liveData().map((d) => [d.status, d.outcome])).toEqual([
+      ["MEMPOOL", "0"],
+      ["FAILED", "2"],
+    ])
   })
 })

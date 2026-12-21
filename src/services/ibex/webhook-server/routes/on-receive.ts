@@ -34,6 +34,7 @@ import {
 } from "@services/mongoose/ibex-onchain-pending-receives"
 import { ZapPublisher } from "@services/nostr/zapPublisher"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
+import { onChainLiveStatusData } from "@domain/notifications/onchain-live-status"
 
 import { authenticate, logRequest, validateIbexIp } from "../middleware"
 
@@ -366,12 +367,12 @@ type OnchainReceive = {
 }
 
 // Records the delivery and returns the push this call may send, if any.
-// undefined = nothing to send (already sent, failed, or a stale open status
-// after the receive was final).
+// undefined = nothing to send (already sent or failed); "stale" = an open
+// status that came after the receive was final, which moves nothing.
 const trackOnchainReceive = async (
   req: PaymentRequest,
   receive: OnchainReceive & { ibexTransactionId: string },
-): Promise<OnChainPushKind | undefined | Error> => {
+): Promise<OnChainPushKind | undefined | "stale" | Error> => {
   const { body } = req
   const transaction = body?.transaction ?? {}
   const { receiverWallet } = req.paymentContext!
@@ -394,7 +395,7 @@ const trackOnchainReceive = async (
     final: receive.kind !== "open",
   })
   if (upserted instanceof Error) return upserted
-  if ("notApplied" in upserted) return undefined
+  if ("notApplied" in upserted) return "stale"
   if (receive.kind === "failed") return undefined
 
   const pushKind: OnChainPushKind = receive.kind === "open" ? "pending" : "received"
@@ -483,6 +484,41 @@ const sendOnchainPush = async (
   }
 }
 
+// The silent push behind the app's lock screen live status, on every status
+// IBEX reports (the visible pushes above stay at most one each). Best-effort:
+// it never changes the webhook's answer.
+const sendOnchainLiveStatus = async (
+  req: PaymentRequest,
+  receive: OnchainReceive,
+): Promise<void> => {
+  try {
+    const { receiverWallet, recipientAccount, recipientUser } = req.paymentContext!
+    const data = onChainLiveStatusData({
+      ibexTransactionId: receive.ibexTransactionId,
+      txid: receive.txid,
+      status: receive.status,
+      walletId: receiverWallet.id,
+      currency: receiverWallet.currency,
+      amount: receive.amount,
+      amountSat: receive.amountSat,
+      address: asString(req.body?.destinationAddress),
+    })
+    if (!data || !recipientUser.deviceTokens?.length) return
+    const nsResp = await NotificationsService().onChainReceiveLiveStatus({
+      deviceTokens: recipientUser.deviceTokens,
+      notificationSettings: recipientAccount.notificationSettings,
+      data,
+    })
+    if (nsResp instanceof DeviceTokensNotRegisteredNotificationsServiceError) {
+      await removeDeviceTokens({ userId: recipientUser.id, deviceTokens: nsResp.tokens })
+    } else if (nsResp instanceof NotificationsServiceError) {
+      logger.warn({ err: nsResp }, "on-chain live status push failed")
+    }
+  } catch (err) {
+    logger.warn({ err }, "on-chain live status push failed")
+  }
+}
+
 const handleOnchainReceive = async (
   req: PaymentRequest,
   _res: Response,
@@ -513,6 +549,7 @@ const handleOnchainReceive = async (
       return next()
     }
 
+    let stale = false
     let push: OnChainPushKind | undefined =
       kind === "open" ? "pending" : kind === "confirmed" ? "received" : undefined
 
@@ -535,12 +572,16 @@ const handleOnchainReceive = async (
           { err: tracked, ibexTransactionId, status },
           "Failed to track on-chain receive; push sent without dedupe",
         )
+      } else if (tracked === "stale") {
+        stale = true
+        push = undefined
       } else {
         push = tracked
       }
     }
 
     if (push) await sendOnchainPush(req, push, receive)
+    if (!stale) await sendOnchainLiveStatus(req, receive)
   } catch (err) {
     logger.error({ err }, "On-chain receive handling failed")
   }

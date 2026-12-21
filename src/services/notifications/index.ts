@@ -391,6 +391,26 @@ export const NotificationsService = (): INotificationsService => {
     }
   }
 
+  // The lock screen live status of an on-chain receive: a silent push per
+  // IBEX status, which the app turns into a stage. Never shown by itself;
+  // the visible "incoming" and "received" pushes stay as they are.
+  const onChainReceiveLiveStatus = async ({
+    deviceTokens,
+    notificationSettings,
+    data,
+  }: OnChainReceiveLiveStatusArgs): Promise<true | NotificationsServiceError> => {
+    try {
+      return await pushNotification.sendData({
+        deviceTokens,
+        data,
+        notificationCategory: FlashNotificationCategories.Payments,
+        notificationSettings,
+      })
+    } catch (err) {
+      return handleCommonNotificationErrors(err)
+    }
+  }
+
   const adminPushNotificationSend = async ({
     deviceTokens,
     title,
@@ -423,6 +443,7 @@ export const NotificationsService = (): INotificationsService => {
         onChainTxReceived,
         onChainTxReceivedPending,
         onChainTxSent,
+        onChainReceiveLiveStatus,
         sendBalance,
         adminPushNotificationSend,
       },

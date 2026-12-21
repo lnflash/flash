@@ -78,12 +78,22 @@ interface INotificationsService {
     args: OnChainTxReceivedPendingArgs,
   ): Promise<true | NotificationsServiceError>
   onChainTxSent(args: OnChainTxSentArgs): Promise<true | NotificationsServiceError>
+  onChainReceiveLiveStatus(
+    args: OnChainReceiveLiveStatusArgs,
+  ): Promise<true | NotificationsServiceError>
 
   priceUpdate: <C extends DisplayCurrency>(args: PriceUpdateArgs<C>) => void
   sendBalance(args: SendBalanceArgs): Promise<true | NotificationsServiceError>
   adminPushNotificationSend(
     args: SendPushNotificationArgs,
   ): Promise<true | NotificationsServiceError>
+}
+
+type OnChainReceiveLiveStatusArgs = {
+  deviceTokens: DeviceToken[]
+  notificationSettings: NotificationSettings
+  /** Strings only: an FCM data payload. See onChainLiveStatusData. */
+  data: { [key: string]: string }
 }
 
 type NotificationChannel =

@@ -25,7 +25,8 @@ import { messaging } from "./firebase"
 const logger = baseLogger.child({ module: "notifications" })
 
 type PushMessage = Omit<admin.messaging.MulticastMessage, "tokens"> & {
-  notification: admin.messaging.Notification
+  /** Absent on a silent data push (sendData). */
+  notification?: admin.messaging.Notification
   data: { [key: string]: string }
 }
 
@@ -209,7 +210,45 @@ export const PushNotificationsService = (): IPushNotificationsService => {
     }
   }
 
-  return { send, sendNotification, sendFilteredNotification }
+  /**
+   * A silent data push: nothing is shown by the system; the app reads `data`,
+   * on Android even when it is closed (high priority wakes its background
+   * handler), on iOS when it is running or suspended (content-available).
+   * Used to move a lock screen live status. Honors the category's settings
+   * like a visible push.
+   */
+  const sendData = async ({
+    deviceTokens,
+    data,
+    notificationCategory,
+    notificationSettings,
+  }: SendDataPushArgs): Promise<true | NotificationsServiceError> => {
+    if (
+      !shouldSendNotification({
+        notificationCategory,
+        notificationSettings,
+        notificationChannel: NotificationChannel.Push,
+      })
+    ) {
+      return true
+    }
+    if (deviceTokens.length <= 0) return true
+    const message: PushMessage = {
+      data: { ...data, NotificationCategory: notificationCategory },
+      android: { priority: "high" },
+      apns: {
+        headers: { "apns-push-type": "background", "apns-priority": "5" },
+        payload: { aps: { contentAvailable: true } },
+      },
+    }
+    return wrapAsyncToRunInSpan({
+      namespace: "app.notifications",
+      fnName: "sendToDevice",
+      fn: () => sendToDevice(deviceTokens, message),
+    })()
+  }
+
+  return { send, sendNotification, sendFilteredNotification, sendData }
 }
 
 export const handleCommonNotificationErrors = (err: Error | string | unknown) => {

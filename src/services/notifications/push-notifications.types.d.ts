@@ -19,7 +19,16 @@ type SendFilteredPushNotificationArgs = {
 type SendFilteredPushNotificationStatus =
   (typeof import("./push-notifications").SendFilteredPushNotificationStatus)[keyof typeof import("./push-notifications").SendFilteredPushNotificationStatus]
 
+type SendDataPushArgs = {
+  deviceTokens: DeviceToken[]
+  data: { [key: string]: string }
+  notificationCategory: NotificationCategory
+  notificationSettings: NotificationSettings
+}
+
 interface IPushNotificationsService {
+  sendData(args: SendDataPushArgs): Promise<true | NotificationsServiceError>
+
   send(message: Message): Promise<string | NotificationsServiceError>
 
   sendNotification({
