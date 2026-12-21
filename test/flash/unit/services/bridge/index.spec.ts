@@ -10,7 +10,12 @@ jest.mock("@services/tracing", () => ({
 }))
 
 jest.mock("@config", () => ({
-  BridgeConfig: { enabled: true, minWithdrawalAmount: 10, developerFeePercent: 2 },
+  BridgeConfig: {
+    enabled: true,
+    minWithdrawalAmount: 10,
+    developerFeePercent: 2,
+    developerFeeMaxUsd: 100,
+  },
   // Minimal stubs so schema.ts can run its module-level initialisation
   getFeesConfig: jest.fn().mockReturnValue({
     depositFeeVariable: 0,
@@ -1317,6 +1322,17 @@ describe("initiateWithdrawal — takes withdrawalId (step 2A)", () => {
     const transferPayload = (BridgeClient.createTransfer as jest.Mock).mock.calls[0][1]
     expect(transferPayload.developer_fee).toBe("1.00")
     expect(transferPayload).not.toHaveProperty("developer_fee_percent")
+  })
+
+  it("re-caps a fee quoted before the $100 cap existed", async () => {
+    ;(BridgeAccountsRepo.findWithdrawalById as jest.Mock).mockResolvedValue(
+      makeRow(WITHDRAWAL_ID, { flashFee: "400.00" }),
+    )
+
+    await BridgeService.initiateWithdrawal(ACCOUNT_ID, WITHDRAWAL_ID)
+
+    const transferPayload = (BridgeClient.createTransfer as jest.Mock).mock.calls[0][1]
+    expect(transferPayload.developer_fee).toBe("100.00")
   })
 
   it("revalidates the pending withdrawal external account against Bridge before creating a transfer", async () => {

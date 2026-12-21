@@ -637,6 +637,9 @@ export class BridgeClient {
       "PUT",
       `/customers/${customerId}/virtual_accounts/${virtualAccountId}`,
       fees,
+      // Bridge documents Idempotency-Key for POST only; a PUT is idempotent
+      // by itself, so send none.
+      null,
     )
   }
 

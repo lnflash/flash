@@ -66,6 +66,7 @@ import BridgeApiClient, {
 } from "./client"
 import { PlaidLinkTokenStore } from "./plaid-link-token-store"
 import {
+  capDeveloperFeeUsd,
   presentBridgeWithdrawal,
   receiptFeesFromTransfer,
   resolveWithdrawalCustomerFeeEstimate,
@@ -1447,7 +1448,15 @@ const initiateWithdrawal = async (
           currency: "usdt",
         },
         // Fixed-amount offramps require developer_fee (USD), not developer_fee_percent.
-        developer_fee: pendingWithdrawal.flashFee,
+        // Re-capped here so a withdrawal quoted before the cap existed is
+        // never charged more than it on execution.
+        developer_fee:
+          pendingWithdrawal.flashFee === undefined
+            ? undefined
+            : capDeveloperFeeUsd(
+                parseFloat(pendingWithdrawal.flashFee),
+                BridgeConfig.developerFeeMaxUsd,
+              ).toFixed(2),
         destination: {
           payment_rail: "ach",
           currency: "usd",
