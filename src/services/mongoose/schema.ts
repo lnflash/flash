@@ -842,6 +842,8 @@ const IbexOnChainPendingReceiveSchema = new Schema<IbexOnChainPendingReceiveReco
     final: { type: Boolean, required: true, default: false },
     pendingPushSentAt: Date,
     receivedPushSentAt: Date,
+    // The furthest live status pushed: 1 seen, 2 in a block, 3 final.
+    liveStatusRank: Number,
     createdAt: { type: Date, required: true },
     updatedAt: { type: Date, required: true },
     expireAt: { type: Date, required: true },

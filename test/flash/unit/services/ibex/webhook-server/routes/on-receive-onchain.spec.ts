@@ -56,6 +56,20 @@ jest.mock("@services/mongoose/ibex-onchain-pending-receives", () => ({
       record[field] = new Date()
       return true
     },
+    claimLiveStatus: async ({
+      ibexTransactionId,
+      rank,
+    }: {
+      ibexTransactionId: string
+      rank: number
+    }) => {
+      const record = fakeRecords.get(ibexTransactionId)
+      if (!record) return false
+      if (typeof record.liveStatusRank === "number" && record.liveStatusRank >= rank)
+        return false
+      record.liveStatusRank = rank
+      return true
+    },
     listOpenByWalletIds: async ({ walletIds }: { walletIds: string[] }) =>
       [...fakeRecords.values()].filter(
         (r) => !r.final && walletIds.includes(r.walletId as string),
@@ -390,6 +404,30 @@ describe("IBEX on-chain webhook: lock screen live status", () => {
     await post(onchainBody("CONFIRMED"))
     await post(onchainBody("MEMPOOL"))
     expect(liveData().map((d) => d.status)).toEqual(["CONFIRMED"])
+  })
+
+  it("sends one final status: a FAILED after CONFIRMED, or a repeat, sends nothing", async () => {
+    await post(onchainBody("MEMPOOL"))
+    await post(onchainBody("CONFIRMED"))
+    await post(onchainBody("CONFIRMED"))
+    await post(onchainBody("FAILED"))
+    expect(liveData().map((d) => d.status)).toEqual(["MEMPOOL", "CONFIRMED"])
+  })
+
+  it("still moves the status when the visible push throws", async () => {
+    mockOnChainTxReceived.mockRejectedValueOnce(new Error("price down"))
+    await post(onchainBody("CONFIRMED"))
+    expect(liveData().map((d) => d.status)).toEqual(["CONFIRMED"])
+  })
+
+  it("sends no live status for a wallet whose receives are not tracked", async () => {
+    mockFindWalletById.mockResolvedValue({
+      id: WALLET,
+      accountId: "account-1",
+      currency: WalletCurrency.Btc,
+    })
+    await post(onchainBody("MEMPOOL"))
+    expect(mockOnChainReceiveLiveStatus).not.toHaveBeenCalled()
   })
 
   it("ends the status on FAILED, and still answers 200 when the push fails", async () => {

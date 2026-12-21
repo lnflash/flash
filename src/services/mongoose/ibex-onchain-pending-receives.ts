@@ -168,5 +168,33 @@ export const IbexOnChainPendingReceivesRepository = () => {
     }
   }
 
-  return { upsert, claimPush, listOpenByWalletIds }
+  // Atomically claims the live status push for a status further along than
+  // any pushed before (rank 1 seen, 2 in a block, 3 final). false = an equal
+  // or later status already went out, so a retry, a late open status, or a
+  // second final status (FAILED after CONFIRMED) sends nothing.
+  const claimLiveStatus = async ({
+    ibexTransactionId,
+    rank,
+  }: {
+    ibexTransactionId: string
+    rank: number
+  }): Promise<boolean | RepositoryError> => {
+    try {
+      const result = await IbexOnChainPendingReceive.updateOne(
+        {
+          ibexTransactionId,
+          $or: [
+            { liveStatusRank: { $exists: false } },
+            { liveStatusRank: { $lt: rank } },
+          ],
+        },
+        { $set: { liveStatusRank: rank } },
+      )
+      return result.modifiedCount === 1
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
+  return { upsert, claimPush, claimLiveStatus, listOpenByWalletIds }
 }

@@ -36,8 +36,8 @@ export const onChainLiveStage = (
 }
 
 export type OnChainLiveStatusInput = {
-  ibexTransactionId?: string
-  txid?: string
+  /** The one id every delivery for a receive carries; the key is made from it alone. */
+  ibexTransactionId: string
   status: string
   walletId: string
   currency: string
@@ -52,7 +52,7 @@ export type OnChainLiveStatusInput = {
 export const onChainLiveStatusData = (
   input: OnChainLiveStatusInput,
 ): { [key: string]: string } | undefined => {
-  const id = input.ibexTransactionId ?? input.txid
+  const id = input.ibexTransactionId
   const stage = onChainLiveStage(input.status)
   if (!id || !stage) return undefined
   const data: { [key: string]: string } = {

@@ -297,6 +297,7 @@ type IbexOnChainPendingReceiveRecord = {
   final: boolean
   pendingPushSentAt?: Date
   receivedPushSentAt?: Date
+  liveStatusRank?: number
   createdAt: Date
   updatedAt: Date
   expireAt: Date

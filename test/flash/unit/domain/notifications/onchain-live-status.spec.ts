@@ -39,14 +39,14 @@ describe("onChainLiveStatusData", () => {
     expect(data?.key).toMatch(/^[a-f0-9]{64}$/)
   })
 
-  it("falls back to the txid, and gives nothing without an id or a known status", () => {
-    const base = { walletId: "w", currency: "USD" }
-    expect(onChainLiveStatusData({ ...base, txid: "abc", status: "MEMPOOL" })?.key).toBe(
-      onChainLiveStatusKey("abc"),
-    )
-    expect(onChainLiveStatusData({ ...base, status: "MEMPOOL" })).toBeUndefined()
+  it("gives nothing for an unknown status", () => {
     expect(
-      onChainLiveStatusData({ ...base, txid: "abc", status: "WEIRD" }),
+      onChainLiveStatusData({
+        ibexTransactionId: "tx-1",
+        status: "WEIRD",
+        walletId: "w",
+        currency: "USD",
+      }),
     ).toBeUndefined()
   })
 })
