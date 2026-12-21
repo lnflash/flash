@@ -34,6 +34,10 @@ import {
 } from "@services/mongoose/ibex-onchain-pending-receives"
 import { ZapPublisher } from "@services/nostr/zapPublisher"
 import { ibexWebhookPaths } from "@services/ibex/webhook-config"
+import {
+  onChainLiveStage,
+  onChainLiveStatusData,
+} from "@domain/notifications/onchain-live-status"
 
 import { authenticate, logRequest, validateIbexIp } from "../middleware"
 
@@ -483,6 +487,51 @@ const sendOnchainPush = async (
   }
 }
 
+// The silent push behind the app's lock screen live status, on every status
+// IBEX reports (the visible pushes above stay at most one each). Best-effort:
+// it never changes the webhook's answer.
+const sendOnchainLiveStatus = async (
+  req: PaymentRequest,
+  receive: OnchainReceive & { ibexTransactionId: string },
+): Promise<void> => {
+  try {
+    const { receiverWallet, recipientAccount, recipientUser } = req.paymentContext!
+    const stage = onChainLiveStage(receive.status)
+    if (!stage || !recipientUser.deviceTokens?.length) return
+    // FAILED and CONFIRMED are both final: whichever comes first ends it.
+    const rank = stage.outcome === 0 ? stage.stage : 3
+    const claimed = await withTimeout(
+      IbexOnChainPendingReceivesRepository().claimLiveStatus({
+        ibexTransactionId: receive.ibexTransactionId,
+        rank,
+      }),
+    )
+    if (claimed !== true) return
+    const data = onChainLiveStatusData({
+      ibexTransactionId: receive.ibexTransactionId,
+      status: receive.status,
+      walletId: receiverWallet.id,
+      currency: receiverWallet.currency,
+      amount: receive.amount,
+      amountSat: receive.amountSat,
+      address: asString(req.body?.destinationAddress),
+    })
+    if (!data) return
+    const nsResp = await NotificationsService().onChainReceiveLiveStatus({
+      deviceTokens: recipientUser.deviceTokens,
+      notificationSettings: recipientAccount.notificationSettings,
+      data,
+    })
+    if (nsResp instanceof DeviceTokensNotRegisteredNotificationsServiceError) {
+      await removeDeviceTokens({ userId: recipientUser.id, deviceTokens: nsResp.tokens })
+    } else if (nsResp instanceof NotificationsServiceError) {
+      logger.warn({ err: nsResp }, "on-chain live status push failed")
+    }
+  } catch (err) {
+    logger.warn({ err }, "on-chain live status push failed")
+  }
+}
+
 const handleOnchainReceive = async (
   req: PaymentRequest,
   _res: Response,
@@ -513,6 +562,7 @@ const handleOnchainReceive = async (
       return next()
     }
 
+    let tracked: OnChainPushKind | undefined | Error | "untracked" = "untracked"
     let push: OnChainPushKind | undefined =
       kind === "open" ? "pending" : kind === "confirmed" ? "received" : undefined
 
@@ -526,7 +576,7 @@ const handleOnchainReceive = async (
       if (!ibexTransactionId)
         logger.warn({ status }, "On-chain webhook without an IBEX transaction id")
     } else {
-      const tracked = await withTimeout(
+      tracked = await withTimeout(
         trackOnchainReceive(req, { ...receive, ibexTransactionId }),
       )
       if (tracked instanceof Error) {
@@ -540,7 +590,18 @@ const handleOnchainReceive = async (
       }
     }
 
-    if (push) await sendOnchainPush(req, push, receive)
+    // Each push on its own: a failed visible push never holds back the
+    // live status, nor the reverse.
+    if (push) {
+      await sendOnchainPush(req, push, receive).catch((err) =>
+        logger.error({ err }, "On-chain receive push failed"),
+      )
+    }
+    // Only for a tracked receive, whose record dedupes and orders the live
+    // status pushes.
+    if (ibexTransactionId && tracked !== "untracked" && !(tracked instanceof Error)) {
+      await sendOnchainLiveStatus(req, { ...receive, ibexTransactionId })
+    }
   } catch (err) {
     logger.error({ err }, "On-chain receive handling failed")
   }
