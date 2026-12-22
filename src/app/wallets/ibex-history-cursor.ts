@@ -5,10 +5,11 @@
  */
 
 export type WalletPosition = {
-  // Rows of this wallet already shown, when the cursor was made.
+  // Rows of this wallet already shown, when the cursor was made. Only a hint for
+  // where to read: `last` says where to continue.
   shown: number
-  // IBEX transaction id of the last of them; empty when none was shown yet.
-  lastId: string
+  // The last of them (times in ms, IBEX transaction id); none was shown without.
+  last?: { settledAt: number; createdAt: number; id: string }
 }
 
 export type IbexHistoryPosition = {
@@ -18,21 +19,24 @@ export type IbexHistoryPosition = {
   wallets: Record<string, WalletPosition>
 }
 
-const CURSOR_PREFIX = "h1."
+const CURSOR_PREFIX = "h2."
 const MAX_CURSOR_LENGTH = 4_096
 const MAX_CURSOR_WALLETS = 20
 const MAX_SHOWN = 1_000_000
 const IdRegex = /^[\w-]{1,64}$/
+// IBEX's schema allows a row without an id.
+const LastIdRegex = /^[\w-]{0,64}$/
+
+const isTime = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0
 
 export const encodeIbexHistoryCursor = ({
   until,
   wallets,
 }: IbexHistoryPosition): string => {
-  const entries = Object.entries(wallets).map(([walletId, { shown, lastId }]) => [
-    walletId,
-    shown,
-    lastId,
-  ])
+  const entries = Object.entries(wallets).map(([walletId, { shown, last }]) =>
+    last ? [walletId, shown, last.settledAt, last.createdAt, last.id] : [walletId],
+  )
   return (
     CURSOR_PREFIX + Buffer.from(JSON.stringify([until, ...entries])).toString("base64url")
   )
@@ -57,18 +61,23 @@ export const decodeIbexHistoryCursor = (
   if (!Array.isArray(decoded)) return undefined
 
   const [until, ...entries] = decoded
-  if (!Number.isSafeInteger(until) || until < 0) return undefined
+  if (!isTime(until)) return undefined
   if (entries.length > MAX_CURSOR_WALLETS) return undefined
 
   const wallets = new Map<string, WalletPosition>()
   for (const entry of entries) {
-    if (!Array.isArray(entry) || entry.length !== 3) return undefined
-    const [walletId, shown, lastId] = entry
+    if (!Array.isArray(entry)) return undefined
+    const [walletId, shown, settledAt, createdAt, id] = entry
     if (typeof walletId !== "string" || !IdRegex.test(walletId)) return undefined
-    if (!Number.isInteger(shown) || shown < 0 || shown > MAX_SHOWN) return undefined
-    if (typeof lastId !== "string") return undefined
-    if (lastId === "" ? shown !== 0 : !IdRegex.test(lastId)) return undefined
-    wallets.set(walletId, { shown, lastId })
+    if (entry.length === 1) {
+      wallets.set(walletId, { shown: 0 })
+      continue
+    }
+    if (entry.length !== 5) return undefined
+    if (!Number.isInteger(shown) || shown < 1 || shown > MAX_SHOWN) return undefined
+    if (!isTime(settledAt) || !isTime(createdAt)) return undefined
+    if (typeof id !== "string" || !LastIdRegex.test(id)) return undefined
+    wallets.set(walletId, { shown, last: { settledAt, createdAt, id } })
   }
   return { until, wallets: Object.fromEntries(wallets) }
 }

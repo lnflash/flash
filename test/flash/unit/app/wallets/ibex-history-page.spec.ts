@@ -17,7 +17,7 @@ import {
   decodeIbexHistoryCursor,
   encodeIbexHistoryCursor,
 } from "@app/wallets/ibex-history-cursor"
-import { ibexPageCovering } from "@app/wallets/ibex-history-page"
+import { forgetRecentHistories, ibexPageCovering } from "@app/wallets/ibex-history-page"
 import { WalletCurrency } from "@domain/shared"
 import {
   checkedTransactionsConnectionArgs,
@@ -34,7 +34,13 @@ const wallet = (id: string, currency: WalletCurrency) => ({ id, currency }) as W
 const cash = wallet(CASH, WalletCurrency.Usdt)
 const legacy = wallet(LEGACY, WalletCurrency.Usd)
 
-type Row = { id: string; accountId: string; createdAt: string; currencyId: number }
+type Row = {
+  id: string
+  accountId: string
+  createdAt: string
+  currencyId: number
+  settledAt?: string
+}
 
 const START = Date.parse("2026-06-01T00:00:00.000Z")
 const row = (accountId: string, id: string, minute: number, currencyId = 29): Row => ({
@@ -50,14 +56,40 @@ const history = (accountId: string, prefix: string, count: number, step = 1) =>
     row(accountId, `${prefix}-${count - 1 - i}`, (count - 1 - i) * step),
   )
 
-// IBEX as documented: `limit` rows from `page * limit`, newest settled first.
+// Payments IBEX moved over with one settlement time for all, as it does for most
+// from before March 2025. All older than `history`.
+const placeholderHistory = (accountId: string, prefix: string, count: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    ...row(accountId, `${prefix}-${count - 1 - i}`, -10_000 - i),
+    settledAt: "2023-04-26T00:00:00.000Z",
+  }))
+
+// A different but repeatable order for every seed.
+const shuffled = (rows: Row[], seed: number) => {
+  const rank = (r: Row) =>
+    [...r.id].reduce((h, c) => (h * 31 + c.charCodeAt(0) * seed) % 10_007, seed)
+  return [...rows].sort((a, b) => rank(a) - rank(b))
+}
+
+// As seen on IBEX: rows of one settlement time come in an order that depends on
+// the limit and the page, so they repeat and go missing between pages.
+const inIbexOrder = (rows: Row[], seed: number) => {
+  const time = (r: Row) => Date.parse(r.settledAt ?? r.createdAt)
+  return shuffled(rows, seed).sort((a, b) => time(b) - time(a))
+}
+
+// IBEX as documented: `limit` rows from `page * limit`, newest settled first. It
+// refuses a limit of 1000.
 const ibex = (accounts: Record<string, Row[] | IbexError>) =>
   jest
     .mocked(Ibex.getAccountTransactions)
     .mockImplementation(async ({ account_id, page = 0, limit = 0 }) => {
       const rows = accounts[account_id]
       if (rows instanceof IbexError) return rows
-      const slice = limit === 0 ? rows : rows.slice(page * limit, (page + 1) * limit)
+      if (limit > 100) return new IbexError(new Error("400"))
+      const ordered = inIbexOrder(rows, limit * 7 + page + 1)
+      const slice =
+        limit === 0 ? ordered : ordered.slice(page * limit, (page + 1) * limit)
       return slice.map((r) => ({
         ...r,
         amount: 1,
@@ -91,6 +123,7 @@ const loadAll = async (wallets: Wallet[], first: number) => {
 }
 
 beforeEach(() => {
+  forgetRecentHistories()
   jest.mocked(Ibex.getAccountTransactions).mockReset()
   mockListOpenPending.mockReset().mockResolvedValue([])
 })
@@ -112,6 +145,86 @@ describe("wallet history paging", () => {
     const pages = await loadAll([cash], 20)
     expect(pages).toHaveLength(13)
     expect(Ibex.getAccountTransactions).toHaveBeenCalledTimes(13)
+  })
+
+  it("reaches every row once when IBEX gives them one settlement time", async () => {
+    for (const [recent, old] of [
+      [0, 84],
+      [11, 59],
+      [90, 30],
+      [150, 130],
+    ]) {
+      const rows = [
+        ...history(CASH, "tx", recent),
+        ...placeholderHistory(CASH, "old", old),
+      ]
+      ibex({ [CASH]: rows })
+      forgetRecentHistories()
+      for (const first of [3, 20, 100]) {
+        const pages = await loadAll([cash], first)
+        expect(pages.flat()).toEqual(rows.map(({ id }) => id))
+      }
+    }
+  })
+
+  it("merges wallets whose old rows share one settlement time", async () => {
+    const active = [...history(CASH, "tx", 12), ...placeholderHistory(CASH, "old", 33)]
+    const archive = placeholderHistory(LEGACY, "legacy", 41).map((r) => ({
+      ...r,
+      currencyId: 3,
+    }))
+    ibex({ [CASH]: active, [LEGACY]: archive })
+    const ids = (await loadAll([cash, legacy], 20)).flat()
+    expect(ids).toHaveLength(86)
+    expect(new Set(ids).size).toBe(86)
+  })
+
+  it("reads the whole history only from where settlement times are shared", async () => {
+    ibex({
+      [CASH]: [...history(CASH, "tx", 60), ...placeholderHistory(CASH, "old", 60)],
+    })
+    const page1 = await load([cash], { first: 20 })
+    await load([cash], { first: 20, after: page1.pageInfo.endCursor })
+    const limits = () =>
+      jest
+        .mocked(Ibex.getAccountTransactions)
+        .mock.calls.map(([{ limit }]) => limit as number)
+    expect(limits()).not.toContain(0)
+    await loadAll([cash], 20)
+    expect(limits()).toContain(0)
+  })
+
+  const wholeReads = () =>
+    jest.mocked(Ibex.getAccountTransactions).mock.calls.filter(([a]) => a.limit === 0)
+
+  it("reads the whole history once while someone scrolls through it", async () => {
+    ibex({ [CASH]: placeholderHistory(CASH, "old", 300) })
+    expect((await loadAll([cash], 20)).flat()).toHaveLength(300)
+    expect(wholeReads()).toHaveLength(1)
+    // The first page has the read by offset that showed the shared time.
+    expect(Ibex.getAccountTransactions).toHaveBeenCalledTimes(2)
+  })
+
+  it("reads the history again for a list that is newer than the kept one", async () => {
+    const old = placeholderHistory(CASH, "old", 60)
+    ibex({ [CASH]: old })
+    await load([cash], { first: 20 })
+
+    const rows = [...history(CASH, "new", 30), ...old]
+    ibex({ [CASH]: rows })
+    expect((await loadAll([cash], 20)).flat()).toEqual(rows.map(({ id }) => id))
+    expect(wholeReads()).toHaveLength(2)
+  })
+
+  it("keeps two payments that settled in the same moment across a page end", async () => {
+    const rows = history(CASH, "tx", 60).map((r, i) =>
+      i === 20 ? { ...r, settledAt: new Date(START + 40 * 60_000).toISOString() } : r,
+    )
+    ibex({ [CASH]: rows })
+    for (const first of [1, 7, 20, 21]) {
+      const ids = (await loadAll([cash], first)).flat()
+      expect(ids).toEqual(rows.map(({ id }) => id))
+    }
   })
 
   it("reports no next page when the list ends exactly at the page", async () => {
@@ -252,6 +365,20 @@ describe("wallet history paging", () => {
       ).rejects.toBeInstanceOf(IbexError)
     })
 
+    it("still shows a pending receive when no wallet could be read", async () => {
+      ibex({ [CASH]: failure(429) })
+      mockListOpenPending.mockResolvedValue([
+        {
+          ibexTransactionId: "pending-1",
+          walletId: CASH,
+          transactionTypeId: 3,
+          amount: 1,
+          createdAt: new Date(START),
+        },
+      ])
+      expect((await load([cash], { first: 20 })).ids).toEqual(["pending-1"])
+    })
+
     it("treats a wallet IBEX does not know as empty", async () => {
       ibex({ [CASH]: history(CASH, "tx", 25), [LEGACY]: failure(404) })
       expect((await loadAll([cash, legacy], 20)).flat()).toHaveLength(25)
@@ -264,28 +391,30 @@ describe("history cursor", () => {
     const position = {
       until: START,
       wallets: {
-        [CASH]: { shown: 20, lastId: "tx-1" },
-        [LEGACY]: { shown: 0, lastId: "" },
+        [CASH]: { shown: 20, last: { settledAt: START, createdAt: 5, id: "tx-1" } },
+        [LEGACY]: { shown: 0 },
       },
     }
     expect(decodeIbexHistoryCursor(encodeIbexHistoryCursor(position))).toEqual(position)
   })
 
   const forged = (value: unknown) =>
-    "h1." + Buffer.from(JSON.stringify(value)).toString("base64url")
+    "h2." + Buffer.from(JSON.stringify(value)).toString("base64url")
 
   it.each([
     ["an IBEX id", CASH],
     ["a Mongo id", "0123456789abcdef01234567"],
-    ["not JSON", "h1.abc"],
+    ["not JSON", "h2.abc"],
     ["not a list", forged({ a: 1 })],
-    ["no time", forged([[CASH, 1, "tx"]])],
-    ["a position without its row", forged([1, [CASH, 3, ""]])],
-    ["a negative position", forged([1, [CASH, -1, "tx"]])],
-    ["a fractional position", forged([1, [CASH, 1.5, "tx"]])],
-    ["a huge position", forged([1, [CASH, 1e12, "tx"]])],
-    ["an id with other characters", forged([1, ["../x", 1, "tx"]])],
-    ["too many wallets", forged([1, ...Array(21).fill([CASH, 1, "tx"])])],
+    ["no time", forged([[CASH, 1, 5, 5, "tx"]])],
+    ["a position without its row", forged([1, [CASH, 3]])],
+    ["a row with a wrong time", forged([1, [CASH, 3, "5", 5, "tx"]])],
+    ["a negative position", forged([1, [CASH, -1, 5, 5, "tx"]])],
+    ["a fractional position", forged([1, [CASH, 1.5, 5, 5, "tx"]])],
+    ["a huge position", forged([1, [CASH, 1e12, 5, 5, "tx"]])],
+    ["an id with other characters", forged([1, ["../x", 1, 5, 5, "tx"]])],
+    ["a row id with other characters", forged([1, [CASH, 1, 5, 5, "../x"]])],
+    ["too many wallets", forged([1, ...Array(21).fill([CASH])])],
   ])("refuses %s", (_label, after) => {
     expect(decodeIbexHistoryCursor(after)).toBeUndefined()
     expect(checkedTransactionsConnectionArgs({ first: 20, after })).toBeInstanceOf(Error)
@@ -300,7 +429,7 @@ describe("history cursor", () => {
     ibex({ [CASH]: history(CASH, "tx", 5) })
     const after = encodeIbexHistoryCursor({
       until: Date.now(),
-      wallets: { [LEGACY]: { shown: 1, lastId: "x" } },
+      wallets: { [LEGACY]: { shown: 1, last: { settledAt: 1, createdAt: 1, id: "x" } } },
     })
     await load([cash], { first: 20, after })
     expect(
