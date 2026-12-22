@@ -1,5 +1,7 @@
 import { InvalidFlowId, InvalidTotpCode } from "@domain/errors"
 
+import { isAxiosError } from "axios"
+
 import { AuthenticationKratosError, UnknownKratosError } from "./errors"
 import { kratosAdmin, kratosPublic, toDomainSession } from "./private"
 
@@ -108,6 +110,18 @@ export const listSessions = async (userId: UserId): Promise<Session[] | KratosEr
     const data = res.data as KratosSession[]
     return data.map(toDomainSession)
   } catch (err) {
+    return new UnknownKratosError(err)
+  }
+}
+
+// Ends every session of an identity: the tokens stop working at the gateway on
+// the next request. Kratos answers 404 when there was no session to delete.
+export const revokeAllSessions = async (userId: UserId): Promise<true | KratosError> => {
+  try {
+    await kratosAdmin.deleteIdentitySessions({ id: userId })
+    return true
+  } catch (err) {
+    if (isAxiosError(err) && err.response?.status === 404) return true
     return new UnknownKratosError(err)
   }
 }

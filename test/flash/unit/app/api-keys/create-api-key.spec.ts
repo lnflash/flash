@@ -9,7 +9,8 @@ import {
   toApiKeyId,
   toApiKeyKeyId,
 } from "@domain/api-keys"
-import { UnknownRepositoryError } from "@domain/errors"
+import { InactiveAccountError, UnknownRepositoryError } from "@domain/errors"
+import { AccountsRepository } from "@services/mongoose"
 import { ApiKeysRepository } from "@services/mongoose/api-keys"
 
 jest.mock("@config", () => ({
@@ -36,11 +37,15 @@ const mockedApiKeysRepository = ApiKeysRepository as jest.MockedFunction<
 
 const accountId = "account-id" as AccountId
 
+const findById = jest.fn()
+
 describe("createApiKey", () => {
   let create: jest.Mock
   let findByAccountId: jest.Mock
 
   beforeEach(() => {
+    findById.mockResolvedValue({ id: accountId, status: "active" })
+    ;(AccountsRepository as jest.Mock).mockReturnValue({ findById })
     create = jest.fn().mockImplementation(async (newKey: NewApiKey) => ({
       id: toApiKeyId("record-id"),
       keyId: newKey.keyId,
@@ -168,6 +173,27 @@ describe("createApiKey", () => {
     })
 
     expect(result).toBeInstanceOf(InvalidApiKeyScopeError)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it.each(["locked", "closed", "pending", "new"])(
+    "refuses a key for a %s account",
+    async (status) => {
+      findById.mockResolvedValue({ id: accountId, status })
+
+      const result = await createApiKey({ accountId, name: "after the lock" })
+
+      expect(result).toBeInstanceOf(InactiveAccountError)
+      expect(create).not.toHaveBeenCalled()
+    },
+  )
+
+  it("refuses a key when the account cannot be read", async () => {
+    findById.mockResolvedValue(new UnknownRepositoryError("mongo down"))
+
+    const result = await createApiKey({ accountId, name: "status unknown" })
+
+    expect(result).toBeInstanceOf(UnknownRepositoryError)
     expect(create).not.toHaveBeenCalled()
   })
 

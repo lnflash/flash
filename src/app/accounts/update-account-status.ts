@@ -3,7 +3,10 @@ import {
   notifySecurityEvent,
   SecurityNotificationKind,
 } from "@app/notifications/send-security-notification"
+import { ErrorLevel } from "@domain/shared"
+import { revokeAllSessions } from "@services/kratos"
 import { AccountsRepository } from "@services/mongoose"
+import { recordExceptionInCurrentSpan } from "@services/tracing"
 
 export const updateAccountStatus = async ({
   id: idRaw,
@@ -37,6 +40,22 @@ export const updateAccountStatus = async ({
   })
   const updated = await accountsRepo.update(account)
   if (updated instanceof Error) return updated
+
+  // A lock also signs the account out everywhere. After the status is saved, so a
+  // sign-in racing the lock is either refused or has its session deleted here.
+  // Best effort: sessionPublicContext refuses a locked account's session anyway,
+  // so a Kratos fault must not turn a saved lock into a reported failure.
+  if (statusChecked === AccountStatus.Locked) {
+    const revoked = await revokeAllSessions(updated.kratosUserId)
+    if (revoked instanceof Error) {
+      recordExceptionInCurrentSpan({
+        error: revoked,
+        level: ErrorLevel.Critical,
+        fallbackMsg: "could not delete the sessions of a locked account",
+        attributes: { accountId: updated.id },
+      })
+    }
+  }
 
   // Tell the owner when their account is locked, and when a lock is lifted.
   // Only on a real transition, so re-saving the same status sends nothing.

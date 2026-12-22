@@ -39,6 +39,25 @@ export const AccountsRepository = (): IAccountsRepository => {
     }
   }
 
+  // Which of these accounts are locked. One query for many ids: the websocket
+  // server asks about every connected account at once.
+  const listLockedIds = async (
+    accountIds: AccountId[],
+  ): Promise<AccountId[] | RepositoryError> => {
+    try {
+      const results = await Account.find(
+        {
+          _id: { $in: accountIds.map((id) => toObjectId<AccountId>(id)) },
+          $expr: { $eq: [{ $last: "$statusHistory.status" }, AccountStatus.Locked] },
+        },
+        { _id: 1 },
+      )
+      return results.map((result) => fromObjectId<AccountId>(result._id))
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
   const findById = async (accountId: AccountId): Promise<Account | RepositoryError> => {
     try {
       const result = await Account.findOne({
@@ -462,6 +481,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     persistNew,
     findByUserId,
     listUnlockedAccounts,
+    listLockedIds,
     findById,
     findByUuid,
     findByUsername,

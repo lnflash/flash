@@ -1,6 +1,6 @@
 import { getOperationAST, GraphQLError, parse, validate } from "graphql"
 
-import { WebSocketServer } from "ws"
+import { WebSocket, WebSocketServer } from "ws"
 import { gqlMainSchema } from "@graphql/public"
 import { Extra, useServer } from "graphql-ws/lib/use/ws"
 
@@ -28,6 +28,7 @@ import {
 import cookie from "cookie"
 
 import { sessionPublicContext } from "./middlewares/session"
+import { LockedAccountSockets } from "./ws-locked-accounts"
 
 const schema = gqlMainSchema
 
@@ -49,6 +50,10 @@ wsServer.on("headers", (headers, request) => {
 const jwtAlgorithms: jsonwebtoken.Algorithm[] = ["RS256"]
 
 const authorizedContexts: Record<string, unknown> = {}
+
+// A connection is authorized once, when it opens, so a lock has to reach the
+// ones already open.
+const lockedAccountSockets = LockedAccountSockets()
 
 const getContext = async (
   ctx: Context<
@@ -211,6 +216,17 @@ const server = () =>
               authorizedContexts[kratosSessionCookie] = context
             }
 
+            // The socket can close while the context is being built, and its
+            // onClose has then already run.
+            if (
+              context &&
+              "domainAccount" in context &&
+              context.domainAccount &&
+              ctx.extra.socket.readyState === WebSocket.OPEN
+            ) {
+              lockedAccountSockets.track(ctx.extra.socket, context.domainAccount.id)
+            }
+
             return true
           },
           context: async (ctx) => {
@@ -233,6 +249,9 @@ const server = () =>
             addAttributesToCurrentSpan({ "ws.authType": "anon" })
             const context = await getContext(ctx)
             return context
+          },
+          onClose: (ctx) => {
+            lockedAccountSockets.untrack(ctx.extra.socket)
           },
           onNext: (ctx, msg, args, result) => {
             baseLogger.debug("Next", { ctx, msg, args, result })
@@ -264,6 +283,7 @@ if (require.main === module) {
     .then(async () => {
       // TODO: handle disposition on SIGTERM
       server()
+      lockedAccountSockets.start()
       console.log(`🚀 websocket server ready at ws://localhost:${port}${path}`)
     })
     .catch((err) => baseLogger.error(err, "ws server error"))

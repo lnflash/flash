@@ -1,5 +1,6 @@
 import { Accounts } from "@app"
 import { createAccountWithPhoneIdentifier } from "@app/accounts"
+import { maybeExtendSession } from "@app/authentication"
 import {
   CouldNotFindAccountFromKratosIdError,
   DuplicateKeyForPersistError,
@@ -171,6 +172,21 @@ describe("sessionPublicContext", () => {
 
   afterEach(() => {
     jest.useRealTimers()
+  })
+
+  it("refuses the session of a locked account, whatever its token says", async () => {
+    mockedGetAccount.mockResolvedValue({ ...account, status: "locked" } as Account)
+
+    const attempt = sessionPublicContext({ tokenPayload, ip })
+
+    await expect(attempt).rejects.toBeInstanceOf(AuthenticationError)
+    await expect(attempt).rejects.toMatchObject({
+      message: "Account is inactive.",
+      extensions: { code: "NOT_AUTHENTICATED" },
+    })
+    // A refused session is not kept alive either.
+    expect(maybeExtendSession).not.toHaveBeenCalled()
+    expect(Accounts.updateAccountIPsInfo).not.toHaveBeenCalled()
   })
 
   it("resolves an existing account without touching kratos", async () => {

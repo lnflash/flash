@@ -224,6 +224,7 @@ type NpubUnset = {
 }
 
 interface IAccountsRepository {
+  listLockedIds(accountIds: AccountId[]): Promise<AccountId[] | RepositoryError>
   listUnlockedAccounts(): AsyncGenerator<Account> | RepositoryError
   findById(accountId: AccountId): Promise<Account | RepositoryError>
   findByUserId(kratosUserId: UserId): Promise<Account | RepositoryError>

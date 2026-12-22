@@ -1,6 +1,11 @@
 import { listApiKeys, revokeApiKey, rotateApiKey } from "@app/api-keys"
 import { ApiKeyExpiredError, generateApiKey, toApiKeyId } from "@domain/api-keys"
-import { CouldNotFindError, UnknownRepositoryError } from "@domain/errors"
+import {
+  CouldNotFindError,
+  InactiveAccountError,
+  UnknownRepositoryError,
+} from "@domain/errors"
+import { AccountsRepository } from "@services/mongoose"
 import { ApiKeysRepository } from "@services/mongoose/api-keys"
 
 jest.mock("@config", () => ({
@@ -108,6 +113,23 @@ describe("api key management", () => {
   })
 
   describe("rotateApiKey", () => {
+    const findById = jest.fn()
+
+    beforeEach(() => {
+      findById.mockResolvedValue({ id: accountId, status: "active" })
+      ;(AccountsRepository as jest.Mock).mockReturnValue({ findById })
+    })
+
+    it("refuses to mint a replacement for a locked account", async () => {
+      findById.mockResolvedValue({ id: accountId, status: "locked" })
+
+      const result = await rotateApiKey({ id: oldKey.id, accountId })
+
+      expect(result).toBeInstanceOf(InactiveAccountError)
+      expect(repo.create).not.toHaveBeenCalled()
+      expect(repo.revoke).not.toHaveBeenCalled()
+    })
+
     it("creates the replacement before revoking the old key", async () => {
       const result = await rotateApiKey({ id: oldKey.id, accountId })
       if (result instanceof Error) throw result
