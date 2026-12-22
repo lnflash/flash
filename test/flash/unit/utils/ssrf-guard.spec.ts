@@ -306,6 +306,26 @@ describe("isPrivateIpLiteral", () => {
     expect(isPrivateIpLiteral("::1")).toBe(true)
     expect(isPrivateIpLiteral("[2606:4700:4700::1111]")).toBe(false)
   })
+
+  // ipaddr.js calls all of these "unicast": it names only the prefixes it knows.
+  it.each([
+    ["IPv4-compatible 169.254.169.254", "::a9fe:a9fe"],
+    ["IPv4-compatible 127.0.0.1", "::7f00:1"],
+    ["IPv4-compatible 10.0.0.1", "::10.0.0.1"],
+    ["local-use NAT64 (RFC 8215) of 169.254.169.254", "64:ff9b:1::a9fe:a9fe"],
+    ["site-local (RFC 3879)", "fec0::a9fe:a9fe"],
+    ["unassigned space", "4000::1"],
+  ])("refuses %s", (_name, address) => {
+    expect(isPrivateIpLiteral(address)).toBe(true)
+    expect(isPrivateIpLiteral(`[${address}]`)).toBe(true)
+  })
+
+  it.each(["2001:4860:4860::8888", "2606:4700:4700::1111", "2a00:1450:4001:81b::200e"])(
+    "still allows the public address %s",
+    (address) => {
+      expect(isPrivateIpLiteral(address)).toBe(false)
+    },
+  )
 })
 
 // The agents axios uses are mocked away in every route-level spec, so this

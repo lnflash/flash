@@ -78,6 +78,12 @@ const BLOCKED_HOSTNAMES = new Set([
 // arithmetic is what keeps that list complete as new prefixes are assigned.
 const PUBLIC_RANGE = "unicast"
 
+// For IPv6, "unicast" is ipaddr.js's fallback for every prefix it has no name
+// for, so it also covers ::a9fe:a9fe (IPv4-compatible 169.254.169.254), the
+// local-use NAT64 prefix 64:ff9b:1::/48 and the old site-local fec0::/10. Public
+// IPv6 addresses are only ever handed out from 2000::/3, so require that too.
+const PUBLIC_IPV6 = ipaddr.IPv6.parseCIDR("2000::/3")
+
 const stripBrackets = (host: string): string =>
   host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host
 
@@ -93,7 +99,9 @@ export const isIpLiteral = (host: string): boolean => {
 export const isPrivateIpLiteral = (host: string): boolean => {
   const bare = stripBrackets(host)
   if (!ipaddr.isValid(bare)) return isIpLiteral(bare)
-  return ipaddr.parse(bare).range() !== PUBLIC_RANGE
+  const address = ipaddr.parse(bare)
+  if (address.range() !== PUBLIC_RANGE) return true
+  return address instanceof ipaddr.IPv6 && !address.match(PUBLIC_IPV6)
 }
 
 // Scheme, blocked-name and literal-IP checks — the half of the policy that
