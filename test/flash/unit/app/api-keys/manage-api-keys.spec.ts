@@ -130,6 +130,20 @@ describe("api key management", () => {
       expect(repo.revoke).not.toHaveBeenCalled()
     })
 
+    it("revokes the replacement when the account was locked meanwhile", async () => {
+      findById
+        .mockResolvedValueOnce({ id: accountId, status: "active" })
+        .mockResolvedValueOnce({ id: accountId, status: "locked" })
+
+      const result = await rotateApiKey({ id: oldKey.id, accountId })
+
+      expect(result).toBeInstanceOf(InactiveAccountError)
+      expect(repo.revoke).toHaveBeenLastCalledWith({
+        id: toApiKeyId("new-id"),
+        accountId,
+      })
+    })
+
     it("creates the replacement before revoking the old key", async () => {
       const result = await rotateApiKey({ id: oldKey.id, accountId })
       if (result instanceof Error) throw result

@@ -72,7 +72,6 @@ const initializeCreatedAccount = async ({
 
   account.contactEnabled = account.role === "user" || account.role === "editor"
 
-  account.statusHistory = [{ status: config.initialStatus, comment: "Initial Status" }]
   account.level = config.initialLevel
 
   const updatedAccount = await AccountsRepository().update(account)

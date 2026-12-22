@@ -12,7 +12,7 @@ import { mapError } from "@graphql/error-map"
 
 import { createAccountWithPhoneIdentifier } from "@app/accounts"
 import { maybeExtendSession } from "@app/authentication"
-import { AccountStatus, checkedToUserId } from "@domain/accounts"
+import { checkedToUserId, isAccessEnded } from "@domain/accounts"
 import {
   CouldNotFindAccountFromKratosIdError,
   DuplicateKeyForPersistError,
@@ -272,12 +272,12 @@ export const sessionPublicContext = async ({
       throw mapError(account)
     }
 
-    // A lock ends access whatever the caller still holds. Sign-in refuses a
-    // locked account and locking deletes its sessions, but a session that
+    // A lock or closure ends access whatever the caller still holds. Sign-in
+    // refuses the account and locking deletes its sessions, but a session that
     // survives either one used to keep working here: it could read everything
     // and create API keys (prod, 2026-12-22). Answered like an expired session,
     // so the apps go back to sign-in, where the account is refused.
-    if (account.status === AccountStatus.Locked) {
+    if (isAccessEnded(account)) {
       throw new AuthenticationError({ message: "Account is inactive.", logger })
     }
 

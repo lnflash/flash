@@ -99,7 +99,7 @@ describe("a locked account that is signed in", () => {
       await createApiKey({ accountId: account.id, name: "after the lock" }),
     ).toBeInstanceOf(InactiveAccountError)
     expect(await ApiKeysRepository().listByAccountId(account.id)).toStrictEqual([])
-    expect(await AccountsRepository().listLockedIds([account.id])).toStrictEqual([
+    expect(await AccountsRepository().listAccessEndedIds([account.id])).toStrictEqual([
       account.id,
     ])
   })
@@ -118,6 +118,21 @@ describe("a locked account that is signed in", () => {
     expect(await revokeAllSessions(userId)).toBe(true)
   })
 
+  it("stays locked when a settings change read before the lock is saved after it", async () => {
+    const { account } = await signedInAccount()
+
+    await updateAccountStatus({ id: account.id, status: "locked", comment: "abuse" })
+    const saved = await AccountsRepository().update({
+      ...account,
+      displayCurrency: "EUR" as DisplayCurrency,
+    })
+    if (saved instanceof Error) throw saved
+
+    expect(saved.displayCurrency).toBe("EUR")
+    expect(saved.status).toBe("locked")
+    expect(saved.statusHistory.at(-1)).toMatchObject({ comment: "abuse" })
+  })
+
   it("does not affect an account that is not locked", async () => {
     const { account, tokens } = await signedInAccount()
 
@@ -125,6 +140,6 @@ describe("a locked account that is signed in", () => {
     expect(
       await createApiKey({ accountId: account.id, name: "still fine" }),
     ).toMatchObject({ name: "still fine" })
-    expect(await AccountsRepository().listLockedIds([account.id])).toStrictEqual([])
+    expect(await AccountsRepository().listAccessEndedIds([account.id])).toStrictEqual([])
   })
 })

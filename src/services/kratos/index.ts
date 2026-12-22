@@ -114,11 +114,17 @@ export const listSessions = async (userId: UserId): Promise<Session[] | KratosEr
   }
 }
 
+// A lock waits for this, so a Kratos that hangs must not hold it up.
+const REVOKE_SESSIONS_TIMEOUT_MS = 5_000
+
 // Ends every session of an identity: the tokens stop working at the gateway on
 // the next request. Kratos answers 404 when there was no session to delete.
 export const revokeAllSessions = async (userId: UserId): Promise<true | KratosError> => {
   try {
-    await kratosAdmin.deleteIdentitySessions({ id: userId })
+    await kratosAdmin.deleteIdentitySessions(
+      { id: userId },
+      { timeout: REVOKE_SESSIONS_TIMEOUT_MS },
+    )
     return true
   } catch (err) {
     if (isAxiosError(err) && err.response?.status === 404) return true

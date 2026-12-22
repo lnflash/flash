@@ -47,7 +47,7 @@ import {
   MissingIPMetadataError,
   InvalidIpMetadataError,
 } from "@domain/errors"
-import { AccountStatus } from "@domain/accounts/primitives"
+import { isAccessEnded } from "@domain/accounts/primitives"
 import {
   InvalidPhoneForOnboardingError,
   InvalidPhoneMetadataForOnboardingError,
@@ -65,13 +65,12 @@ import {
 } from "./ratelimits"
 
 /**
- * A locked account does not get a new session. Called on every login path for
+ * A locked or closed account does not get a new session. Called on every login path for
  * an identity that already exists, BEFORE the session is created, so a lock
  * holds across logins and revoking a locked account's sessions is final.
  *
- * Only `locked` is refused. An identity with no account yet (signup in flight)
- * passes, and so do the other statuses: what they may do is decided per
- * operation, as before.
+ * An identity with no account yet (signup in flight) passes, and so do the
+ * other statuses: what they may do is decided per operation.
  */
 const refuseLockedAccount = async (
   kratosUserId: UserId,
@@ -79,7 +78,7 @@ const refuseLockedAccount = async (
   const account = await AccountsRepository().findByUserId(kratosUserId)
   if (account instanceof CouldNotFindError) return true
   if (account instanceof Error) return account
-  if (account.status === AccountStatus.Locked) {
+  if (isAccessEnded(account)) {
     addAttributesToCurrentSpan({ "login.refusedLockedAccount": true })
     // The REST login routes send an unmapped error's message to the caller, so
     // this one carries a sentence, not the account id.

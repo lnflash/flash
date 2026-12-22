@@ -61,6 +61,17 @@ export const rotateApiKey = async ({
     return revoked
   }
 
+  // As in createApiKey: a lock saved meanwhile did not see the new key.
+  const accountAfter = await AccountsRepository().findById(accountId)
+  const stillActive =
+    accountAfter instanceof Error
+      ? accountAfter
+      : AccountValidator(accountAfter).isActive()
+  if (stillActive instanceof Error) {
+    await apiKeysRepo.revoke({ id: newKey.id, accountId })
+    return stillActive
+  }
+
   addAttributesToCurrentSpan({
     "app.apiKeys.rotate.newKeyId": newKey.keyId,
     "app.apiKeys.rotate.revokedKeyId": oldKey.keyId,

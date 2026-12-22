@@ -11,7 +11,7 @@ export const FORBIDDEN_CLOSE_CODE = 4403
 type ClosableSocket = { close: (code?: number, reason?: string) => void }
 
 /**
- * Closes the websocket connections of accounts that get locked while connected.
+ * Closes the websocket connections of accounts that get locked or closed while connected.
  *
  * The HTTP api looks at the account on every request; a websocket is authorized
  * once and can then stay open for days, still delivering balance and payment
@@ -33,7 +33,7 @@ export const LockedAccountSockets = () => {
   const sweep = async (): Promise<number> => {
     if (sockets.size === 0) return 0
 
-    const locked = await AccountsRepository().listLockedIds([
+    const locked = await AccountsRepository().listAccessEndedIds([
       ...new Set(sockets.values()),
     ])
     if (locked instanceof Error) {

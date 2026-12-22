@@ -42,6 +42,7 @@ const findById = jest.fn()
 describe("createApiKey", () => {
   let create: jest.Mock
   let findByAccountId: jest.Mock
+  let revoke: jest.Mock
 
   beforeEach(() => {
     findById.mockResolvedValue({ id: accountId, status: "active" })
@@ -61,6 +62,7 @@ describe("createApiKey", () => {
       createdAt: new Date(),
       expiresAt: newKey.expiresAt,
     }))
+    revoke = jest.fn()
     findByAccountId = jest.fn().mockResolvedValue([])
     mockedApiKeysRepository.mockReturnValue({
       create,
@@ -69,7 +71,7 @@ describe("createApiKey", () => {
       listByAccountId: jest.fn(),
       findActiveByIdForAccount: jest.fn(),
       updateLastUsedAt: jest.fn(),
-      revoke: jest.fn(),
+      revoke,
       revokeAll: jest.fn(),
     })
   })
@@ -187,6 +189,17 @@ describe("createApiKey", () => {
       expect(create).not.toHaveBeenCalled()
     },
   )
+
+  it("revokes the key when the account was locked while it was written", async () => {
+    findById
+      .mockResolvedValueOnce({ id: accountId, status: "active" })
+      .mockResolvedValueOnce({ id: accountId, status: "locked" })
+
+    const result = await createApiKey({ accountId, name: "raced the lock" })
+
+    expect(result).toBeInstanceOf(InactiveAccountError)
+    expect(revoke).toHaveBeenCalledWith({ id: toApiKeyId("record-id"), accountId })
+  })
 
   it("refuses a key when the account cannot be read", async () => {
     findById.mockResolvedValue(new UnknownRepositoryError("mongo down"))

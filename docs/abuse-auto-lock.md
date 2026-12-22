@@ -88,7 +88,7 @@ new ones.
 ## What any lock does
 
 It applies to every lock: automatic, from the admin panel, or from a Bridge fraud
-recall.
+recall. Closing an account does the same.
 
 - Every request with the account's session is answered `NOT_AUTHENTICATED`
   ("Account is inactive."), so the account cannot read anything either. This holds
@@ -96,6 +96,9 @@ recall.
 - Its sign-in sessions are deleted, and signing in again is refused.
 - It cannot create or rotate an API key, and its existing keys stop working.
 - Its open websocket connections are closed within a minute.
+
+An unlock first deletes any session that survived the lock, so everyone signs in
+again. If the sign-in service is down, the unlock fails; try it again.
 
 Lock through the admin panel (`accountUpdateStatus`), not with a database write:
 only the admin path deletes the sessions, writes an audit entry and tells the

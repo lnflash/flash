@@ -99,6 +99,19 @@ export const createApiKey = async ({
     return apiKey
   }
 
+  // A lock saved between the check above and the write revoked the keys it could
+  // see, which did not include this one. Left active, it would work again after
+  // an unlock.
+  const accountAfter = await AccountsRepository().findById(accountId)
+  const stillActive =
+    accountAfter instanceof Error
+      ? accountAfter
+      : AccountValidator(accountAfter).isActive()
+  if (stillActive instanceof Error) {
+    await apiKeysRepo.revoke({ id: apiKey.id, accountId })
+    return stillActive
+  }
+
   addAttributesToCurrentSpan({
     "app.apiKeys.create.success": true,
     "app.apiKeys.create.keyId": apiKey.keyId,

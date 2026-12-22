@@ -1,4 +1,9 @@
-import { AccountStatus, checkedAccountStatus, checkedToAccountId } from "@domain/accounts"
+import {
+  ACCESS_ENDED_STATUSES,
+  AccountStatus,
+  checkedAccountStatus,
+  checkedToAccountId,
+} from "@domain/accounts"
 import {
   notifySecurityEvent,
   SecurityNotificationKind,
@@ -33,29 +38,26 @@ export const updateAccountStatus = async ({
   if (statusChecked instanceof Error) return statusChecked
 
   const previousStatus = account.status
-  account.statusHistory = (account.statusHistory ?? []).concat({
+  const accessWasEnded = ACCESS_ENDED_STATUSES.includes(previousStatus)
+  const endsAccess = ACCESS_ENDED_STATUSES.includes(statusChecked)
+
+  // Before a lock is lifted, delete what survived it: a sign-in that raced the
+  // lock, or sessions never deleted because Kratos was down or the lock was
+  // written straight to the database. They are refused only while it is locked,
+  // so an account thief would be back in. An unlock that cannot do this fails and
+  // can be tried again.
+  if (accessWasEnded && !endsAccess) {
+    const revoked = await revokeAllSessions(account.kratosUserId)
+    if (revoked instanceof Error) return revoked
+  }
+
+  const updated = await accountsRepo.appendStatus({
+    accountId: account.id,
     status: statusChecked,
     updatedByUserId,
     comment,
   })
-  const updated = await accountsRepo.update(account)
   if (updated instanceof Error) return updated
-
-  // A lock also signs the account out everywhere. After the status is saved, so a
-  // sign-in racing the lock is either refused or has its session deleted here.
-  // Best effort: sessionPublicContext refuses a locked account's session anyway,
-  // so a Kratos fault must not turn a saved lock into a reported failure.
-  if (statusChecked === AccountStatus.Locked) {
-    const revoked = await revokeAllSessions(updated.kratosUserId)
-    if (revoked instanceof Error) {
-      recordExceptionInCurrentSpan({
-        error: revoked,
-        level: ErrorLevel.Critical,
-        fallbackMsg: "could not delete the sessions of a locked account",
-        attributes: { accountId: updated.id },
-      })
-    }
-  }
 
   // Tell the owner when their account is locked, and when a lock is lifted.
   // Only on a real transition, so re-saving the same status sends nothing.
@@ -72,6 +74,21 @@ export const updateAccountStatus = async ({
       notifySecurityEvent({
         userId: updated.kratosUserId,
         kind: SecurityNotificationKind.AccountUnlocked,
+      })
+    }
+  }
+
+  // Locking or closing also signs the account out everywhere, after the status is
+  // saved. Best effort: sessionPublicContext refuses the account's sessions
+  // anyway, so a Kratos fault must not turn a saved lock into a reported failure.
+  if (endsAccess) {
+    const revoked = await revokeAllSessions(updated.kratosUserId)
+    if (revoked instanceof Error) {
+      recordExceptionInCurrentSpan({
+        error: revoked,
+        level: ErrorLevel.Critical,
+        fallbackMsg: "could not delete the sessions of a locked or closed account",
+        attributes: { accountId: updated.id },
       })
     }
   }

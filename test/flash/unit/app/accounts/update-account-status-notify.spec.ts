@@ -20,15 +20,18 @@ const ACCOUNT_ID = "65a1b2c3d4e5f6a7b8c9d0e1"
 describe("updateAccountStatus tells the owner about locks", () => {
   const setUp = (status: string) => {
     const account = { id: ACCOUNT_ID, kratosUserId: "user-id", status, statusHistory: [] }
-    const update = jest.fn(async (a) => a)
+    const appendStatus = jest.fn(async ({ status }) => ({ ...account, status }))
     ;(AccountsRepository as jest.Mock).mockReturnValue({
       findById: jest.fn().mockResolvedValue(account),
-      update,
+      appendStatus,
     })
-    return update
+    return appendStatus
   }
 
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(revokeAllSessions as jest.Mock).mockResolvedValue(true)
+  })
 
   it("sends accountLocked when an active account is locked", async () => {
     setUp("active")
@@ -64,44 +67,67 @@ describe("updateAccountStatus tells the owner about locks", () => {
   })
 })
 
-describe("updateAccountStatus ends a locked account's sessions", () => {
-  const account = { id: ACCOUNT_ID, kratosUserId: "user-id", statusHistory: [] }
-  const update = jest.fn()
+describe("updateAccountStatus ends the sessions of an account that loses access", () => {
+  const appendStatus = jest.fn()
+  const revoke = revokeAllSessions as jest.Mock
+
+  const setStatus = (from: string, to: string) => {
+    const account = { id: ACCOUNT_ID, kratosUserId: "user-id", status: from }
+    ;(AccountsRepository as jest.Mock).mockReturnValue({
+      findById: jest.fn().mockResolvedValue(account),
+      appendStatus,
+    })
+    return updateAccountStatus({ id: ACCOUNT_ID, status: to })
+  }
 
   beforeEach(() => {
     jest.clearAllMocks()
-    update.mockImplementation(async (a) => a)
-    ;(revokeAllSessions as jest.Mock).mockResolvedValue(true)
-    ;(AccountsRepository as jest.Mock).mockReturnValue({
-      findById: jest.fn(async () => ({ ...account, status: "active" })),
-      update,
-    })
+    appendStatus.mockImplementation(async ({ status }) => ({
+      id: ACCOUNT_ID,
+      kratosUserId: "user-id",
+      status,
+    }))
+    revoke.mockResolvedValue(true)
   })
 
-  it("deletes the sessions after the lock is saved", async () => {
-    await updateAccountStatus({ id: ACCOUNT_ID, status: "locked" })
-    expect(revokeAllSessions).toHaveBeenCalledWith("user-id")
-    expect(update.mock.invocationCallOrder[0]).toBeLessThan(
-      (revokeAllSessions as jest.Mock).mock.invocationCallOrder[0],
+  it.each(["locked", "closed"])("deletes them after %s is saved", async (status) => {
+    await setStatus("active", status)
+    expect(revoke).toHaveBeenCalledWith("user-id")
+    expect(appendStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      revoke.mock.invocationCallOrder[0],
     )
   })
 
-  it("leaves sessions alone for any other status", async () => {
-    await updateAccountStatus({ id: ACCOUNT_ID, status: "active" })
-    await updateAccountStatus({ id: ACCOUNT_ID, status: "pending" })
-    expect(revokeAllSessions).not.toHaveBeenCalled()
+  it("leaves them alone when access does not change", async () => {
+    await setStatus("active", "active")
+    await setStatus("active", "pending")
+    expect(revoke).not.toHaveBeenCalled()
   })
 
-  it("leaves sessions alone when the lock was not saved", async () => {
-    update.mockResolvedValueOnce(new Error("mongo down"))
-    await updateAccountStatus({ id: ACCOUNT_ID, status: "locked" })
-    expect(revokeAllSessions).not.toHaveBeenCalled()
+  it("leaves them alone when the lock was not saved", async () => {
+    appendStatus.mockResolvedValueOnce(new Error("mongo down"))
+    await setStatus("active", "locked")
+    expect(revoke).not.toHaveBeenCalled()
   })
 
-  it("still reports the lock, and records the fault, when Kratos is down", async () => {
-    ;(revokeAllSessions as jest.Mock).mockResolvedValue(new Error("kratos down"))
-    const result = await updateAccountStatus({ id: ACCOUNT_ID, status: "locked" })
-    expect(result).not.toBeInstanceOf(Error)
+  it("reports the lock, tells the owner and records the fault when Kratos is down", async () => {
+    revoke.mockResolvedValue(new Error("kratos down"))
+    expect(await setStatus("active", "locked")).not.toBeInstanceOf(Error)
+    expect(notifySecurityEvent).toHaveBeenCalled()
     expect(recordExceptionInCurrentSpan).toHaveBeenCalled()
+  })
+
+  it("deletes sessions that survived the lock before lifting it", async () => {
+    await setStatus("locked", "active")
+    expect(revoke.mock.invocationCallOrder[0]).toBeLessThan(
+      appendStatus.mock.invocationCallOrder[0],
+    )
+  })
+
+  it("does not lift the lock when they cannot be deleted", async () => {
+    revoke.mockResolvedValue(new Error("kratos down"))
+    expect(await setStatus("locked", "active")).toBeInstanceOf(Error)
+    expect(appendStatus).not.toHaveBeenCalled()
+    expect(notifySecurityEvent).not.toHaveBeenCalled()
   })
 })
