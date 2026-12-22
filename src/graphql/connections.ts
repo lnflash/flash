@@ -2,6 +2,8 @@ import { getNamedType, resolveObjMapThunk } from "graphql"
 import { ConnectionConfig, GraphQLConnectionDefinitions } from "graphql-relay"
 
 import { InputValidationError } from "@graphql/error"
+import { decodeIbexHistoryCursor } from "@app/wallets/ibex-history-cursor"
+import type { TransactionsPage } from "@app/wallets/get-transactions-for-wallet"
 import { DEFAULT_MAX_CONNECTION_LIMIT } from "@services/ledger/paginated-ledger"
 
 import { GT } from "."
@@ -66,6 +68,28 @@ export const connectionFromPaginatedArray = <T extends { id: string }>(
       endCursor: lastEdge ? lastEdge.cursor : null,
       hasPreviousPage: typeof last === "number" ? startOffset > lowerBound : false,
       hasNextPage: typeof first === "number" ? endOffset < upperBound : false,
+    },
+  }
+}
+
+/**
+ * The connection for one page of wallet history. The page was read with its own
+ * cursors (see ibex-history-page.ts), so its edges and page info are used as is.
+ */
+export const connectionFromTransactionsPage = <T extends { id: string }>(
+  { slice, total, page }: TransactionsPage<T>,
+  args: PaginationArgs,
+) => {
+  if (!page) return connectionFromPaginatedArray<T>(slice, total, args)
+
+  const { cursors, endCursor, hasNextPage } = page
+  return {
+    edges: slice.map((node, i) => ({ cursor: cursors[i], node })),
+    pageInfo: {
+      startCursor: cursors[0] ?? null,
+      endCursor,
+      hasPreviousPage: false,
+      hasNextPage,
     },
   }
 }
@@ -181,4 +205,24 @@ export const checkedConnectionArgs = (args: PaginationArgs): PaginationArgs | Er
   }
 
   return args
+}
+
+/**
+ * checkedConnectionArgs for wallet history, whose `after` is a cursor of its own
+ * kind (see ibex-history-page.ts) and only continues a `first` page.
+ */
+export const checkedTransactionsConnectionArgs = (
+  args: PaginationArgs,
+): PaginationArgs | Error => {
+  const { after, ...rest } = args
+  const checked = checkedConnectionArgs(rest)
+  if (checked instanceof Error || !after) return checked
+
+  if (checked.last != null || !decodeIbexHistoryCursor(after)) {
+    return new InputValidationError({
+      message: 'Argument "after" must be a valid cursor',
+    })
+  }
+
+  return { ...checked, first: checked.first ?? DEFAULT_MAX_CONNECTION_LIMIT, after }
 }

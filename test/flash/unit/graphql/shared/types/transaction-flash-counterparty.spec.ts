@@ -52,6 +52,7 @@ describe("Transaction.flashCounterpartyUsername", () => {
       requestKey: context,
       viewerAccountId: "account-1",
       lookup,
+      waitForProvider: false,
     })
   })
 
