@@ -1,3 +1,9 @@
+// Who owns the paying wallet, as authorizeWalletSpend asks it: the caller.
+const mockHasPermissions = jest.fn<Promise<boolean>, unknown[]>(async () => true)
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: (...args: unknown[]) => mockHasPermissions(...args),
+}))
+
 const mockAuthorizeSend = jest.fn()
 const mockGateSend = jest.fn()
 jest.mock("@app/payments/authorize-send", () => ({
@@ -152,6 +158,16 @@ describe("lnInvoicePaymentSend IBEX error surfacing (issue #93)", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockSendGuardMode.mockReturnValue("log-only")
+  })
+
+  it("pays nothing from a wallet the caller does not own", async () => {
+    mockHasPermissions.mockResolvedValueOnce(false)
+
+    const result = await resolvePayment()
+
+    expect(mockHasPermissions).toHaveBeenCalledWith("account-1", "wallet-1")
+    expect(result.status).toBe("failed")
+    expect(mockPayInvoice).not.toHaveBeenCalled()
   })
 
   it("returns a typed INSUFFICIENT_BALANCE error for insufficient-balance failures", async () => {

@@ -1,6 +1,6 @@
 import { getAbuseAutoLockMode, getAbuseStrikeLimits } from "@config"
 
-import { AccountStatus } from "@domain/accounts/primitives"
+import { AccountStatus, isAccessEnded } from "@domain/accounts/primitives"
 import { RateLimitPrefix } from "@domain/rate-limit"
 import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import { ErrorLevel } from "@domain/shared"
@@ -36,13 +36,17 @@ import { updateAccountStatus } from "./update-account-status"
  *             `AUTO_LOCK_COMMENT_PREFIX` (what a reviewer searches for),
  *             revokes its API keys, and posts an `auto-locked` ops event.
  *
+ * One strike needs no second: `foreign-wallet-send` locks on the FIRST try
+ * (`LockOnFirstStrike`), whether it came from the app or an API key. A wallet
+ * is spent by its owner or by nobody. It is not counted, so a Redis fault does
+ * not let it through either.
+ *
  * `maxMode: "log-only"` caps the mode for one strike: it is still counted and
  * crossing the threshold still posts `would-auto-lock`, but nothing is locked
  * and no key is revoked, whatever `abuseAutoLock.mode` says. The
- * `foreign-wallet-send`, `forged-id` and `invalid-withdrawal-amount` sources
- * pass it when the request carries an API key (`isApiKeySessionId`): a
- * merchant script retrying a pasted wallet id must not lock itself and lose
- * its keys.
+ * `forged-id` and `invalid-withdrawal-amount` sources pass it when the request
+ * carries an API key (`isApiKeySessionId`): a merchant script retrying a
+ * mistyped id must not lock itself and lose its keys.
  *
  * Unlocking is a person's decision, through the admin panel as for any lock.
  *
@@ -66,6 +70,15 @@ export const AbuseStrikeReasons = {
 
 export type AbuseStrikeReason =
   (typeof AbuseStrikeReasons)[keyof typeof AbuseStrikeReasons]
+
+// Refused once is enough: these lock without waiting for a second strike.
+export const LockOnFirstStrike: ReadonlySet<AbuseStrikeReason> = new Set([
+  AbuseStrikeReasons.foreignWalletSend,
+])
+
+// Accounts being locked by this process. A document that names the wallet in
+// many aliases strikes them all at once, and must not write one lock each.
+const locking = new Set<AccountId>()
 
 export const AUTO_LOCK_COMMENT_PREFIX = "auto-lock:"
 
@@ -100,6 +113,7 @@ export const recordAbuseStrike = async ({
   reason: AbuseStrikeReason
   maxMode?: AbuseStrikeMaxMode
 }): Promise<AbuseStrikeOutcome> => {
+  let claimed = false
   try {
     // Inside the try: a config fault must not become an unhandled rejection
     // in a caller that fires this without awaiting it.
@@ -108,14 +122,17 @@ export const recordAbuseStrike = async ({
     const mode =
       maxMode === "log-only" && configuredMode === "enforce" ? "log-only" : configuredMode
 
-    const strike = await RedisRateLimitService({
-      keyPrefix: RateLimitPrefix.abuseStrike,
-      limitOptions: getAbuseStrikeLimits(),
-    }).consume(accountId)
+    const first = LockOnFirstStrike.has(reason)
+    if (!first) {
+      const strike = await RedisRateLimitService({
+        keyPrefix: RateLimitPrefix.abuseStrike,
+        limitOptions: getAbuseStrikeLimits(),
+      }).consume(accountId)
 
-    if (strike === true) return "counted"
-    if (!(strike instanceof RateLimiterExceededError)) {
-      return fault(strike, accountId, "count")
+      if (strike === true) return "counted"
+      if (!(strike instanceof RateLimiterExceededError)) {
+        return fault(strike, accountId, "count")
+      }
     }
 
     if (mode !== "enforce") {
@@ -130,16 +147,20 @@ export const recordAbuseStrike = async ({
       return "would-lock"
     }
 
+    if (locking.has(accountId)) return "already-inactive"
+    locking.add(accountId)
+    claimed = true
+
     // Read the account fresh: the caller's copy predates this request, and a
     // burst of strikes must not stack one status entry per request.
     const account = await AccountsRepository().findById(accountId)
     if (account instanceof Error) return fault(account, accountId, "find")
-    if (account.status !== AccountStatus.Active) return "already-inactive"
+    if (isAccessEnded(account)) return "already-inactive"
 
     const locked = await updateAccountStatus({
       id: accountId,
       status: AccountStatus.Locked,
-      comment: `${AUTO_LOCK_COMMENT_PREFIX} repeated ${reason}; review before unlocking`,
+      comment: `${AUTO_LOCK_COMMENT_PREFIX} ${first ? "" : "repeated "}${reason}; review before unlocking`,
     })
     if (locked instanceof Error) return fault(locked, accountId, "lock")
 
@@ -166,5 +187,7 @@ export const recordAbuseStrike = async ({
       accountId,
       "unexpected",
     )
+  } finally {
+    if (claimed) locking.delete(accountId)
   }
 }

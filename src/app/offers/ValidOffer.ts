@@ -60,9 +60,15 @@ class ValidOffer extends Offer {
 
   // `riskSignals` are flag only (ENG-889): they ride on the ERPNext draft and
   // the internal notice, and never change whether the cash-out goes ahead.
-  async execute({ riskSignals }: { riskSignals?: CashoutRiskSignals } = {}): Promise<
-    InitiatedCashout | Error
-  > {
+  // `payerWalletId` is the offer's paying wallet, authorized for the signed-in
+  // caller. `this.account` proves nothing: it was read from the wallet.
+  async execute({
+    payerWalletId,
+    riskSignals,
+  }: {
+    payerWalletId: SpendableWalletId
+    riskSignals?: CashoutRiskSignals
+  }): Promise<InitiatedCashout | Error> {
     const cashoutId = await ErpNext.draftCashout(this, {
       remarks: riskSignals ? formatRiskRemarks(riskSignals) : undefined,
     })
@@ -73,7 +79,7 @@ class ValidOffer extends Offer {
 
     if (!Cashout.SkipPayment) {
       const resp = await Ibex.payInvoice({
-        accountId: this.details.payment.userAcct,
+        accountId: payerWalletId,
         invoice: this.details.payment.invoice.paymentRequest as unknown as Bolt11,
       })
       if (resp instanceof IbexError) {

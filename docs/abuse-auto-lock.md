@@ -13,7 +13,7 @@ that aliases the same mutation several times can earn one strike per alias.
 | reason                      | where it is raised                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid-send-amount`       | the send guard refuses a zero, negative or malformed amount (`src/app/payments/authorize-send.ts`)                                                                                                                                                                                                                                                              |
-| `foreign-wallet-send`       | the wallet-id middleware refuses a send or cash-out whose `walletId` belongs to another account: every on-chain, Lightning, LNURL and intraledger send mutation (BTC and USD, send-all included), `requestCashout` and `initiateCashout` (`src/servers/middlewares/wallet-id.ts`)                                                                                  |
+| `foreign-wallet-send`       | the wallet-id middleware refuses a send or cash-out whose `walletId` belongs to another account: every on-chain, Lightning, LNURL and intraledger send mutation (BTC and USD, send-all included), `requestCashout` and `initiateCashout` (`src/servers/middlewares/wallet-id.ts`); also an `initiateCashout` with another account's offer (`src/app/offers/CashoutManager.ts`)                                                                                  |
 | `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is negative, non-finite or not a plain decimal with at most 6 places. An exact zero (`0`, `0.00`, `0.000000`) is refused without a strike, because an app USDT balance in fractional cents can round to `0.00`                                                                                                  |
 | `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; the all-zero UUID as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
 
@@ -25,23 +25,39 @@ removed in ERPNext, a wallet id that matches no wallet). Only the all-zero UUID
 is struck regardless, because no Flash record carries it. Queries and mutations
 that move no money out (invoice and address creation) are never struck.
 
-A `foreign-wallet-send` could in principle come from an app holding a stale
-wallet id after an account switch. The current Flash app has no account
-switcher, and logging out clears its cache, so this is theoretical today; the
-two-strike rule stays as margin.
+### Another account's wallet: locked on the first try
+
+`foreign-wallet-send` does not wait for a second strike and does not depend on
+Redis. It applies to everyone, API keys included. A wallet id that matches no
+wallet gets the same answer as another account's, and no strike.
+
+Known ways a genuine customer could trip it:
+
+- An unpaid eCash Card top-up saved on a phone keeps the wallet of the account
+  that started it, and signing out does not clear it. Resuming it after signing
+  in to a different account asks to pay from the first account's wallet.
+- An API client that puts the recipient's wallet in `walletId`.
+
+## The ownership check on every payment
+
+The middleware is the first line. Behind it, the IBEX calls that take money out
+of a wallet accept only a `SpendableWalletId`, which only `authorizeWalletSpend`
+(`src/app/wallets/authorize-wallet-spend.ts`) makes, after comparing the wallet's
+owner with the caller. A new kind of payment that skips it does not compile. It
+refuses and posts `transfer / rejected` with step `foreign-wallet-spend`, but does
+not lock: a wallet that got that far is a fault in our code, not the caller's.
 
 ### API-key callers
 
 A request authenticated with an API key (its session id starts with `apikey:`,
 see `isApiKeySessionId` in `src/domain/api-keys`) is a merchant's script, and a
-script can retry a pasted wallet id (a trailing space, an id from the
-merchant's other account) on its own. For `foreign-wallet-send`, `forged-id` and
-`invalid-withdrawal-amount` such a request is still counted, but behaves as
+script can retry a mistyped id (a trailing space, say) on its own. For `forged-id`
+and `invalid-withdrawal-amount` such a request is still counted, but behaves as
 `log-only` whatever `abuseAutoLock.mode` says: crossing the threshold posts
 `would-auto-lock` (with `configuredMode` and `cappedTo: log-only` in its meta),
 the account is never locked and its keys are never revoked. The callers pass
-`maxMode: "log-only"` to `recordAbuseStrike`. `invalid-send-amount` is not
-capped.
+`maxMode: "log-only"` to `recordAbuseStrike`. `invalid-send-amount`
+and `foreign-wallet-send` are not capped.
 
 Add a source by calling `recordAbuseStrike` where the request is refused. Never
 add something a real user can do by mistake (wrong PIN, over-limit amount,
@@ -56,7 +72,7 @@ strike.
 
 `rateLimits.abuseStrike` in the values yaml. `points` is the number of strikes
 tolerated inside `duration`; the default `{ points: 1, duration: 3600 }` locks
-on the second strike within an hour. Keep `blockDuration` equal to `duration`.
+on the second strike within an hour. `foreign-wallet-send` ignores it. Keep `blockDuration` equal to `duration`.
 
 ## The operator switch
 

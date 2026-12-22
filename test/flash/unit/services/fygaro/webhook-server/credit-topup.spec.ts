@@ -82,6 +82,7 @@ describe("creditFygaroTopup", () => {
       // not a user-initiated send. It opts out of the send guard BY NAME —
       // `authorize` is required on the arg type, so the opt-out is a visible
       // decision here rather than a field somebody forgot.
+      payer: { system: "system-credit" },
       authorize: SEND_GUARD_NOT_APPLICABLE,
     })
     expect(result).toEqual({ walletId: "r-usdt", status: "success" })

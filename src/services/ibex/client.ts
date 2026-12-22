@@ -251,7 +251,7 @@ const payInvoice = async (
 // onchain transactions are typically high-value
 // logging all Ibex responses until we have higher confidence & higher volume
 const sendOnchain = async (
-  body: SendToAddressCopyBodyParam,
+  body: SendToAddressCopyBodyParam & { accountId: SpendableWalletId },
 ): Promise<SendToAddressCopyResponse200 | IbexError> => {
   const bodyWithHooks = {
     ...body,

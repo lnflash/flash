@@ -5,6 +5,10 @@
 // marker helper and the real split recorder, with the marker collection and
 // the split stores held in memory.
 
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: async () => true,
+}))
+
 // Mirrors the real collection: one row per (hash, sender, origin), unique.
 const markers = new Set<string>()
 const markerKey = (args: {

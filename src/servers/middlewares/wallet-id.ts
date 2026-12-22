@@ -10,14 +10,15 @@ import { isApiKeySessionId } from "@domain/api-keys"
 import { mapError } from "@graphql/error-map"
 import { mutationFields, queryFields } from "@graphql/public"
 import { InvalidAccountError, InvalidWalletForAccountError } from "@domain/accounts"
-import { InvalidWalletId } from "@domain/errors"
+import { CouldNotFindWalletFromIdError, InvalidWalletId } from "@domain/errors"
 
 type InputArgs = Record<"input", Record<string, unknown>>
 
 // Wallet-level mutations that move money out of the wallet they name. The apps
 // only ever name the caller's own wallets with ids the server minted, so on
-// these a malformed walletId or another account's wallet is a hand-written
-// request and counts towards the abuse auto-lock (docs/abuse-auto-lock.md).
+// these a malformed walletId is a hand-written request and counts towards the
+// abuse auto-lock, and another account's wallet locks the caller on the first
+// try (docs/abuse-auto-lock.md).
 // A well-formed id that matches no wallet is refused without a strike.
 export const MoneyMovingWalletMutations: ReadonlySet<string> = new Set([
   "intraLedgerPaymentSend",
@@ -47,9 +48,13 @@ const strike = (
   recordAbuseStrike({
     accountId: context.domainAccount.id,
     reason,
-    // An API-key caller is a script that may retry a pasted id: count and
-    // report, never lock (docs/abuse-auto-lock.md).
-    maxMode: isApiKeySessionId(context.sessionId) ? "log-only" : undefined,
+    // An API-key caller is a script that may retry a mistyped id: count and
+    // report, never lock. Another account's wallet is no typing mistake, so
+    // that one locks whoever sent it (docs/abuse-auto-lock.md).
+    maxMode:
+      reason === AbuseStrikeReasons.forgedId && isApiKeySessionId(context.sessionId)
+        ? "log-only"
+        : undefined,
   })
 }
 
@@ -76,6 +81,11 @@ const validateWalletId = async (
     context.domainAccount.id,
     walletId as WalletId,
   )
+  if (hasPermissions instanceof CouldNotFindWalletFromIdError) {
+    // Same answer as for another account's wallet, so that a refusal does not
+    // say whether the id exists.
+    return mapError(new InvalidWalletForAccountError())
+  }
   if (hasPermissions instanceof Error) {
     return mapError(hasPermissions)
   }

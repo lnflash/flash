@@ -61,15 +61,7 @@ export const getAccountFromUserId = async (
   return accounts.findByUserId(kratosUserId)
 }
 
-export const hasPermissions = async (
-  accountId: AccountId,
-  walletId: WalletId,
-): Promise<boolean | ApplicationError> => {
-  const wallet = await WalletsRepository().findById(walletId)
-  if (wallet instanceof Error) return wallet
-
-  return accountId === wallet.accountId
-}
+export { hasPermissions } from "./has-permissions"
 
 // export const getBusinessMapMarkers = async () => {
 //   return accounts.listBusinessesForMap()

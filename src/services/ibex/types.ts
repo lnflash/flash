@@ -3,7 +3,7 @@ import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
 export type UsdWalletAmount = USDAmount | USDTAmount
 
 export type PayInvoiceArgs = {
-  accountId: IbexAccountId
+  accountId: SpendableWalletId
   invoice: Bolt11
   send?: UsdWalletAmount // must match currency of account
 }
@@ -103,7 +103,7 @@ export interface CryptoSendInfo {
 }
 
 export interface CryptoSendBodyParam {
-  accountId: string
+  accountId: SpendableWalletId
   cryptoSendInfosId: string
   amount: number
 }

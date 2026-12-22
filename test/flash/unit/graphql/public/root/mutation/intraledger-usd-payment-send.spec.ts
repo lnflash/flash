@@ -100,6 +100,7 @@ describe("IntraLedgerUsdPaymentSendMutation", () => {
       amount,
       senderWalletId: routedSenderWalletId,
       senderAccount: domainAccount,
+      payer: { accountId: domainAccount.id },
       idempotencyKey: "idem-1",
       // ENG-573: the guard travels down as the idempotency wrapper's hook.
       authorize: expect.any(Function),

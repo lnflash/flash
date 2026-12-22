@@ -6,6 +6,7 @@ import { withIbexRateLimitRetry } from "@app/cash-wallet-cutover/runtime-service
 import { decodeInvoice, PaymentSendStatus } from "@domain/bitcoin/lightning"
 import { CouldNotFindWalletFromAccountIdAndCurrencyError } from "@domain/errors"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { getBalanceForWallet } from "@app/wallets/get-balance-for-wallet"
 import { CardLoadCurrencyMismatchError } from "@services/grid/errors"
 import {
@@ -33,8 +34,12 @@ export type CashLegDeps = {
     amount: CashAmount
     memo: string
   }) => Promise<{ invoice?: { bolt11?: string; hash?: string } } | Error>
+  authorizeSpend: (args: {
+    walletId: WalletId
+    payer: WalletPayer
+  }) => Promise<SpendableWalletId | Error>
   payInvoice: (args: {
-    accountId: IbexAccountId
+    accountId: SpendableWalletId
     invoice: Bolt11
   }) => Promise<IbexPaymentStatusResponse | Error>
   invoiceFromHash: (
@@ -64,6 +69,7 @@ export const defaultCashLegDeps = (): CashLegDeps => {
   if (process.env.JEST_WORKER_ID !== undefined) throw new Error(REAL_DEPS_IN_TEST)
   return {
     addInvoice: (args) => Ibex.addInvoice(args),
+    authorizeSpend: (args) => authorizeWalletSpend(args),
     payInvoice: (args) => Ibex.payInvoice(args),
     invoiceFromHash: (paymentHash) => Ibex.invoiceFromHash(paymentHash),
     getBalance: (args) => getBalanceForWallet(args),
@@ -247,17 +253,23 @@ const isStatus429 = (error: Error): boolean => {
 
 const pay = async (
   load: CashLegLoad,
-  payerWalletId: string | undefined,
+  walletId: string | undefined,
+  payer: WalletPayer,
   bolt11: Bolt11,
   deps: CashLegDeps,
 ): Promise<PayOutcome> => {
   // No payer means no pay was sent: nothing moved.
-  if (payerWalletId === undefined) return { kind: "failed" }
+  if (walletId === undefined) return { kind: "failed" }
+  // Refused here, before IBEX is asked: nothing moved either.
+  const payerWalletId = await deps.authorizeSpend({
+    walletId: walletId as WalletId,
+    payer,
+  })
+  if (payerWalletId instanceof Error) return { kind: "failed" }
   let outcome: PayOutcome
   try {
     const answer = await withIbexRateLimitRetry({
-      operation: () =>
-        deps.payInvoice({ accountId: payerWalletId as IbexAccountId, invoice: bolt11 }),
+      operation: () => deps.payInvoice({ accountId: payerWalletId, invoice: bolt11 }),
       maxAttempts: PAY_ATTEMPTS,
       retryDelayMs: PAY_RETRY_MS,
       sleepFn: deps.sleep,
@@ -295,14 +307,15 @@ const pay = async (
 }
 
 export const payDebit = (
-  { load, bolt11 }: { load: CashLegLoad; bolt11: Bolt11 },
+  { load, bolt11 }: { load: CashLegLoad & { accountId: string }; bolt11: Bolt11 },
   deps: CashLegDeps,
-) => pay(load, load.userWalletId, bolt11, deps)
+) =>
+  pay(load, load.userWalletId, { accountId: load.accountId as AccountId }, bolt11, deps)
 
 export const payRefund = (
   { load, bolt11 }: { load: CashLegLoad; bolt11: Bolt11 },
   deps: CashLegDeps,
-) => pay(load, load.flashWalletId, bolt11, deps)
+) => pay(load, load.flashWalletId, { system: "card-load" }, bolt11, deps)
 
 // IBEX purges invoices after expiry, paid or not, so only a settled record proves anything.
 // There is no "unpaid" answer.

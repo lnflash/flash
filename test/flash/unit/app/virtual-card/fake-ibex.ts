@@ -200,6 +200,7 @@ export const createFakeIbex = (): FakeIbex => {
 
   return {
     addInvoice,
+    authorizeSpend: async ({ walletId }) => walletId as SpendableWalletId,
     payInvoice,
     invoiceFromHash,
     getBalance,

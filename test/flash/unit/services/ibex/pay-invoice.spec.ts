@@ -86,7 +86,7 @@ describe("Ibex.payInvoice error classification", () => {
 
   const payArgs = {
     invoice: "lnbc1" as Bolt11,
-    accountId: "wallet-1" as IbexAccountId,
+    accountId: "wallet-1" as SpendableWalletId,
   }
 
   it("returns InsufficientIbexBalance for a 400 with an insufficient-balance body", async () => {

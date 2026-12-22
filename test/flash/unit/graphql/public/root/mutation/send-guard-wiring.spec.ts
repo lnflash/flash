@@ -298,6 +298,7 @@ describe("ENG-573: the guard hook is required, not optional", () => {
       recipientWalletId: routedWalletId,
       amount: 100,
       memo: null,
+      payer: { system: "system-credit" },
       authorize: SEND_GUARD_NOT_APPLICABLE,
     }
 

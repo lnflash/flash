@@ -180,23 +180,69 @@ describe("recordAbuseStrike", () => {
     })
   })
 
-  describe("the new sources lock the same way", () => {
-    it.each([
-      AbuseStrikeReasons.foreignWalletSend,
-      AbuseStrikeReasons.invalidWithdrawalAmount,
-      AbuseStrikeReasons.forgedId,
-    ])("%s names itself in the lock comment", async (reason) => {
-      expect(await recordAbuseStrike({ accountId, reason })).toBe("locked")
-      expect(mockUpdateAccountStatus).toHaveBeenCalledWith(
-        expect.objectContaining({
-          comment: `${AUTO_LOCK_COMMENT_PREFIX} repeated ${reason}; review before unlocking`,
-        }),
-      )
+  describe("another account's wallet locks on the first try", () => {
+    const foreign = () =>
+      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.foreignWalletSend })
+
+    it("locks without counting, so a Redis fault does not matter", async () => {
+      mockConsume.mockResolvedValue(new UnknownRateLimitServiceError("down"))
+
+      expect(await foreign()).toBe("locked")
+      expect(mockConsume).not.toHaveBeenCalled()
+      expect(mockRevokeAll).toHaveBeenCalledWith(accountId)
+      expect(mockUpdateAccountStatus).toHaveBeenCalledWith({
+        id: accountId,
+        status: "locked",
+        comment: `${AUTO_LOCK_COMMENT_PREFIX} foreign-wallet-send; review before unlocking`,
+      })
+    })
+
+    it("writes one lock for a burst of strikes in one request", async () => {
+      const outcomes = await Promise.all([foreign(), foreign(), foreign()])
+
+      expect(outcomes.sort()).toEqual(["already-inactive", "already-inactive", "locked"])
+      expect(mockUpdateAccountStatus).toHaveBeenCalledTimes(1)
+      expect(mockNotifyOpsEvent).toHaveBeenCalledTimes(1)
+    })
+
+    it("can lock again after an unlock, and after a lock that failed", async () => {
+      mockUpdateAccountStatus.mockResolvedValueOnce(new UnknownRepositoryError("down"))
+
+      expect(await foreign()).toBe("failed")
+      expect(await foreign()).toBe("locked")
+      expect(await foreign()).toBe("locked")
+    })
+
+    it.each(["new", "pending"])("locks an account that is %s too", async (status) => {
+      mockFindById.mockResolvedValue({ id: accountId, status })
+
+      expect(await foreign()).toBe("locked")
+    })
+
+    it("still only reports in log-only", async () => {
+      mockMode.mockReturnValue("log-only")
+
+      expect(await foreign()).toBe("would-lock")
+      expect(mockUpdateAccountStatus).not.toHaveBeenCalled()
     })
   })
 
+  describe("the new sources lock the same way", () => {
+    it.each([AbuseStrikeReasons.invalidWithdrawalAmount, AbuseStrikeReasons.forgedId])(
+      "%s names itself in the lock comment",
+      async (reason) => {
+        expect(await recordAbuseStrike({ accountId, reason })).toBe("locked")
+        expect(mockUpdateAccountStatus).toHaveBeenCalledWith(
+          expect.objectContaining({
+            comment: `${AUTO_LOCK_COMMENT_PREFIX} repeated ${reason}; review before unlocking`,
+          }),
+        )
+      },
+    )
+  })
+
   describe('maxMode: "log-only" (an API-key caller)', () => {
-    const capped = (reason: AbuseStrikeReason = AbuseStrikeReasons.foreignWalletSend) =>
+    const capped = (reason: AbuseStrikeReason = AbuseStrikeReasons.forgedId) =>
       recordAbuseStrike({ accountId, reason, maxMode: "log-only" })
 
     it("in enforce, counts and reports but never locks or revokes keys", async () => {
@@ -210,7 +256,7 @@ describe("recordAbuseStrike", () => {
       expect(mockNotifyOpsEvent).toHaveBeenCalledWith(
         expect.objectContaining({
           phase: "would-auto-lock",
-          step: "foreign-wallet-send",
+          step: "forged-id",
           meta: { mode: "log-only", configuredMode: "enforce", cappedTo: "log-only" },
         }),
       )

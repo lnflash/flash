@@ -65,6 +65,7 @@ const reimburse = async (reimbursements: Array<reimbursement>) => {
       memo: reimbursement.memo,
       // An operator reimbursement out of the bank-owner wallet is not a
       // user-initiated send: see SEND_GUARD_NOT_APPLICABLE.
+      payer: { system: "system-credit" },
       authorize: SEND_GUARD_NOT_APPLICABLE,
     })
     console.log({ ...reimbursement, reimbursementStatus: reimburseResult })

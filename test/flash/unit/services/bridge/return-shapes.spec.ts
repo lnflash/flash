@@ -1,3 +1,7 @@
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: async () => true,
+}))
+
 /**
  * Bridge service return shapes must match the public BridgeWithdrawal GraphQL type.
  *

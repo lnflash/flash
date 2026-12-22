@@ -30,6 +30,7 @@ import {
   toBridgeExternalAccountId,
   toBridgeVirtualAccountId,
 } from "@domain/primitives/bridge"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { getBalanceForWallet } from "@app/wallets/get-balance-for-wallet"
 import { sendBridgeWithdrawalNotificationBestEffort } from "@app/bridge/send-withdrawal-notification"
 import { ErrorLevel, USDTAmount, WalletCurrency } from "@domain/shared"
@@ -1436,6 +1437,12 @@ const initiateWithdrawal = async (
     const sendAmount = USDTAmount.fromNumber(amount)
     if (sendAmount instanceof Error) return sendAmount
 
+    const payerWalletId = await authorizeWalletSpend({
+      walletId: usdtWallet.id,
+      payer: { accountId },
+    })
+    if (payerWalletId instanceof Error) return payerWalletId
+
     const idempotencyKey = deriveWithdrawalIdempotencyKey(pendingWithdrawal.id)
 
     const transfer = await BridgeApiClient.createTransfer(
@@ -1540,7 +1547,7 @@ const initiateWithdrawal = async (
     }
 
     const sendResult = await IbexClient.sendCrypto({
-      accountId: usdtWallet.id as IbexAccountId,
+      accountId: payerWalletId,
       cryptoSendInfosId: cryptoSendInfo.id,
       amount: sendAmount.toIbex(),
     })

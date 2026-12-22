@@ -41,7 +41,10 @@ const setup = (): FakeIbex => {
   return ibex
 }
 
-const usdtLoad = (over: Partial<CashLegLoad> = {}): CashLegLoad => ({
+const usdtLoad = (
+  over: Partial<CashLegLoad> = {},
+): CashLegLoad & { accountId: string } => ({
+  accountId: "acc-user",
   loadId: "load-0001",
   amountCents: 300,
   currency: "USDT",

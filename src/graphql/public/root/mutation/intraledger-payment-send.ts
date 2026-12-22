@@ -97,6 +97,7 @@ const IntraLedgerPaymentSendMutation = GT.Field<null, GraphQLPublicContextAuth>(
       amount,
       senderWalletId,
       senderAccount: domainAccount,
+      payer: { accountId: domainAccount.id },
       idempotencyKey,
       authorize: () =>
         authorizeSend({

@@ -11,7 +11,9 @@ jest.mock("@app/accounts/record-abuse-strike", () => ({
   recordAbuseStrike: jest.fn(),
 }))
 
-import { mutationFields } from "@graphql/public/mutations"
+import { getNamedType, isInputObjectType } from "graphql"
+
+import { mutationFields, MutationType } from "@graphql/public/mutations"
 import { disconnectAll } from "@services/redis"
 import { MoneyMovingWalletMutations } from "@servers/middlewares/wallet-id"
 
@@ -40,5 +42,42 @@ describe("MoneyMovingWalletMutations", () => {
 
     const missing = required.filter((key) => !MoneyMovingWalletMutations.has(key))
     expect(missing).toEqual([])
+  })
+
+  // A new mutation that takes a wallet has to be put in one list or the other.
+  it("every signed-in mutation that names a wallet is checked and classified", () => {
+    const movesNoMoneyOut = [
+      "lnInvoiceFeeProbe",
+      "lnUsdInvoiceFeeProbe",
+      "lnNoAmountInvoiceFeeProbe",
+      "lnNoAmountUsdInvoiceFeeProbe",
+      "lnInvoiceCreate",
+      "lnUsdInvoiceCreate",
+      "lnNoAmountInvoiceCreate",
+      "onChainAddressCreate",
+      "onChainAddressCurrent",
+      "walletSplitsSet",
+      "walletSplitDelete",
+    ]
+    // Changes which of the caller's wallets receives; the app layer looks the
+    // id up among the caller's own.
+    const checkedInTheApp = ["accountUpdateDefaultWalletId"]
+
+    const fields = MutationType.getFields()
+    const naming = Object.keys(mutationFields.authed.atAccountLevel)
+      .concat(walletLevelKeys)
+      .filter((key) =>
+        fields[key].args.some((arg) => {
+          const type = getNamedType(arg.type)
+          const names = isInputObjectType(type)
+            ? Object.keys(type.getFields())
+            : [arg.name]
+          return names.includes("walletId")
+        }),
+      )
+
+    expect(naming.sort()).toEqual(
+      [...MoneyMovingWalletMutations, ...movesNoMoneyOut, ...checkedInTheApp].sort(),
+    )
   })
 })

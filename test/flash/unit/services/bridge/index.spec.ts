@@ -1,5 +1,11 @@
 import crypto from "crypto"
 
+// Who owns the paying wallet, as authorizeWalletSpend asks it: the caller.
+const mockHasPermissions = jest.fn<Promise<boolean>, unknown[]>(async () => true)
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: (...args: unknown[]) => mockHasPermissions(...args),
+}))
+
 jest.mock("@services/tracing", () => ({
   wrapAsyncFunctionsToRunInSpan: ({
     fns,
@@ -1362,6 +1368,17 @@ describe("initiateWithdrawal — takes withdrawalId (step 2A)", () => {
     expect(BridgeClient.createTransfer).not.toHaveBeenCalled()
     expect(IbexClient.sendCrypto).not.toHaveBeenCalled()
     expect(IbexClient.sendOnchain).not.toHaveBeenCalled()
+  })
+
+  it("pays nothing from a wallet the caller does not own", async () => {
+    mockHasPermissions.mockResolvedValueOnce(false)
+
+    const result = await BridgeService.initiateWithdrawal(ACCOUNT_ID, WITHDRAWAL_ID)
+
+    expect(mockHasPermissions).toHaveBeenCalledWith(ACCOUNT_ID, USDT_WALLET_ID)
+    expect(result).toBeInstanceOf(Error)
+    expect(BridgeClient.createTransfer).not.toHaveBeenCalled()
+    expect(IbexClient.sendCrypto).not.toHaveBeenCalled()
   })
 
   it("does not send USDT when Bridge omits source deposit instructions", async () => {

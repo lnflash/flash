@@ -12,6 +12,9 @@ interface IbexAccount {
 }
 
 type IbexAccountId = WalletId
+// A wallet whose spending was authorized. Made only by `authorizeWalletSpend`
+// (@app/wallets/authorize-wallet-spend); never cast to it anywhere else.
+type SpendableWalletId = WalletId & { readonly spendable: unique symbol }
 
 // type IbexInvoiceArgs = {
 //   accountId: IbexAccountId,
@@ -23,7 +26,7 @@ type AccountArgs = { name: string; currency: WalletCurrency }
 type IbexTransactionId = string & { readonly brand: unique symbol }
 
 type PayLnurlArgs = {
-  accountId: IbexAccountId
+  accountId: SpendableWalletId
   amountMsat: MilliSatoshis
   params: string // what is this?
 }

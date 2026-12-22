@@ -18,6 +18,7 @@ import Ibex from "@services/ibex/client"
 import { IbexError } from "@services/ibex/errors"
 import { withPaymentIdempotency } from "@app/payments/idempotency"
 import { trackLnSend } from "@app/payments/ln-send-status"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { payMarkedBolt11 } from "@app/payments/mark-outgoing-invoice"
 import { authorizeSend } from "@app/payments/authorize-send"
 import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
@@ -144,6 +145,12 @@ const LnNoAmountUsdInvoicePaymentSendMutation = GT.Field<
         })
         if (usCents instanceof Error) return usCents
 
+        const payerWalletId = await authorizeWalletSpend({
+          walletId: routedWalletId,
+          payer: { accountId: domainAccount.id },
+        })
+        if (payerWalletId instanceof Error) return payerWalletId
+
         // ENG-653: the payee may be another Flash wallet, whose splits must
         // not fire on a Flash-to-Flash payment. Fails closed. The marker is
         // withdrawn when IBEX rejects the payment outright.
@@ -157,7 +164,7 @@ const LnNoAmountUsdInvoicePaymentSendMutation = GT.Field<
               pay: () =>
                 Ibex.payInvoice({
                   invoice: paymentRequest as Bolt11,
-                  accountId: routedWalletId,
+                  accountId: payerWalletId,
                   send: usCents,
                 }),
             })

@@ -1,3 +1,9 @@
+// Who owns the paying wallet, as authorizeWalletSpend asks it: the caller.
+const mockHasPermissions = jest.fn<Promise<boolean>, unknown[]>(async () => true)
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: (...args: unknown[]) => mockHasPermissions(...args),
+}))
+
 const mockAuthorizeSend = jest.fn()
 jest.mock("@app/payments/authorize-send", () => ({
   // ENG-573 send guard. Default-allow so the existing cases exercise the
@@ -282,6 +288,16 @@ describe("LnurlPaymentSendMutation", () => {
     const result = await resolveMutation()
 
     expect(result).toEqual({ errors: [], status: "pending" })
+  })
+
+  it("pays nothing from a wallet the caller does not own", async () => {
+    mockHasPermissions.mockResolvedValueOnce(false)
+
+    const result = await resolveMutation()
+
+    expect(mockHasPermissions).toHaveBeenCalledWith(domainAccount.id, routedWalletId)
+    expect(result?.status).toBe("failed")
+    expect(mockPayToLnurl).not.toHaveBeenCalled()
   })
 
   it("maps IBEX pay failures into payload errors", async () => {

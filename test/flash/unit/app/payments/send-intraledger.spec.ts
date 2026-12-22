@@ -144,6 +144,7 @@ jest.mock("@app/payments/helpers", () => ({
 }))
 
 import { intraledgerPaymentSendWalletIdForUsdWallet } from "@app/payments/send-intraledger"
+import { InvalidWalletForAccountError } from "@domain/accounts/errors"
 import {
   IdempotencyKeyReuseError,
   IntraledgerLimitsExceededError,
@@ -247,6 +248,7 @@ describe("intraledgerPaymentSendWalletIdForUsdWallet", () => {
       recipientWalletId: recipientUsdWalletId,
       amount: 19446,
       memo: "USD intraledger",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
 
@@ -285,6 +287,7 @@ describe("intraledgerPaymentSendWalletIdForUsdWallet", () => {
       recipientWalletId: recipientUsdtWalletId,
       amount: 19446,
       memo: "USDT intraledger",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
 
@@ -323,6 +326,7 @@ describe("intraledgerPaymentSendWalletIdForUsdWallet", () => {
       recipientWalletId: recipientUsdtWalletId,
       amount: 100,
       memo: "mixed currency",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
 
@@ -352,6 +356,7 @@ describe("intraledgerPaymentSendWalletIdForUsdWallet", () => {
       recipientWalletId: recipientUsdWalletId,
       amount: 100,
       memo: "mixed currency",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
 
@@ -387,8 +392,20 @@ describe("intraledger IBEX status reading", () => {
     recipientWalletId: recipientUsdWalletId,
     amount: 100,
     memo: "status reading",
+    payer: { system: "system-credit" as const },
     authorize: allowSend,
   }
+
+  it("pays nothing when the payer does not own the sender wallet", async () => {
+    const result = await intraledgerPaymentSendWalletIdForUsdWallet({
+      ...sendArgs,
+      payer: { accountId: "someone-else" as AccountId },
+    })
+
+    expect(result).toBeInstanceOf(InvalidWalletForAccountError)
+    expect(mockAddInvoice).not.toHaveBeenCalled()
+    expect(mockPayInvoice).not.toHaveBeenCalled()
+  })
 
   it("settles on a payment-level SUCCEEDED even when the top-level status is 0", async () => {
     // The exact shape that used to return UnexpectedIbexResponse("Invoice
@@ -523,6 +540,7 @@ describe("intraledger send ops events", () => {
     recipientWalletId: recipientUsdWalletId,
     amount: 100,
     memo: "ops event test",
+    payer: { system: "system-credit" as const },
     authorize: allowSend,
   }
 
@@ -635,6 +653,7 @@ describe("intraledger idempotency (ENG-530)", () => {
     recipientWalletId: recipientUsdWalletId,
     amount: 14000,
     memo: "idempotency test",
+    payer: { system: "system-credit" as const },
     authorize: allowSend,
   }
 
@@ -744,6 +763,7 @@ describe("intraledger idempotency (ENG-530)", () => {
       amount: 100,
       memo: null,
       idempotencyKey: "shared",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
     await intraledgerPaymentSendWalletIdForUsdWallet({
@@ -752,6 +772,7 @@ describe("intraledger idempotency (ENG-530)", () => {
       amount: 100,
       memo: null,
       idempotencyKey: "shared",
+      payer: { system: "system-credit" as const },
       authorize: allowSend,
     })
 
@@ -773,11 +794,13 @@ describe("intraledger idempotency (ENG-530)", () => {
     const first = await intraledgerPaymentSendWalletIdForUsdWallet({
       ...sendArgs,
       idempotencyKey: "guard-replay",
+      payer: { system: "system-credit" as const },
       authorize,
     })
     const second = await intraledgerPaymentSendWalletIdForUsdWallet({
       ...sendArgs,
       idempotencyKey: "guard-replay",
+      payer: { system: "system-credit" as const },
       authorize,
     })
 
@@ -797,6 +820,7 @@ describe("intraledger idempotency (ENG-530)", () => {
     const blocked = await intraledgerPaymentSendWalletIdForUsdWallet({
       ...sendArgs,
       idempotencyKey: "guard-reject",
+      payer: { system: "system-credit" as const },
       authorize,
     })
 
@@ -809,6 +833,7 @@ describe("intraledger idempotency (ENG-530)", () => {
     const retried = await intraledgerPaymentSendWalletIdForUsdWallet({
       ...sendArgs,
       idempotencyKey: "guard-reject",
+      payer: { system: "system-credit" as const },
       authorize,
     })
 
@@ -847,6 +872,7 @@ describe("internal-transfer marker (ENG-653)", () => {
     recipientWalletId: recipientUsdWalletId,
     amount: 250,
     memo: "marker test",
+    payer: { system: "system-credit" as const },
     authorize: allowSend,
   }
 
@@ -1029,6 +1055,7 @@ describe("intraledger beforePay hook (ENG-653)", () => {
     recipientWalletId: recipientUsdWalletId,
     amount: 100,
     memo: "before pay",
+    payer: { system: "system-credit" as const },
     authorize: allowSend,
   }
 
