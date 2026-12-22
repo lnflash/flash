@@ -1,6 +1,6 @@
 import { getAbuseAutoLockMode, getAbuseStrikeLimits } from "@config"
 
-import { AccountStatus } from "@domain/accounts/primitives"
+import { AccountStatus, isAccessEnded } from "@domain/accounts/primitives"
 import { RateLimitPrefix } from "@domain/rate-limit"
 import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import { ErrorLevel } from "@domain/shared"
@@ -155,7 +155,7 @@ export const recordAbuseStrike = async ({
     // burst of strikes must not stack one status entry per request.
     const account = await AccountsRepository().findById(accountId)
     if (account instanceof Error) return fault(account, accountId, "find")
-    if (account.status !== AccountStatus.Active) return "already-inactive"
+    if (isAccessEnded(account)) return "already-inactive"
 
     const locked = await updateAccountStatus({
       id: accountId,

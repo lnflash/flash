@@ -213,6 +213,12 @@ describe("recordAbuseStrike", () => {
       expect(await foreign()).toBe("locked")
     })
 
+    it.each(["new", "pending"])("locks an account that is %s too", async (status) => {
+      mockFindById.mockResolvedValue({ id: accountId, status })
+
+      expect(await foreign()).toBe("locked")
+    })
+
     it("still only reports in log-only", async () => {
       mockMode.mockReturnValue("log-only")
 

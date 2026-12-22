@@ -26,6 +26,11 @@ describe("wallet spend boundary", () => {
     ])
   })
 
+  // Covers every SDK payment call, `payToLnurl` included.
+  it("only the IBEX client holds the SDK", () => {
+    expect(filesMatching(/new IbexClient\(/)).toEqual(["services/ibex/client.ts"])
+  })
+
   it("only the IBEX client reaches the provider's payment calls", () => {
     expect(filesMatching(/\.(payInvoiceV2|sendToAddressV2)\(|\/crypto\/send`/)).toEqual([
       "services/ibex/client.ts",

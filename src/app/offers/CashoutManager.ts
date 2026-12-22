@@ -1,4 +1,6 @@
 import { resolveCashoutWalletSelection } from "@app/cash-wallet-cutover/cashout-routing"
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { Cashout } from "@config"
 import { decodeInvoice } from "@domain/bitcoin/lightning"
 import { CacheServiceError } from "@domain/cache"
@@ -185,8 +187,12 @@ const CashoutManager = {
     )
     if (settlementWallet instanceof RepositoryError)
       return new ValidationError(settlementWallet)
-    if (providedWallet.accountId !== settlementWallet.accountId)
+    if (providedWallet.accountId !== settlementWallet.accountId) {
+      // Another account's offer pays out of that account's wallet: the same
+      // attempt as naming the wallet, which the middleware cannot see here.
+      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.foreignWalletSend })
       return new ValidationError("Offer is not good for provided wallet.")
+    }
 
     const displayAmount = toDisplayAmount(offer.details.payment.amount)
 
@@ -241,6 +247,13 @@ const CashoutManager = {
     })
     if (heldNow) return heldNow
 
+    // Before the offer is consumed, so a failed read leaves it usable.
+    const payerWalletId = await authorizeWalletSpend({
+      walletId: offer.details.payment.userAcct,
+      payer: { accountId },
+    })
+    if (payerWalletId instanceof Error) return payerWalletId
+
     // Single-use gate (ENG-695): exactly one execution per offer gets past it.
     // It sits after validation, so an offer that fails a transient check (an
     // ERPNext bank-account lookup, say) is not burned and can be retried. It
@@ -263,7 +276,7 @@ const CashoutManager = {
       return consumed
     }
 
-    const executedOffer = await validOffer.execute({ accountId, riskSignals })
+    const executedOffer = await validOffer.execute({ payerWalletId, riskSignals })
     if (executedOffer instanceof Error) return executedOffer
     else {
       EmailService.sendCashoutInitiatedEmail(executedOffer)

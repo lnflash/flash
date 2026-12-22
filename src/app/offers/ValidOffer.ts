@@ -13,8 +13,6 @@ import { FailedIbexPayment, IbexError } from "@services/ibex/errors"
 import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
 import { Cashout } from "@config"
 
-import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
-
 import { CashoutRiskSignals, formatRiskRemarks } from "./risk-signals/signals"
 import { CashoutDetails, ValidationInputs } from "./types"
 import { CashoutValidator } from "./Validator"
@@ -62,25 +60,15 @@ class ValidOffer extends Offer {
 
   // `riskSignals` are flag only (ENG-889): they ride on the ERPNext draft and
   // the internal notice, and never change whether the cash-out goes ahead.
-  //
-  // `accountId` is the signed-in caller, not `this.account`: that one was read
-  // from the wallet, so it would always own it.
+  // `payerWalletId` is the offer's paying wallet, authorized for the signed-in
+  // caller. `this.account` proves nothing: it was read from the wallet.
   async execute({
-    accountId,
+    payerWalletId,
     riskSignals,
   }: {
-    accountId: AccountId
+    payerWalletId: SpendableWalletId
     riskSignals?: CashoutRiskSignals
   }): Promise<InitiatedCashout | Error> {
-    const payerWalletId = await authorizeWalletSpend({
-      walletId: this.details.payment.userAcct,
-      payer: { accountId },
-    })
-    if (payerWalletId instanceof Error) {
-      this.notifyStepFailed("authorizeWalletSpend", payerWalletId)
-      return payerWalletId
-    }
-
     const cashoutId = await ErpNext.draftCashout(this, {
       remarks: riskSignals ? formatRiskRemarks(riskSignals) : undefined,
     })

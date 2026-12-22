@@ -1,3 +1,9 @@
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { foreignWalletSend: "foreign-wallet-send" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
+
 const mockStorageGet = jest.fn()
 const mockStorageAdd = jest.fn()
 const mockStorageConsume = jest.fn()
@@ -219,6 +225,49 @@ describe("CashoutManager authorization", () => {
     beforeEach(() => {
       mockExecute.mockResolvedValue({ erpSubmitted: true, cashoutId: "c-1" })
       mockValidOfferFrom.mockResolvedValue({ details: {}, execute: mockExecute })
+    })
+
+    it("strikes a caller who presents another account's offer", async () => {
+      const settlementWalletId = "33333333-3333-4333-8333-333333333333" as WalletId
+      mockStorageGet.mockResolvedValue({
+        details: { payment: { userAcct: settlementWalletId, amount } },
+      })
+      mockFindWalletById.mockImplementation(async (id: WalletId) => ({
+        id,
+        accountId: id === walletId ? callerAccountId : otherAccountId,
+      }))
+
+      const result = await CashoutManager.executeCashout(
+        offerId,
+        walletId,
+        callerAccountId,
+      )
+
+      expect(result).toBeInstanceOf(ValidationError)
+      expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+        accountId: callerAccountId,
+        reason: "foreign-wallet-send",
+      })
+      expect(mockStorageConsume).not.toHaveBeenCalled()
+      expect(mockExecute).not.toHaveBeenCalled()
+    })
+
+    it("keeps the offer when the ownership read fails", async () => {
+      // The caller's wallet, the settlement wallet, then the last check.
+      const own = { id: walletId, accountId: callerAccountId }
+      mockFindWalletById
+        .mockResolvedValueOnce(own)
+        .mockResolvedValueOnce(own)
+        .mockResolvedValueOnce(new UnknownRepositoryError("down"))
+
+      const result = await CashoutManager.executeCashout(
+        offerId,
+        walletId,
+        callerAccountId,
+      )
+
+      expect(result).toBeInstanceOf(UnknownRepositoryError)
+      expect(mockStorageConsume).not.toHaveBeenCalled()
     })
 
     it("consumes the offer, then executes it", async () => {

@@ -52,11 +52,11 @@ import ValidOffer, { InitiatedCashout } from "@app/offers/ValidOffer"
 import { CashoutDraftError, CashoutSubmitError } from "@services/frappe/errors"
 import { FailedIbexPayment, IbexError } from "@services/ibex/errors"
 import { USDAmount } from "@domain/shared"
-import { InvalidWalletForAccountError } from "@domain/accounts/errors"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 
 const walletId = "11111111-1111-4111-8111-111111111111" as WalletId
 const accountId = "64df1a2b3c4d5e6f78901234" as AccountId
+const payerWalletId = walletId as SpendableWalletId
 const cashoutId = "ACC-CSH-2026-00001"
 
 const makeDetails = () => {
@@ -98,20 +98,10 @@ describe("ops events — ValidOffer.execute step failures", () => {
     mockSubmitCashout.mockResolvedValue(true)
   })
 
-  it("drafts and pays nothing for a caller who does not own the wallet", async () => {
-    const offer = await makeOffer()
-
-    const result = await offer.execute({ accountId: "someone-else" as AccountId })
-
-    expect(result).toBeInstanceOf(InvalidWalletForAccountError)
-    expect(mockDraftCashout).not.toHaveBeenCalled()
-    expect(mockPayInvoice).not.toHaveBeenCalled()
-  })
-
   it("does not notify when every step succeeds", async () => {
     const offer = await makeOffer()
 
-    const result = await offer.execute({ accountId })
+    const result = await offer.execute({ payerWalletId })
 
     expect(result).toBeInstanceOf(InitiatedCashout)
     expect((result as InitiatedCashout).erpSubmitted).toBe(true)
@@ -123,7 +113,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
     mockDraftCashout.mockResolvedValue(draftError)
     const offer = await makeOffer()
 
-    const result = await offer.execute({ accountId })
+    const result = await offer.execute({ payerWalletId })
 
     expect(result).toBe(draftError)
     expect(notifyOpsEvent).toHaveBeenCalledTimes(1)
@@ -144,7 +134,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
     mockPayInvoice.mockResolvedValue(ibexError)
     const offer = await makeOffer()
 
-    const result = await offer.execute({ accountId })
+    const result = await offer.execute({ payerWalletId })
 
     expect(result).toBe(ibexError)
     expect(notifyOpsEvent).toHaveBeenCalledTimes(1)
@@ -177,7 +167,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
         mockPayInvoice.mockResolvedValue(resp)
         const offer = await makeOffer()
 
-        const result = await offer.execute({ accountId })
+        const result = await offer.execute({ payerWalletId })
 
         expect(result).toBeInstanceOf(FailedIbexPayment)
         expect(mockSubmitCashout).not.toHaveBeenCalled()
@@ -188,7 +178,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
       mockPayInvoice.mockResolvedValue(failedResponses[0])
       const offer = await makeOffer()
 
-      await offer.execute({ accountId })
+      await offer.execute({ payerWalletId })
 
       expect(notifyOpsEvent).toHaveBeenCalledTimes(1)
       expect(notifyOpsEvent).toHaveBeenCalledWith(
@@ -213,7 +203,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
       mockPayInvoice.mockResolvedValue({ transaction: { payment: { statusId: 1 } } })
       const offer = await makeOffer()
 
-      const result = await offer.execute({ accountId })
+      const result = await offer.execute({ payerWalletId })
 
       expect(result).toBeInstanceOf(InitiatedCashout)
       expect(mockSubmitCashout).toHaveBeenCalledTimes(1)
@@ -223,7 +213,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
       mockPayInvoice.mockResolvedValue({ transaction: { payment: {} } })
       const offer = await makeOffer()
 
-      const result = await offer.execute({ accountId })
+      const result = await offer.execute({ payerWalletId })
 
       expect(result).toBeInstanceOf(InitiatedCashout)
       expect(mockSubmitCashout).toHaveBeenCalledTimes(1)
@@ -235,7 +225,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
     mockSubmitCashout.mockResolvedValue(submitError)
     const offer = await makeOffer()
 
-    const result = await offer.execute({ accountId })
+    const result = await offer.execute({ payerWalletId })
 
     // submit failure is not surfaced as an error — manual intervention path —
     // but the partial-failure fact is flagged for the caller
@@ -258,7 +248,7 @@ describe("ops events — ValidOffer.execute step failures", () => {
       .mockResolvedValueOnce(true)
     const offer = await makeOffer()
 
-    const result = await offer.execute({ accountId })
+    const result = await offer.execute({ payerWalletId })
 
     expect(result).toBeInstanceOf(InitiatedCashout)
     expect((result as InitiatedCashout).erpSubmitted).toBe(true)

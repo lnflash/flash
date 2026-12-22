@@ -10,6 +10,11 @@ const mockListRecentBridgeDepositRows = jest.fn()
 const mockGetCustomer = jest.fn()
 const mockSendCashoutInitiatedEmail = jest.fn()
 
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { foreignWalletSend: "foreign-wallet-send" },
+  recordAbuseStrike: jest.fn(),
+}))
+
 jest.mock("@services/alerts/ops-events", () => ({
   notifyOpsEvent: jest.fn(),
   toDisplayAmount: jest.requireActual("@services/alerts/ops-events").toDisplayAmount,
