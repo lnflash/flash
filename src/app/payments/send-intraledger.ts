@@ -1,4 +1,5 @@
 import { validateIsBtcWallet, validateIsUsdWallet } from "@app/wallets"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { usdWalletAmountFromInput } from "@app/wallets/usd-wallet-amount"
 
 import { AccountValidator } from "@domain/accounts"
@@ -67,6 +68,7 @@ const intraledgerPaymentSendWalletId = async ({
   amount: uncheckedAmount,
   memo,
   senderWalletId: uncheckedSenderWalletId,
+  payer,
   beforePay,
 }: IntraLedgerPaymentSendWalletIdArgs): Promise<PaymentSendStatus | ApplicationError> => {
   const validatedPaymentInputs = await validateIntraledgerPaymentInputs({
@@ -78,6 +80,9 @@ const intraledgerPaymentSendWalletId = async ({
   const { senderWallet, recipientWallet } = validatedPaymentInputs
 
   const { id: recipientWalletId } = recipientWallet
+
+  const payerWalletId = await authorizeWalletSpend({ walletId: senderWallet.id, payer })
+  if (payerWalletId instanceof Error) return payerWalletId
 
   if (senderWallet.currency !== recipientWallet.currency) {
     return new MismatchedCurrencyForWalletError()
@@ -115,7 +120,7 @@ const intraledgerPaymentSendWalletId = async ({
   // write is a pre-payment error. From here on IBEX may debit the sender.
   beforePay?.()
   const payResp = await Ibex.payInvoice({
-    accountId: uncheckedSenderWalletId,
+    accountId: payerWalletId,
     invoice: invoiceResp.invoice.bolt11 as Bolt11,
   })
   if (payResp instanceof Error) return payResp

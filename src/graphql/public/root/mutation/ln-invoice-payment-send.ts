@@ -16,6 +16,7 @@ import { paymentSendStatusOrPending } from "@services/ibex/payment-status"
 import { withPaymentIdempotency } from "@app/payments/idempotency"
 import { payMarkedBolt11 } from "@app/payments/mark-outgoing-invoice"
 import { trackLnSend } from "@app/payments/ln-send-status"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import {
   authorizeSend,
   gateSend,
@@ -151,6 +152,12 @@ const LnInvoicePaymentSendMutation = GT.Field<
         })
       },
       execute: async (): Promise<PaymentSendStatus | ApplicationError> => {
+        const payerWalletId = await authorizeWalletSpend({
+          walletId,
+          payer: { accountId: domainAccount.id },
+        })
+        if (payerWalletId instanceof Error) return payerWalletId
+
         // ENG-653: the payee may be another Flash wallet, whose splits must
         // not fire on a Flash-to-Flash payment. Fails closed. The marker is
         // withdrawn when IBEX rejects the payment outright.
@@ -166,7 +173,7 @@ const LnInvoicePaymentSendMutation = GT.Field<
               pay: () =>
                 Ibex.payInvoice({
                   invoice: paymentRequest as Bolt11,
-                  accountId: walletId,
+                  accountId: payerWalletId,
                 }),
             })
 

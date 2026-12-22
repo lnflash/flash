@@ -185,7 +185,7 @@ describe("IBEX USD wallet amount handling", () => {
     })
 
     await Ibex.sendCrypto({
-      accountId: "ibex-usdt-account",
+      accountId: "ibex-usdt-account" as SpendableWalletId,
       cryptoSendInfosId: "send-info-001",
       amount: 2.5,
     })

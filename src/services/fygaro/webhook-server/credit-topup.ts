@@ -145,6 +145,7 @@ export const creditFygaroTopup = async ({
     idempotencyKey: `fygaro:${transactionId}` as IdempotencyKey,
     // A card top-up credit is a system credit out of the treasury float, not a
     // user-initiated send: see SEND_GUARD_NOT_APPLICABLE.
+    payer: { system: "system-credit" },
     authorize: SEND_GUARD_NOT_APPLICABLE,
   })
 

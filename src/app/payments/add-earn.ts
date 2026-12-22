@@ -94,6 +94,7 @@ export const addEarn = async ({
     senderAccount: funderAccount,
     // A quiz reward is a system credit out of the funder wallet, not a
     // user-initiated send: see SEND_GUARD_NOT_APPLICABLE.
+    payer: { system: "system-credit" },
     authorize: SEND_GUARD_NOT_APPLICABLE,
   })
   if (payment instanceof Error) return payment

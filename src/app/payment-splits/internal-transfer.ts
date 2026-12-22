@@ -1,3 +1,5 @@
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
+
 import { decodeInvoice, PaymentSendStatus } from "@domain/bitcoin/lightning"
 import { InternalTransferOrigin } from "@domain/payment-splits"
 import { InternalTransferMarkerError } from "@domain/payment-splits/errors"
@@ -95,10 +97,18 @@ export const paySplitLeg = async ({
     return new InternalTransferMarkerError(recorded)
   }
 
+  // The shadow is a receiving account Flash opened for the splits, not a wallet
+  // anyone can name in a request.
+  const payerWalletId = await authorizeWalletSpend({
+    walletId: sourceIbexAccountId as IbexAccountId,
+    payer: { system: "payment-splits" },
+  })
+  if (payerWalletId instanceof Error) return payerWalletId
+
   // Everything above moved no money. From here IBEX may debit the shadow.
   onProgress?.({ payInvoiceReached: true })
   const payResp = await Ibex.payInvoice({
-    accountId: sourceIbexAccountId as IbexAccountId,
+    accountId: payerWalletId,
     invoice: bolt11 as Bolt11,
   })
   if (payResp instanceof Error) return payResp

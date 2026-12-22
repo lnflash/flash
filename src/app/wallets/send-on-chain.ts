@@ -14,6 +14,8 @@ import Ibex from "@services/ibex/client"
 import { IbexError, UnexpectedIbexResponse } from "@services/ibex/errors"
 import IbexAdaptor from "@services/ibex/DomainAdaptor"
 
+import { authorizeWalletSpend } from "./authorize-wallet-spend"
+
 type PayOnChainByWalletIdWithoutCurrencyArgs = {
   senderWalletId: WalletId
   senderAccount: Account
@@ -76,8 +78,14 @@ export const payOnChainByWalletId = async ({
   })
   if (validationResult instanceof Error) return validationResult
 
+  const payerWalletId = await authorizeWalletSpend({
+    walletId: senderWallet.id,
+    payer: { accountId: senderAccount.id },
+  })
+  if (payerWalletId instanceof Error) return payerWalletId
+
   const resp = await Ibex.sendOnchain({
-    accountId: args.accountId,
+    accountId: payerWalletId,
     address: args.address,
     amount: amount.toIbex(),
   })

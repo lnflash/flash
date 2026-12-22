@@ -1,3 +1,7 @@
+jest.mock("@app/accounts/has-permissions", () => ({
+  hasPermissions: async () => true,
+}))
+
 // SSRF guard wiring for `lnurlPaymentSend`, the sibling of the LNURL-pay
 // proxy's on-pay-ssrf.spec.ts. The `Lnurl` scalar validates the bech32 encoding
 // and nothing about the URL it decodes to, so an authenticated caller picks

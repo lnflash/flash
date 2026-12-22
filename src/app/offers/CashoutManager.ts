@@ -263,7 +263,7 @@ const CashoutManager = {
       return consumed
     }
 
-    const executedOffer = await validOffer.execute({ riskSignals })
+    const executedOffer = await validOffer.execute({ accountId, riskSignals })
     if (executedOffer instanceof Error) return executedOffer
     else {
       EmailService.sendCashoutInitiatedEmail(executedOffer)

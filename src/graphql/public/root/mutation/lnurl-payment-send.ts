@@ -9,6 +9,7 @@ import {
   validateLnurlPayAmountMsat,
 } from "@app/payments/lnurl-pay"
 import { usdWalletAmountFromWalletId } from "@app/wallets"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { InvalidLnurlError } from "@domain/errors"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
@@ -274,8 +275,14 @@ const LnurlPaymentSendMutation = GT.Field<
         })
         if (validAmount instanceof Error) return validAmount
 
+        const payerWalletId = await authorizeWalletSpend({
+          walletId: routedWalletId,
+          payer: { accountId: domainAccount.id },
+        })
+        if (payerWalletId instanceof Error) return payerWalletId
+
         const payment = await Ibex.payToLnurl({
-          accountId: routedWalletId,
+          accountId: payerWalletId,
           amountMsat,
           params: paramsFromMetadata(metadata),
         })

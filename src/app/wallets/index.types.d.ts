@@ -80,6 +80,13 @@ type GetOnChainFeeArgs = GetOnChainFeeWithoutCurrencyArgs & {
   amountCurrency: WalletCurrency
 }
 
+// Who a payment is made for: see `authorizeWalletSpend`.
+type WalletPayer =
+  | { accountId: AccountId }
+  | {
+      system: "system-credit" | "card-load" | "cash-wallet-cutover" | "payment-splits"
+    }
+
 // ENG-573: the send guard, as the idempotency wrapper's `authorize` hook. A
 // resolver hands this down instead of awaiting the guard itself, so a replayed
 // idempotency key returns the cached result without spending attempt budget or
@@ -143,6 +150,9 @@ type IntraLedgerPaymentSendUsernameArgs = PaymentSendArgs & {
 type IntraLedgerPaymentSendWalletIdArgs = PaymentSendArgs & {
   recipientWalletId: WalletId
   amount: number
+  // Whose wallet `senderWalletId` must be. Required, so that a new caller has to
+  // say who is paying. See `authorizeWalletSpend`.
+  payer: WalletPayer
   // ENG-573 send guard, handed to `withPaymentIdempotency` as its `authorize`
   // hook so it runs only on the path that will actually pay. See
   // `SendGuardHook` above. Required — pass `SEND_GUARD_NOT_APPLICABLE` to opt a

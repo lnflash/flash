@@ -1,4 +1,5 @@
 import { addWalletIfNonexistent, updateDefaultWalletId } from "@app/accounts"
+import { authorizeWalletSpend } from "@app/wallets/authorize-wallet-spend"
 import { decodeInvoice } from "@domain/bitcoin/lightning"
 import { InvalidWalletId } from "@domain/errors"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
@@ -364,11 +365,17 @@ export const createCashWalletMigrationRuntimeServices = (
               : undefined
         if (send instanceof Error) return send
 
+        const payerWalletId = await authorizeWalletSpend({
+          walletId: senderWalletId,
+          payer: { system: "cash-wallet-cutover" },
+        })
+        if (payerWalletId instanceof Error) return payerWalletId
+
         const payment = await withIbexRateLimitRetry({
           ...rateLimitRetry,
           operation: () =>
             payInvoice({
-              accountId: senderWalletId as IbexAccountId,
+              accountId: payerWalletId,
               invoice: paymentRequest as Bolt11,
               send,
             }),

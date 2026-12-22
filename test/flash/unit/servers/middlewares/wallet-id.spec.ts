@@ -113,7 +113,7 @@ describe("walletIdMiddleware abuse strikes", () => {
     },
   )
 
-  it("caps the strike at log-only for an API-key caller", async () => {
+  it("caps a malformed id at log-only for an API key, but not another account's wallet", async () => {
     mockHasPermissions.mockResolvedValue(false)
     const apiKeyContext = {
       domainAccount: { id: accountId },
@@ -126,7 +126,7 @@ describe("walletIdMiddleware abuse strikes", () => {
     expect(mockRecordAbuseStrike).toHaveBeenNthCalledWith(1, {
       accountId,
       reason: "foreign-wallet-send",
-      maxMode: "log-only",
+      maxMode: undefined,
     })
     expect(mockRecordAbuseStrike).toHaveBeenNthCalledWith(2, {
       accountId,
@@ -157,6 +157,10 @@ describe("walletIdMiddleware abuse strikes", () => {
 
     expect(result.errors).toHaveLength(1)
     expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+
+    // The refusal must not say whether the id belongs to somebody.
+    mockHasPermissions.mockResolvedValue(false)
+    expect(await callMutation("onChainPaymentSend", walletId)).toEqual(result)
   })
 
   it("does not strike the caller's own wallet and lets the send through", async () => {
