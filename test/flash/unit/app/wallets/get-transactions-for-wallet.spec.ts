@@ -531,7 +531,7 @@ describe("getTransactionsForWallets: pending on-chain receives", () => {
     for (const paginationArgs of [
       {
         first: 20,
-        after: encodeIbexHistoryCursor({}),
+        after: encodeIbexHistoryCursor({ until: Date.now(), wallets: {} }),
       },
       { last: 20 },
       { last: 20, before: "0123456789abcdef01234567" },

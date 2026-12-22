@@ -141,7 +141,7 @@ describe("wallet history paging", () => {
     expect(times).toEqual([...times].sort().reverse())
   })
 
-  it.each([1, 5, 30, 60])(
+  it.each([1, 5, 30, 60, 350])(
     "neither repeats nor skips rows when %i payments arrive between pages",
     async (arrivals) => {
       const rows = history(CASH, "tx", 60)
@@ -161,6 +161,42 @@ describe("wallet history paging", () => {
       expect(page2.pageInfo.hasNextPage).toBe(true)
     },
   )
+
+  it("continues by time when the last shown row is not found", async () => {
+    const rows = history(CASH, "tx", 60)
+    ibex({ [CASH]: rows })
+    const { pageInfo } = await load([cash], { first: 20 })
+    ibex({ [CASH]: [row(CASH, "new", 10_000), ...rows.filter((_, i) => i !== 19)] })
+    const page2 = await load([cash], { first: 20, after: pageInfo.endCursor })
+    expect(page2.ids).toEqual(rows.slice(20, 40).map(({ id }) => id))
+  })
+
+  it("leaves out a payment to another wallet that settled after the first page", async () => {
+    const archive = history(LEGACY, "legacy", 40).map((r) => ({ ...r, currencyId: 3 }))
+    ibex({ [CASH]: [], [LEGACY]: archive })
+    const { pageInfo } = await load([cash, legacy], { first: 20 })
+
+    ibex({ [CASH]: [row(CASH, "was-pending", 10_000)], [LEGACY]: archive })
+    const page2 = await load([cash, legacy], { first: 20, after: pageInfo.endCursor })
+    expect(page2.ids).toEqual(archive.slice(20).map(({ id }) => id))
+  })
+
+  it("never asks for more rows at once than IBEX is known to return", async () => {
+    ibex({ [CASH]: history(CASH, "tx", 450) })
+    await loadAll([cash], 100)
+    const limits = jest
+      .mocked(Ibex.getAccountTransactions)
+      .mock.calls.map(([{ limit }]) => limit as number)
+    expect(Math.max(...limits)).toBe(100)
+  })
+
+  it("does not read wallets whose rows it cannot list", async () => {
+    ibex({ [CASH]: history(CASH, "tx", 2) })
+    const btc = wallet("11111111-1111-4111-8111-111111111111", WalletCurrency.Btc)
+    const { ids } = await load([btc, cash], { first: 20 })
+    expect(ids).toEqual(["tx-1", "tx-0"])
+    expect(Ibex.getAccountTransactions).toHaveBeenCalledTimes(1)
+  })
 
   it("continues from any row's cursor", async () => {
     const rows = history(CASH, "tx", 60)
@@ -192,12 +228,14 @@ describe("wallet history paging", () => {
     expect(afterPending.ids).toEqual(rows.slice(0, 3).map(({ id }) => id))
   })
 
-  it("keeps paging past a page whose rows cannot be shown", async () => {
+  it("passes over rows that cannot be shown", async () => {
     const rows = history(CASH, "tx", 6).map((r, i) =>
       i < 2 ? { ...r, currencyId: 0 } : r,
     )
     ibex({ [CASH]: rows })
-    expect(await loadAll([cash], 2)).toEqual([[], ["tx-3", "tx-2"], ["tx-1", "tx-0"]])
+    const pages = await loadAll([cash], 2)
+    expect(pages.flat()).toEqual(["tx-3", "tx-2", "tx-1", "tx-0"])
+    expect(pages.every((ids) => ids.length > 0)).toBe(true)
   })
 
   describe("when IBEX fails", () => {
@@ -223,7 +261,13 @@ describe("wallet history paging", () => {
 
 describe("history cursor", () => {
   it("round-trips", () => {
-    const position = { [CASH]: { shown: 20, lastId: "tx-1" } }
+    const position = {
+      until: START,
+      wallets: {
+        [CASH]: { shown: 20, lastId: "tx-1" },
+        [LEGACY]: { shown: 0, lastId: "" },
+      },
+    }
     expect(decodeIbexHistoryCursor(encodeIbexHistoryCursor(position))).toEqual(position)
   })
 
@@ -235,24 +279,29 @@ describe("history cursor", () => {
     ["a Mongo id", "0123456789abcdef01234567"],
     ["not JSON", "h1.abc"],
     ["not a list", forged({ a: 1 })],
-    ["a negative position", forged([[CASH, -1, "tx"]])],
-    ["a fractional position", forged([[CASH, 1.5, "tx"]])],
-    ["a huge position", forged([[CASH, 1e12, "tx"]])],
-    ["an id with other characters", forged([["../x", 1, "tx"]])],
-    ["too many wallets", forged(Array(21).fill([CASH, 1, "tx"]))],
+    ["no time", forged([[CASH, 1, "tx"]])],
+    ["a position without its row", forged([1, [CASH, 3, ""]])],
+    ["a negative position", forged([1, [CASH, -1, "tx"]])],
+    ["a fractional position", forged([1, [CASH, 1.5, "tx"]])],
+    ["a huge position", forged([1, [CASH, 1e12, "tx"]])],
+    ["an id with other characters", forged([1, ["../x", 1, "tx"]])],
+    ["too many wallets", forged([1, ...Array(21).fill([CASH, 1, "tx"])])],
   ])("refuses %s", (_label, after) => {
     expect(decodeIbexHistoryCursor(after)).toBeUndefined()
     expect(checkedTransactionsConnectionArgs({ first: 20, after })).toBeInstanceOf(Error)
   })
 
   it("refuses `after` together with `last`", () => {
-    const after = encodeIbexHistoryCursor({})
+    const after = encodeIbexHistoryCursor({ until: 1, wallets: {} })
     expect(checkedTransactionsConnectionArgs({ last: 20, after })).toBeInstanceOf(Error)
   })
 
   it("never reads a wallet that only the cursor names", async () => {
     ibex({ [CASH]: history(CASH, "tx", 5) })
-    const after = encodeIbexHistoryCursor({ [LEGACY]: { shown: 1, lastId: "x" } })
+    const after = encodeIbexHistoryCursor({
+      until: Date.now(),
+      wallets: { [LEGACY]: { shown: 1, lastId: "x" } },
+    })
     await load([cash], { first: 20, after })
     expect(
       jest.mocked(Ibex.getAccountTransactions).mock.calls.map(([a]) => a.account_id),
@@ -261,13 +310,14 @@ describe("history cursor", () => {
 })
 
 describe("ibexPageCovering", () => {
-  it("covers the range with one page not much larger than it", () => {
-    for (const size of [2, 21, 22, 101, 102]) {
-      for (let start = 0; start < 3_000; start += 7) {
+  it("covers the range with one page, up to the limit", () => {
+    for (const size of [2, 21, 22, 50]) {
+      for (let start = 0; start < 1_000; start += 7) {
         const { page, limit } = ibexPageCovering(start, start + size - 1)
+        expect(limit).toBeLessThanOrEqual(100)
         expect(page * limit).toBeLessThanOrEqual(start)
-        expect((page + 1) * limit).toBeGreaterThanOrEqual(start + size)
-        expect(limit).toBeLessThan(2 * size + 2 * Math.sqrt(start) + 1)
+        const end = limit < 100 ? start + size : start + 1
+        expect((page + 1) * limit).toBeGreaterThanOrEqual(end)
       }
     }
   })

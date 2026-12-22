@@ -1040,5 +1040,18 @@ describe("getFlashCounterpartyUsername", () => {
       await expect(ask()).resolves.toBe("bob")
       expect(w.state.providerCalls).toBe(calls)
     })
+
+    it("joins a lookup an earlier request started instead of repeating it", async () => {
+      const w = world()
+      w.state.providerDelayMs = 20
+
+      const names = await Promise.all([
+        w.ask(ALICE, aliceSendLookup()),
+        w.ask(ALICE, aliceSendLookup()),
+      ])
+
+      expect(names).toEqual(["bob", "bob"])
+      expect(w.state.providerCalls).toBe(1)
+    })
   })
 })

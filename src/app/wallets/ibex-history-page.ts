@@ -17,24 +17,41 @@ import { IbexHistoryPosition, WalletPosition } from "./ibex-history-cursor"
 
 export type IbexHistoryRow = GResponse200[number]
 
+// The most rows asked for in one call. IBEX documents no maximum, and a silent
+// one would look like the end of the list.
+export const IBEX_PAGE_LIMIT = 100
+
 // IBEX reads per wallet and page while looking for the row to continue from.
 // One is enough unless many payments arrived since the previous page.
 export const MAX_READS_PER_WALLET = 5
 
-/** The smallest IBEX page that holds the rows `start` to `end` (0-based, inclusive). */
+/**
+ * The smallest IBEX page that holds the rows `start` to `end` (0-based,
+ * inclusive), or the IBEX_PAGE_LIMIT rows around `start` when none does.
+ */
 export const ibexPageCovering = (
   start: number,
   end: number,
 ): { page: number; limit: number } => {
   let limit = end - start + 1
-  while (Math.floor(start / limit) !== Math.floor(end / limit)) limit++
+  while (limit < IBEX_PAGE_LIMIT && Math.floor(start / limit) !== Math.floor(end / limit))
+    limit++
+  limit = Math.min(limit, IBEX_PAGE_LIMIT)
   return { page: Math.floor(start / limit), limit }
+}
+
+// IBEX sorts by settlement time, which its published schema leaves out.
+// A row without any time is Infinity, so that it keeps its place in its list.
+const settledTime = (row: IbexHistoryRow): number => {
+  const raw = (row as IbexHistoryRow & { settledAt?: string }).settledAt || row.createdAt
+  const time = raw ? new Date(raw).getTime() : NaN
+  return Number.isNaN(time) ? Infinity : time
 }
 
 type WalletRows = {
   rows: IbexHistoryRow[]
-  // How many of the wallet's rows come before `rows`.
-  offset: number
+  // The wallet's position before `rows`.
+  position: WalletPosition
   // IBEX may hold rows after these.
   mayHaveMore: boolean
 }
@@ -42,22 +59,33 @@ type WalletRows = {
 const readWalletRows = async ({
   walletId,
   from,
+  until,
   count,
 }: {
   walletId: string
+  // Undefined reads from the newest row.
   from: WalletPosition | undefined
+  until: number
   count: number
 }): Promise<WalletRows | IbexError> => {
-  // Read the last shown row again, to continue right after it.
-  const start = from ? from.shown - 1 : 0
-  const end = from ? from.shown - 1 + count : count - 1
+  const lastId = from?.lastId ?? ""
 
+  // Where the page starts in `rows`, or -1 when it is not among them.
+  const startIn = (rows: IbexHistoryRow[]): number => {
+    if (!from) return 0
+    if (!lastId) return rows.findIndex((row) => settledTime(row) <= until)
+    const lastShown = rows.findIndex((row) => row.id === lastId)
+    return lastShown < 0 ? -1 : lastShown + 1
+  }
+
+  // Read the last shown row again, to continue right after it.
+  const start = Math.max(0, (from?.shown ?? 0) - 1)
+  let next = ibexPageCovering(start, start + count - (lastId ? 0 : 1))
+  const firstIndex = next.page * next.limit
   let rows: IbexHistoryRow[] = []
-  let firstIndex = 0
-  let nextStart = start
-  let nextEnd = end
+
   for (let read = 1; ; read++) {
-    const { page, limit } = ibexPageCovering(nextStart, nextEnd)
+    const { page, limit } = next
     const batch = await Ibex.getAccountTransactions({
       account_id: walletId,
       limit,
@@ -67,74 +95,78 @@ const readWalletRows = async ({
     if (batch instanceof IbexError) {
       // IBEX has no account for a wallet that was never used: no history.
       if (batch.httpCode !== 404) return batch
-      return { rows: [], offset: 0, mayHaveMore: false }
+      return { rows: [], position: { shown: 0, lastId: "" }, mayHaveMore: false }
     }
 
-    if (read === 1) firstIndex = page * limit
     const known = new Set(rows.map((row) => row.id))
     rows = [...rows, ...batch.filter((row) => !row.id || !known.has(row.id))]
 
     const reachedEnd = batch.length < limit
-    const lastShown = from ? rows.findIndex((row) => row.id === from.lastId) : -1
-    const found = !from || lastShown >= 0
-    const available = found ? rows.length - (lastShown + 1) : 0
+    let pageStart = startIn(rows)
+    const available = pageStart < 0 ? 0 : rows.length - pageStart
 
     if (reachedEnd || available >= count || read >= MAX_READS_PER_WALLET) {
-      if (!found) {
-        baseLogger.warn(
-          { walletId, shown: from.shown, reads: read },
-          "wallet history: last shown row not found, continuing by its position",
-        )
+      if (pageStart < 0) {
+        if (lastId) {
+          baseLogger.warn(
+            { walletId, shown: from?.shown, reads: read },
+            "wallet history: last shown row not found, continuing by its time",
+          )
+        }
+        pageStart = rows.findIndex((row) => settledTime(row) <= until)
+        if (pageStart < 0) pageStart = rows.length
       }
-      const skip = found ? lastShown + 1 : Math.max(0, from.shown - firstIndex)
       return {
-        rows: rows.slice(skip, skip + count),
-        offset: firstIndex + skip,
-        mayHaveMore: !reachedEnd || rows.length > skip + count,
+        rows: rows.slice(pageStart, pageStart + count),
+        position: { shown: lastId ? firstIndex + pageStart : 0, lastId },
+        mayHaveMore: !reachedEnd || rows.length > pageStart + count,
       }
     }
 
-    nextStart = (page + 1) * limit
-    nextEnd = nextStart + count
+    // Many rows arrived: go on in the largest steps.
+    const nextStart = (page + 1) * limit
+    next = ibexPageCovering(nextStart, nextStart + IBEX_PAGE_LIMIT - 1)
   }
 }
 
-// Rows come sorted by settlement time, which the published IBEX schema leaves out.
-const settledTime = (row: IbexHistoryRow): number => {
-  const raw = (row as IbexHistoryRow & { settledAt?: string }).settledAt || row.createdAt
-  const time = raw ? new Date(raw).getTime() : NaN
-  // A row without a time keeps its place in its wallet's list.
-  return Number.isNaN(time) ? Infinity : time
-}
-
-export type IbexHistoryPage = {
+export type IbexHistoryPage<T> = {
   // Each row with the position to continue from after it.
-  entries: { row: IbexHistoryRow; position: IbexHistoryPosition }[]
+  entries: { row: IbexHistoryRow; item: T; position: IbexHistoryPosition }[]
   // The next rows, already read but not part of this page.
   lookahead: IbexHistoryRow[]
+  startPosition: IbexHistoryPosition
+  endPosition: IbexHistoryPosition
   hasNextPage: boolean
 }
 
 /**
- * The `first` newest settled rows after `after`, over all `walletIds`.
+ * The `first` newest settled rows after `after`, over all `walletIds`. A row
+ * `toItem` has nothing to show for is passed over.
  *
  * On the first page a wallet IBEX fails to answer for is left out, so the
  * others still show; the page then reports a next one, which asks for it
  * again. A later page fails instead, so that no rows are skipped silently.
  */
-export const readIbexHistoryPage = async ({
+export const readIbexHistoryPage = async <T>({
   walletIds,
   first,
   after,
+  toItem,
 }: {
   walletIds: string[]
   first: number
   after?: IbexHistoryPosition
-}): Promise<IbexHistoryPage | IbexError> => {
-  // One row more than asked for tells whether there is a next page.
+  toItem: (row: IbexHistoryRow) => T | undefined
+}): Promise<IbexHistoryPage<T> | IbexError> => {
   const reads = await Promise.all(
     walletIds.map((walletId) =>
-      readWalletRows({ walletId, from: after?.[walletId], count: first + 1 }),
+      readWalletRows({
+        walletId,
+        from: after?.wallets[walletId],
+        until: after?.until ?? Infinity,
+        // One row more than asked for tells whether there is a next page.
+        count: Math.min(first + 1, IBEX_PAGE_LIMIT),
+      }),
     ),
   )
 
@@ -145,8 +177,20 @@ export const readIbexHistoryPage = async ({
     read instanceof IbexError ? [] : [{ walletId: walletIds[i], ...read, taken: 0 }],
   )
 
-  let position: IbexHistoryPosition = { ...after }
-  const entries: IbexHistoryPage["entries"] = []
+  // A wallet that failed is not in the position: the next page reads it whole.
+  const newestTimes = queues.flatMap(({ rows }) =>
+    rows.map(settledTime).filter(Number.isFinite),
+  )
+  const startPosition: IbexHistoryPosition = {
+    until:
+      after?.until ?? (newestTimes.length > 0 ? Math.max(...newestTimes) : Date.now()),
+    wallets: Object.fromEntries(
+      queues.map(({ walletId, position }) => [walletId, position]),
+    ),
+  }
+
+  let position = startPosition
+  const entries: IbexHistoryPage<T>["entries"] = []
   while (entries.length < first) {
     let newest: (typeof queues)[number] | undefined
     for (const queue of queues) {
@@ -162,17 +206,25 @@ export const readIbexHistoryPage = async ({
     const row = newest.rows[newest.taken]
     newest.taken += 1
     if (row.id) {
+      const time = settledTime(row)
+      const { shown } = startPosition.wallets[newest.walletId]
       position = {
-        ...position,
-        [newest.walletId]: { shown: newest.offset + newest.taken, lastId: row.id },
+        until: Number.isFinite(time) ? time : position.until,
+        wallets: {
+          ...position.wallets,
+          [newest.walletId]: { shown: shown + newest.taken, lastId: row.id },
+        },
       }
     }
-    entries.push({ row, position })
+    const item = toItem(row)
+    if (item !== undefined) entries.push({ row, item, position })
   }
 
   return {
     entries,
     lookahead: queues.flatMap((queue) => queue.rows.slice(queue.taken)),
+    startPosition,
+    endPosition: position,
     hasNextPage:
       queues.some((queue) => queue.taken < queue.rows.length || queue.mayHaveMore) ||
       (failed !== undefined && entries.length > 0),

@@ -199,6 +199,10 @@ const stateFor = (requestKey: object): RequestState => {
   return state
 }
 
+// Lookups in progress, by wallet and IBEX transaction id. They outlive the
+// request that started them, so a client that asks again joins them.
+const runningLookups = new Map<string, Promise<Verdict | Indeterminate>>()
+
 class Indeterminate extends Error {}
 
 /**
@@ -665,7 +669,14 @@ const lookupUsername = async ({
     }
   } else {
     onNeedsProvider()
-    const verdict = await resolveUncached({ deps, state, lookup })
+    let running = runningLookups.get(rowKey)
+    if (!running) {
+      running = resolveUncached({ deps, state, lookup }).finally(() =>
+        runningLookups.delete(rowKey),
+      )
+      runningLookups.set(rowKey, running)
+    }
+    const verdict = await running
     if (verdict instanceof Indeterminate) return null
     if (verdict.cacheTtl) {
       await deps
