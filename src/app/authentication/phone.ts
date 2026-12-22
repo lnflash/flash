@@ -19,6 +19,7 @@ import {
   rewardFailedLoginAttemptPerIpLimits,
   rewardFailedLoginAttemptPerLoginIdentifierLimits,
 } from "./ratelimits"
+import { refusePhoneReleasedByLockedAccount } from "./released-phone"
 
 export const verifyPhone = async (args: {
   userId: UserId
@@ -84,6 +85,9 @@ const executeVerifyPhone = async ({
   if (user.phone) {
     return new PhoneAlreadyExistsError()
   }
+
+  const notReleased = await refusePhoneReleasedByLockedAccount(phone)
+  if (notReleased instanceof Error) return notReleased
 
   const update = await users.update({ ...user, phone })
   if (update instanceof Error) return update

@@ -2,6 +2,8 @@ const mockInitiateVerify = jest.fn()
 const mockIsPhoneCodeValid = jest.fn()
 const mockFindUserById = jest.fn()
 const mockUpdateUser = jest.fn()
+const mockListByDeletedPhone = jest.fn()
+const mockFindAccountByUserId = jest.fn()
 const mockHasEmail = jest.fn()
 const mockAddUnverifiedEmailToIdentity = jest.fn()
 const mockSendEmailWithCode = jest.fn()
@@ -113,6 +115,10 @@ jest.mock("@services/mongoose", () => ({
   UsersRepository: jest.fn(() => ({
     findById: (...args: unknown[]) => mockFindUserById(...args),
     update: (...args: unknown[]) => mockUpdateUser(...args),
+    listByDeletedPhone: (...args: unknown[]) => mockListByDeletedPhone(...args),
+  })),
+  AccountsRepository: jest.fn(() => ({
+    findByUserId: (...args: unknown[]) => mockFindAccountByUserId(...args),
   })),
   WalletsRepository: jest.fn(() => ({
     listByAccountId: (...args: unknown[]) => mockListWalletsByAccountId(...args),
@@ -149,6 +155,7 @@ import { verifyPhone } from "@app/authentication/phone"
 import { addEmailToIdentity, verifyEmail } from "@app/authentication/email"
 import { loginDeviceUpgradeWithPhone } from "@app/authentication/login"
 import { IdentifierNotFoundError } from "@domain/authentication/errors"
+import { InactiveAccountError } from "@domain/errors"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 
 class PhoneCodeInvalidError extends Error {}
@@ -162,6 +169,7 @@ const ip = "127.0.0.1" as IpAddress
 describe("ops events — verification funnel hooks", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    mockListByDeletedPhone.mockResolvedValue([])
   })
 
   describe("requestPhoneCodeForAuthedUser", () => {
@@ -226,6 +234,19 @@ describe("ops events — verification funnel hooks", () => {
           phone,
         }),
       )
+    })
+
+    it("refuses a number released by a locked account and writes nothing", async () => {
+      mockIsPhoneCodeValid.mockResolvedValue(true)
+      mockFindUserById.mockResolvedValue({ id: userId, phone: undefined })
+      mockListByDeletedPhone.mockResolvedValue([{ id: "previous-holder" }])
+      mockFindAccountByUserId.mockResolvedValue({ status: "locked", statusHistory: [] })
+
+      const result = await verifyPhone({ userId, phone, code: "123456" as PhoneCode, ip })
+
+      expect(result).toBeInstanceOf(InactiveAccountError)
+      expect(mockUpdateUser).not.toHaveBeenCalled()
+      expect(mockAddPhoneToIdentity).not.toHaveBeenCalled()
     })
 
     it("notifies otp-failed with the error name on failure", async () => {

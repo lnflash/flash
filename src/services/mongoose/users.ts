@@ -60,6 +60,17 @@ export const UsersRepository = (): IUsersRepository => {
     }
   }
 
+  const listByDeletedPhone = async (
+    phone: PhoneNumber,
+  ): Promise<User[] | RepositoryError> => {
+    try {
+      const result = await User.find({ deletedPhones: { $eq: phone } })
+      return result.map(translateToUser)
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
   const update = async ({
     id,
     language,
@@ -109,6 +120,7 @@ export const UsersRepository = (): IUsersRepository => {
   return {
     findById,
     findByPhone,
+    listByDeletedPhone,
     update,
   }
 }

@@ -47,6 +47,20 @@ export const ACCESS_ENDED_STATUSES: readonly AccountStatus[] = [
 export const isAccessEnded = (account: Pick<Account, "status">): boolean =>
   ACCESS_ENDED_STATUSES.includes(account.status)
 
+// Locked now, or closed while it was locked. Unlocking clears it, and an
+// account its owner closed in good standing never had it.
+export const wasLockedWhenAccessEnded = (
+  account: Pick<Account, "status" | "statusHistory">,
+): boolean => {
+  if (account.status === AccountStatus.Locked) return true
+  if (account.status !== AccountStatus.Closed) return false
+
+  const beforeClosure = (account.statusHistory ?? []).filter(
+    ({ status }) => status !== AccountStatus.Closed,
+  )
+  return beforeClosure[beforeClosure.length - 1]?.status === AccountStatus.Locked
+}
+
 export const AccountLimitsRange = {
   ONE_DAY: "ONE_DAY",
 } as const
