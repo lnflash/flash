@@ -37,6 +37,16 @@ export const AccountStatus = {
   Closed: "closed",
 } as const
 
+// A lock or a closure ends all access: no sign-in, no session, no API key. The
+// other statuses still sign in, and each operation decides what they may do.
+export const ACCESS_ENDED_STATUSES: readonly AccountStatus[] = [
+  AccountStatus.Locked,
+  AccountStatus.Closed,
+]
+
+export const isAccessEnded = (account: Pick<Account, "status">): boolean =>
+  ACCESS_ENDED_STATUSES.includes(account.status)
+
 export const AccountLimitsRange = {
   ONE_DAY: "ONE_DAY",
 } as const

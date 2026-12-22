@@ -1,6 +1,6 @@
 import { OnboardingEarn } from "@config"
 
-import { AccountStatus } from "@domain/accounts"
+import { ACCESS_ENDED_STATUSES, AccountStatus } from "@domain/accounts"
 import {
   CouldNotFindAccountError,
   CouldNotFindAccountFromIdError,
@@ -36,6 +36,27 @@ export const AccountsRepository = (): IAccountsRepository => {
 
     for await (const account of accounts) {
       yield translateToAccount(account)
+    }
+  }
+
+  // Which of these accounts are locked or closed. One query for many ids: the
+  // websocket server asks about every connected account at once.
+  const listAccessEndedIds = async (
+    accountIds: AccountId[],
+  ): Promise<AccountId[] | RepositoryError> => {
+    try {
+      const results = await Account.find(
+        {
+          _id: { $in: accountIds.map((id) => toObjectId<AccountId>(id)) },
+          $expr: {
+            $in: [{ $last: "$statusHistory.status" }, [...ACCESS_ENDED_STATUSES]],
+          },
+        },
+        { _id: 1 },
+      )
+      return results.map((result) => fromObjectId<AccountId>(result._id))
+    } catch (err) {
+      return parseRepositoryError(err)
     }
   }
 
@@ -190,10 +211,36 @@ export const AccountsRepository = (): IAccountsRepository => {
     }
   }
 
+  // The only writer of an account's status after creation. It appends in the
+  // database, so it neither loses an entry saved a moment before nor is lost
+  // itself: `update` below saves a whole account from an earlier read, and while
+  // that included the history, any settings change in flight could undo a lock.
+  const appendStatus = async ({
+    accountId,
+    ...entry
+  }: {
+    accountId: AccountId
+    status: AccountStatus
+    updatedByUserId?: UserId
+    comment?: string
+  }): Promise<Account | RepositoryError> => {
+    try {
+      const result = await Account.findOneAndUpdate(
+        { _id: toObjectId<AccountId>(accountId) },
+        { $push: { statusHistory: entry } },
+        { new: true, runValidators: true },
+      )
+      if (!result) return new CouldNotFindAccountFromIdError(accountId)
+      return translateToAccount(result)
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
+  // Does not save `statusHistory`: see appendStatus.
   const update = async ({
     id,
     level,
-    statusHistory,
     coordinates,
     contactEnabled,
     contacts,
@@ -213,7 +260,6 @@ export const AccountsRepository = (): IAccountsRepository => {
         { _id: toObjectId<AccountId>(id) },
         {
           level,
-          statusHistory,
           coordinates,
           title,
           username,
@@ -462,6 +508,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     persistNew,
     findByUserId,
     listUnlockedAccounts,
+    listAccessEndedIds,
     findById,
     findByUuid,
     findByUsername,
@@ -469,6 +516,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     unsetNpub,
     claimNpub,
     update,
+    appendStatus,
     transitionBridgeKycStatus,
     updateBridgeFields,
     findByBridgeEthereumAddress,

@@ -7,8 +7,10 @@ import {
   checkedToApiKeyScopes,
   generateApiKey,
 } from "@domain/api-keys"
+import { AccountValidator } from "@domain/accounts"
 import { DomainError } from "@domain/shared"
 import { auditApiKeyCreated } from "@services/api-keys-audit"
+import { AccountsRepository } from "@services/mongoose"
 import { ApiKeysRepository } from "@services/mongoose/api-keys"
 import { addAttributesToCurrentSpan } from "@services/tracing"
 
@@ -55,6 +57,13 @@ export const createApiKey = async ({
     checkedRateLimit = checked
   }
 
+  // Read fresh, not from the caller's session: a locked account created six keys
+  // after its lock (prod, 2026-12-22) because nothing here looked at the status.
+  const account = await AccountsRepository().findById(accountId)
+  if (account instanceof Error) return account
+  const isActive = AccountValidator(account).isActive()
+  if (isActive instanceof Error) return isActive
+
   // Enforce per-account key limit (prevent abuse)
   const apiKeysRepo = ApiKeysRepository()
   const existingKeys = await apiKeysRepo.findByAccountId(accountId)
@@ -88,6 +97,19 @@ export const createApiKey = async ({
   if (apiKey instanceof Error) {
     addAttributesToCurrentSpan({ "app.apiKeys.create.error": true })
     return apiKey
+  }
+
+  // A lock saved between the check above and the write revoked the keys it could
+  // see, which did not include this one. Left active, it would work again after
+  // an unlock.
+  const accountAfter = await AccountsRepository().findById(accountId)
+  const stillActive =
+    accountAfter instanceof Error
+      ? accountAfter
+      : AccountValidator(accountAfter).isActive()
+  if (stillActive instanceof Error) {
+    await apiKeysRepo.revoke({ id: apiKey.id, accountId })
+    return stillActive
   }
 
   addAttributesToCurrentSpan({

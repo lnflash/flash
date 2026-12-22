@@ -1,6 +1,8 @@
 import { ApiKeyExpiredError, generateApiKey } from "@domain/api-keys"
+import { AccountValidator } from "@domain/accounts"
 import { DomainError } from "@domain/shared"
 import { auditApiKeyRotated } from "@services/api-keys-audit"
+import { AccountsRepository } from "@services/mongoose"
 import { ApiKeysRepository } from "@services/mongoose/api-keys"
 import { addAttributesToCurrentSpan } from "@services/tracing"
 
@@ -15,6 +17,12 @@ export const rotateApiKey = async ({
   accountId: AccountId
 }): Promise<RotatedApiKey | DomainError> => {
   addAttributesToCurrentSpan({ "app.apiKeys.rotate.id": id })
+
+  // Rotation mints a key, so it follows the same rule as creation.
+  const account = await AccountsRepository().findById(accountId)
+  if (account instanceof Error) return account
+  const isActive = AccountValidator(account).isActive()
+  if (isActive instanceof Error) return isActive
 
   const apiKeysRepo = ApiKeysRepository()
 
@@ -51,6 +59,17 @@ export const rotateApiKey = async ({
     // Compensate: never leave two active keys behind on a failed rotation
     await apiKeysRepo.revoke({ id: newKey.id, accountId })
     return revoked
+  }
+
+  // As in createApiKey: a lock saved meanwhile did not see the new key.
+  const accountAfter = await AccountsRepository().findById(accountId)
+  const stillActive =
+    accountAfter instanceof Error
+      ? accountAfter
+      : AccountValidator(accountAfter).isActive()
+  if (stillActive instanceof Error) {
+    await apiKeysRepo.revoke({ id: newKey.id, accountId })
+    return stillActive
   }
 
   addAttributesToCurrentSpan({

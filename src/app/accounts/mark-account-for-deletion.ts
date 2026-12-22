@@ -66,10 +66,13 @@ export const markAccountForDeletion = async ({
     if (result instanceof Error) return result
   }
 
-  account.statusHistory = (account.statusHistory ?? []).concat({
+  const closed = await accountsRepo.appendStatus({
+    accountId: account.id,
     status: AccountStatus.Closed,
     updatedByUserId,
   })
+  if (closed instanceof Error) return closed
+
   account.title = null
   account.coordinates = null
 

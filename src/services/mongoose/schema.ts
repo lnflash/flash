@@ -453,7 +453,7 @@ const AccountSchema = new Schema<AccountRecord>(
       default: [
         {
           status: getDefaultAccountsConfig().initialStatus,
-          comment: "to be overridden by createAccount",
+          comment: "Initial Status",
         },
       ],
     },

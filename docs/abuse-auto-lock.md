@@ -84,3 +84,24 @@ An auto-locked account carries a status comment that starts with `auto-lock:`
 and names the reason. Unlocking is a person's decision, made in the admin panel
 like any other lock. The API keys stay revoked after an unlock; the user creates
 new ones.
+
+## What any lock does
+
+It applies to every lock: automatic, from the admin panel, or from a Bridge fraud
+recall. Closing an account does the same.
+
+- Every request with the account's session is answered `NOT_AUTHENTICATED`
+  ("Account is inactive."), so the account cannot read anything either. This holds
+  even if the lock was written straight to the database.
+- Its sign-in sessions are deleted, and signing in again is refused.
+- It cannot create or rotate an API key, and its existing keys stop working.
+- Its open websocket connections are closed within a minute.
+
+An unlock first deletes any session that survived the lock, so everyone signs in
+again. If the sign-in service is down, the unlock fails; try it again.
+
+Lock through the admin panel (`accountUpdateStatus`), not with a database write:
+only the admin path deletes the sessions, writes an audit entry and tells the
+owner. The API keys of an account locked from the admin panel are refused while it
+is locked but work again after an unlock; revoke them if the account was taken
+over.

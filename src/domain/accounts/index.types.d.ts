@@ -224,6 +224,13 @@ type NpubUnset = {
 }
 
 interface IAccountsRepository {
+  appendStatus(args: {
+    accountId: AccountId
+    status: AccountStatus
+    updatedByUserId?: UserId
+    comment?: string
+  }): Promise<Account | RepositoryError>
+  listAccessEndedIds(accountIds: AccountId[]): Promise<AccountId[] | RepositoryError>
   listUnlockedAccounts(): AsyncGenerator<Account> | RepositoryError
   findById(accountId: AccountId): Promise<Account | RepositoryError>
   findByUserId(kratosUserId: UserId): Promise<Account | RepositoryError>
