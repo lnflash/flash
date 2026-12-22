@@ -423,13 +423,13 @@ describe("getTransactionsForWallets", () => {
 
     expect(Ibex.getAccountTransactions).toHaveBeenNthCalledWith(1, {
       account_id: activeSettlementWallet.id,
-      limit: 21,
+      limit: 27,
       page: 0,
       sort: "settledAt",
     })
     expect(Ibex.getAccountTransactions).toHaveBeenNthCalledWith(2, {
       account_id: legacyUsdWallet.id,
-      limit: 21,
+      limit: 27,
       page: 0,
       sort: "settledAt",
     })
@@ -547,12 +547,15 @@ describe("getTransactionsForWallets: pending on-chain receives", () => {
 
   it("drops the pending row once IBEX lists the settled transaction", async () => {
     // Same IBEX transaction id.
-    jest
-      .mocked(Ibex.getAccountTransactions)
-      .mockResolvedValueOnce([
-        { ...settledRow, id: "ibex-onchain-1", transactionTypeId: 3 },
-        settledRow,
-      ] as GResponse200)
+    jest.mocked(Ibex.getAccountTransactions).mockResolvedValueOnce([
+      {
+        ...settledRow,
+        id: "ibex-onchain-1",
+        transactionTypeId: 3,
+        createdAt: "2026-12-02T00:00:00.000Z",
+      },
+      settledRow,
+    ] as GResponse200)
     let result = await getTransactionsForWallets({
       wallets: [usdtWallet],
       paginationArgs: { first: 20 },

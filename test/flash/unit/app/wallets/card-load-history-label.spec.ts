@@ -226,7 +226,7 @@ describe("card load history label", () => {
     expect(mockFindCardLoads).toHaveBeenCalledTimes(2)
     expect(mockFindCardLoads).toHaveBeenCalledWith({
       userWalletId: walletA.id,
-      transactionIds: ["send-a-1", "send-a-2"],
+      transactionIds: ["send-a-2", "send-a-1"],
     })
     expect(mockFindCardLoads).toHaveBeenCalledWith({
       userWalletId: walletB.id,
