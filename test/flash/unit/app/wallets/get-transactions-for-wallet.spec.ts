@@ -18,6 +18,7 @@ import {
   getTransactionsForWallets,
   toWalletTransactions,
 } from "@app/wallets/get-transactions-for-wallet"
+import { encodeIbexHistoryCursor } from "@app/wallets/ibex-history-cursor"
 import { WalletCurrency } from "@domain/shared"
 import { OnChainNetwork, TxStatus, WalletType } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
@@ -422,13 +423,13 @@ describe("getTransactionsForWallets", () => {
 
     expect(Ibex.getAccountTransactions).toHaveBeenNthCalledWith(1, {
       account_id: activeSettlementWallet.id,
-      limit: 20,
+      limit: 27,
       page: 0,
       sort: "settledAt",
     })
     expect(Ibex.getAccountTransactions).toHaveBeenNthCalledWith(2, {
       account_id: legacyUsdWallet.id,
-      limit: 20,
+      limit: 27,
       page: 0,
       sort: "settledAt",
     })
@@ -528,7 +529,10 @@ describe("getTransactionsForWallets: pending on-chain receives", () => {
 
   it("does not add pending rows past the first page", async () => {
     for (const paginationArgs of [
-      { first: 20, after: "0123456789abcdef01234567" },
+      {
+        first: 20,
+        after: encodeIbexHistoryCursor({ until: Date.now(), wallets: {} }),
+      },
       { last: 20 },
       { last: 20, before: "0123456789abcdef01234567" },
     ]) {
@@ -543,12 +547,15 @@ describe("getTransactionsForWallets: pending on-chain receives", () => {
 
   it("drops the pending row once IBEX lists the settled transaction", async () => {
     // Same IBEX transaction id.
-    jest
-      .mocked(Ibex.getAccountTransactions)
-      .mockResolvedValueOnce([
-        { ...settledRow, id: "ibex-onchain-1", transactionTypeId: 3 },
-        settledRow,
-      ] as GResponse200)
+    jest.mocked(Ibex.getAccountTransactions).mockResolvedValueOnce([
+      {
+        ...settledRow,
+        id: "ibex-onchain-1",
+        transactionTypeId: 3,
+        createdAt: "2026-12-02T00:00:00.000Z",
+      },
+      settledRow,
+    ] as GResponse200)
     let result = await getTransactionsForWallets({
       wallets: [usdtWallet],
       paginationArgs: { first: 20 },

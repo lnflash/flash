@@ -15,8 +15,8 @@ import { GT } from "@graphql/index"
 import { mapError } from "@graphql/error-map"
 import {
   connectionArgs,
-  connectionFromPaginatedArray,
-  checkedConnectionArgs,
+  connectionFromTransactionsPage,
+  checkedTransactionsConnectionArgs,
 } from "@graphql/connections"
 
 import Wallet from "@graphql/shared/types/abstract/wallet"
@@ -187,7 +187,7 @@ const ConsumerAccount = GT.Object<Account, GraphQLPublicContextAuth>({
         },
       },
       resolve: async (source, args, { cashWalletClientCapabilities }) => {
-        const paginationArgs = checkedConnectionArgs(args)
+        const paginationArgs = checkedTransactionsConnectionArgs(args)
         if (paginationArgs instanceof Error) {
           throw paginationArgs
         }
@@ -220,9 +220,8 @@ const ConsumerAccount = GT.Object<Account, GraphQLPublicContextAuth>({
           throw mapError(nullError)
         }
 
-        return connectionFromPaginatedArray<BaseWalletTransaction>(
-          result.slice,
-          result.total,
+        return connectionFromTransactionsPage<BaseWalletTransaction>(
+          result,
           paginationArgs,
         )
       },
