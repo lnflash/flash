@@ -193,4 +193,49 @@ describe("recordAbuseStrike", () => {
       )
     })
   })
+
+  describe('maxMode: "log-only" (an API-key caller)', () => {
+    const capped = (reason = AbuseStrikeReasons.foreignWalletSend) =>
+      recordAbuseStrike({ accountId, reason, maxMode: "log-only" })
+
+    it("in enforce, counts and reports but never locks or revokes keys", async () => {
+      expect(await capped()).toBe("would-lock")
+
+      expect(mockConsume).toHaveBeenCalledWith(accountId)
+      expect(mockFindById).not.toHaveBeenCalled()
+      expect(mockUpdateAccountStatus).not.toHaveBeenCalled()
+      expect(mockRevokeAll).not.toHaveBeenCalled()
+      expect(mockNotifyOpsEvent).toHaveBeenCalledTimes(1)
+      expect(mockNotifyOpsEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: "would-auto-lock",
+          step: "foreign-wallet-send",
+          meta: { mode: "log-only", configuredMode: "enforce", cappedTo: "log-only" },
+        }),
+      )
+    })
+
+    it.each([AbuseStrikeReasons.forgedId, AbuseStrikeReasons.invalidWithdrawalAmount])(
+      "%s is capped the same way",
+      async (reason) => {
+        expect(await capped(reason)).toBe("would-lock")
+        expect(mockUpdateAccountStatus).not.toHaveBeenCalled()
+        expect(mockRevokeAll).not.toHaveBeenCalled()
+      },
+    )
+
+    it("still only counts under the threshold", async () => {
+      mockConsume.mockResolvedValue(true)
+
+      expect(await capped()).toBe("counted")
+      expect(mockNotifyOpsEvent).not.toHaveBeenCalled()
+    })
+
+    it("does not count when the mode is off", async () => {
+      mockMode.mockReturnValue("off")
+
+      expect(await capped()).toBe("off")
+      expect(mockConsume).not.toHaveBeenCalled()
+    })
+  })
 })

@@ -1,4 +1,5 @@
 import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import CashoutManager from "@app/offers/CashoutManager"
 import { Cashout } from "@config"
 import { AccountCashoutHeldError } from "@domain/accounts"
@@ -47,7 +48,7 @@ const InitiateCashoutMutation = GT.Field({
   extensions: {
     complexity: 60,
   },
-  resolve: async (_, args, { domainAccount }: GraphQLPublicContextAuth) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     if (!Cashout.Enabled) return new NotImplementedError("Cashout feature is not enabled")
     if (!domainAccount) throw new Error("Authentication required")
 
@@ -66,6 +67,7 @@ const InitiateCashoutMutation = GT.Field({
       recordAbuseStrike({
         accountId: domainAccount.id,
         reason: AbuseStrikeReasons.forgedId,
+        maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
       })
     }
     // Expected, not a fault: this offer was already executed, by an earlier

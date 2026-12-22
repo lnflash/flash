@@ -1,4 +1,5 @@
 import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import { isNilUuid } from "@domain/shared"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
@@ -28,7 +29,7 @@ const bridgeInitiateWithdrawal = GT.Field({
   args: {
     input: { type: GT.NonNull(BridgeInitiateWithdrawalInput) },
   },
-  resolve: async (_, args, { domainAccount }: GraphQLPublicContextAuth) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     const { withdrawalId } = args.input
 
     if (!BridgeConfig.enabled) {
@@ -47,6 +48,7 @@ const bridgeInitiateWithdrawal = GT.Field({
         recordAbuseStrike({
           accountId: domainAccount.id,
           reason: AbuseStrikeReasons.forgedId,
+          maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
         })
       }
       return { errors: [mapAndParseErrorForGqlResponse(result)] }

@@ -24,7 +24,8 @@ import { updateAccountStatus } from "./update-account-status"
  * request, and by adding its name to `AbuseStrikeReasons`. Do NOT add anything
  * a real user can trigger by mistake (a wrong PIN, an over-limit amount, a
  * mistyped address, a well-formed id that is simply not found): the outcome
- * here is a locked account. One request earns at most one strike.
+ * here is a locked account. Each mutation field earns at most one strike (a
+ * document that aliases one mutation can earn one per alias).
  *
  * Strikes are counted per account in Redis (`rateLimits.abuseStrike`; the
  * default tolerates one an hour, so the second locks). Crossing the threshold:
@@ -34,6 +35,14 @@ import { updateAccountStatus } from "./update-account-status"
  *   enforce   locks the account with a comment that starts with
  *             `AUTO_LOCK_COMMENT_PREFIX` (what a reviewer searches for),
  *             revokes its API keys, and posts an `auto-locked` ops event.
+ *
+ * `maxMode: "log-only"` caps the mode for one strike: it is still counted and
+ * crossing the threshold still posts `would-auto-lock`, but nothing is locked
+ * and no key is revoked, whatever `abuseAutoLock.mode` says. The
+ * `foreign-wallet-send`, `forged-id` and `invalid-withdrawal-amount` sources
+ * pass it when the request carries an API key (`isApiKeySessionId`): a
+ * merchant script retrying a pasted wallet id must not lock itself and lose
+ * its keys.
  *
  * Unlocking is a person's decision, through the admin panel as for any lock.
  *
@@ -47,7 +56,8 @@ export const AbuseStrikeReasons = {
   invalidSendAmount: "invalid-send-amount",
   // A send or cash-out from a wallet that belongs to another account.
   foreignWalletSend: "foreign-wallet-send",
-  // A Bridge withdrawal amount that is zero, negative or malformed.
+  // A Bridge withdrawal amount that is negative, non-finite or malformed (an
+  // exact zero is refused without a strike).
   invalidWithdrawalAmount: "invalid-withdrawal-amount",
   // A malformed wallet or offer id, or the all-zero UUID as any id, on a
   // money call.
@@ -67,6 +77,9 @@ export type AbuseStrikeOutcome =
   | "already-inactive"
   | "failed"
 
+// The only cap there is: a strike that may count and report, never lock.
+export type AbuseStrikeMaxMode = "log-only"
+
 const fault = (error: Error, accountId: AccountId, step: string): "failed" => {
   recordExceptionInCurrentSpan({
     error,
@@ -81,15 +94,19 @@ const fault = (error: Error, accountId: AccountId, step: string): "failed" => {
 export const recordAbuseStrike = async ({
   accountId,
   reason,
+  maxMode,
 }: {
   accountId: AccountId
   reason: AbuseStrikeReason
+  maxMode?: AbuseStrikeMaxMode
 }): Promise<AbuseStrikeOutcome> => {
   try {
     // Inside the try: a config fault must not become an unhandled rejection
     // in a caller that fires this without awaiting it.
-    const mode = getAbuseAutoLockMode()
-    if (mode === "off") return "off"
+    const configuredMode = getAbuseAutoLockMode()
+    if (configuredMode === "off") return "off"
+    const mode =
+      maxMode === "log-only" && configuredMode === "enforce" ? "log-only" : configuredMode
 
     const strike = await RedisRateLimitService({
       keyPrefix: RateLimitPrefix.abuseStrike,
@@ -108,7 +125,7 @@ export const recordAbuseStrike = async ({
         status: "pending",
         accountId,
         step: reason,
-        meta: { mode },
+        meta: maxMode ? { mode, configuredMode, cappedTo: maxMode } : { mode },
       })
       return "would-lock"
     }

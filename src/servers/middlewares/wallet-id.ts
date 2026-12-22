@@ -6,6 +6,7 @@ import {
   AbuseStrikeReasons,
   recordAbuseStrike,
 } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import { mapError } from "@graphql/error-map"
 import { mutationFields, queryFields } from "@graphql/public"
 import { InvalidAccountError, InvalidWalletForAccountError } from "@domain/accounts"
@@ -43,7 +44,13 @@ const strike = (
   if (info?.parentType?.name !== "Mutation") return
   if (!MoneyMovingWalletMutations.has(info.fieldName)) return
   if (!context || !("domainAccount" in context) || !context.domainAccount) return
-  recordAbuseStrike({ accountId: context.domainAccount.id, reason })
+  recordAbuseStrike({
+    accountId: context.domainAccount.id,
+    reason,
+    // An API-key caller is a script that may retry a pasted id: count and
+    // report, never lock (docs/abuse-auto-lock.md).
+    maxMode: isApiKeySessionId(context.sessionId) ? "log-only" : undefined,
+  })
 }
 
 const validateWalletId = async (

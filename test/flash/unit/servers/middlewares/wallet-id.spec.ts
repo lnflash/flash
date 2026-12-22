@@ -113,6 +113,41 @@ describe("walletIdMiddleware abuse strikes", () => {
     },
   )
 
+  it("caps the strike at log-only for an API-key caller", async () => {
+    mockHasPermissions.mockResolvedValue(false)
+    const apiKeyContext = {
+      domainAccount: { id: accountId },
+      sessionId: "apikey:key-1",
+    } as unknown as GraphQLPublicContextAuth
+
+    await callMutation("intraLedgerPaymentSend", walletId, apiKeyContext)
+    await callMutation("lnInvoicePaymentSend", malformed(), apiKeyContext)
+
+    expect(mockRecordAbuseStrike).toHaveBeenNthCalledWith(1, {
+      accountId,
+      reason: "foreign-wallet-send",
+      maxMode: "log-only",
+    })
+    expect(mockRecordAbuseStrike).toHaveBeenNthCalledWith(2, {
+      accountId,
+      reason: "forged-id",
+      maxMode: "log-only",
+    })
+  })
+
+  it("does not cap the strike for an app session", async () => {
+    mockHasPermissions.mockResolvedValue(false)
+    const appContext = {
+      domainAccount: { id: accountId },
+      sessionId: "kratos-session-1",
+    } as unknown as GraphQLPublicContextAuth
+
+    await callMutation("intraLedgerPaymentSend", walletId, appContext)
+
+    expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+    expect(mockRecordAbuseStrike.mock.calls[0][0].maxMode).toBeUndefined()
+  })
+
   it("does not strike a well-formed walletId that matches no wallet", async () => {
     mockHasPermissions.mockResolvedValue(new CouldNotFindWalletFromIdError())
 

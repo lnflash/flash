@@ -254,7 +254,7 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000"
 describe("bridge withdrawal abuse strikes", () => {
   beforeEach(() => jest.clearAllMocks())
 
-  it.each(["-1", "0", "0.0", "0.0000001", "abc", "Infinity", "NaN", "1e3", "", " 50"])(
+  it.each(["-1", "-0", "0.0000001", "0.", "abc", "Infinity", "NaN", "1e3", "", " 50"])(
     "strikes the amount %p and does not reach the service",
     async (amount) => {
       const result = await resolveBridgeMutation(
@@ -271,6 +271,40 @@ describe("bridge withdrawal abuse strikes", () => {
       })
     },
   )
+
+  it.each(["0", "0.0", "0.00", "0.000000"])(
+    "refuses the exact zero %p without a strike",
+    async (amount) => {
+      const result = await resolveBridgeMutation(
+        BridgeRequestWithdrawalMutation as BridgeWithdrawalMutation,
+        { amount, externalAccountId: EXTERNAL_ACCOUNT_ID },
+      )
+
+      expect(result.errors).toHaveLength(1)
+      expect(BridgeService.requestWithdrawal).not.toHaveBeenCalled()
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    },
+  )
+
+  it("caps the strike at log-only for an API-key caller", async () => {
+    const apiKeyCtx = {
+      domainAccount: { id: ACCOUNT_ID, level: 2 },
+      sessionId: "apikey:key-1",
+    } as unknown as GraphQLPublicContextAuth
+
+    await (BridgeRequestWithdrawalMutation as BridgeWithdrawalMutation).resolve?.(
+      null,
+      { input: { amount: "-5", externalAccountId: EXTERNAL_ACCOUNT_ID } },
+      apiKeyCtx,
+      {} as never,
+    )
+
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      reason: "invalid-withdrawal-amount",
+      maxMode: "log-only",
+    })
+  })
 
   it("does not strike an amount below the minimum", async () => {
     const result = await resolveBridgeMutation(
