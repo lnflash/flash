@@ -3,7 +3,9 @@ import { normalizePaymentAmount } from "@graphql/shared/root/mutation"
 import {
   connectionArgs,
   connectionFromPaginatedArray,
+  connectionFromTransactionsPage,
   checkedConnectionArgs,
+  checkedTransactionsConnectionArgs,
 } from "@graphql/connections"
 import { mapError } from "@graphql/error-map"
 
@@ -22,6 +24,7 @@ import OnChainAddress from "../scalar/on-chain-address"
 
 import Lnurl from "../scalar/lnurl"
 
+import { getRequestBalanceForWallet } from "./request-balance"
 import { TransactionConnection } from "./transaction"
 import WalletSplit from "./wallet-split"
 
@@ -54,9 +57,11 @@ const BtcWallet = GT.Object<Wallet>({
       type: FractionalCentAmount,
       description:
         "Not denominated in sats. Null for external BTC wallets; no value shape is guaranteed for other BTC wallets.",
-      resolve: async (source) => {
+      resolve: async (source, _args, ctx, info) => {
         if (source.type === WalletType.External) return null
-        const balanceSats = await Wallets.getBalanceForWallet({
+        const balanceSats = await getRequestBalanceForWallet({
+          ctx,
+          info,
           walletId: source.id,
           currency: source.currency,
         })
@@ -81,7 +86,7 @@ const BtcWallet = GT.Object<Wallet>({
       type: TransactionConnection,
       args: connectionArgs,
       resolve: async (source, args) => {
-        const paginationArgs = checkedConnectionArgs(args)
+        const paginationArgs = checkedTransactionsConnectionArgs(args)
         if (paginationArgs instanceof Error) {
           throw paginationArgs
         }
@@ -97,9 +102,8 @@ const BtcWallet = GT.Object<Wallet>({
         // Non-null signal to type checker; consider fixing in PartialResult type
         if (!result?.slice) throw error
 
-        return connectionFromPaginatedArray<BaseWalletTransaction>(
-          result.slice,
-          result.total,
+        return connectionFromTransactionsPage<BaseWalletTransaction>(
+          result,
           paginationArgs,
         )
       },

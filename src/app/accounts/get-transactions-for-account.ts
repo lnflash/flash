@@ -2,7 +2,7 @@ import { AccountValidator } from "@domain/accounts"
 import { RepositoryError } from "@domain/errors"
 import { WalletsRepository } from "@services/mongoose"
 
-import { getTransactionsForWallets } from "../wallets"
+import { getTransactionsForWallets, TransactionsPage } from "../wallets"
 import { PartialResult } from "../partial-result"
 
 export const getTransactionsForAccountByWalletIds = async ({
@@ -13,7 +13,7 @@ export const getTransactionsForAccountByWalletIds = async ({
   account: Account
   walletIds: WalletId[]
   paginationArgs?: PaginationArgs
-}): Promise<PartialResult<PaginatedArray<BaseWalletTransaction>>> => {
+}): Promise<PartialResult<TransactionsPage<BaseWalletTransaction>>> => {
   const walletsRepo = WalletsRepository()
 
   const wallets: Wallet[] = []

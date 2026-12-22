@@ -55,7 +55,8 @@ import {
  * Bounded cost: at most MAX_PROVIDER_CALLS_PER_REQUEST IBEX calls per GraphQL
  * request, MAX_CONCURRENT_PROVIDER_CALLS of them in flight at once, each row
  * capped at LOOKUP_TIMEOUT_MS (a slow lookup returns null and finishes in the
- * background to warm the cache), and every definitive verdict cached per
+ * background to warm the cache; history does not wait for IBEX at all, see
+ * `waitForProvider`), and every definitive verdict cached per
  * (wallet, IBEX transaction id).
  */
 
@@ -167,12 +168,18 @@ const defaultDeps = (): FlashCounterpartyDeps => ({
   },
 })
 
+type Lookup = {
+  username: Promise<string | null>
+  // Resolves when the row turns out to need IBEX: no verdict is cached for it.
+  needsProvider: Promise<void>
+}
+
 type RequestState = {
   ownWalletIds?: Promise<Set<string> | Error>
   providerCallsLeft: number
   activeLookups: number
   waiting: Array<() => void>
-  results: Map<string, Promise<string | null>>
+  results: Map<string, Lookup>
 }
 
 // One state per GraphQL request, keyed by its context object.
@@ -619,11 +626,13 @@ const lookupUsername = async ({
   state,
   viewerAccountId,
   lookup,
+  onNeedsProvider,
 }: {
   deps: FlashCounterpartyDeps
   state: RequestState
   viewerAccountId: AccountId
   lookup: FlashCounterpartyLookup
+  onNeedsProvider: () => void
 }): Promise<string | null> => {
   if (!state.ownWalletIds) {
     state.ownWalletIds = deps
@@ -655,6 +664,7 @@ const lookupUsername = async ({
       })
     }
   } else {
+    onNeedsProvider()
     const verdict = await resolveUncached({ deps, state, lookup })
     if (verdict instanceof Indeterminate) return null
     if (verdict.cacheTtl) {
@@ -682,6 +692,9 @@ const lookupUsername = async ({
  * provider-call budget and dedupe are per request. Returns null for anything
  * it cannot prove, including a caller that is not signed in or does not own
  * the row's wallet.
+ *
+ * With `waitForProvider: false` a row that no earlier lookup has settled is null
+ * at once, while its lookup goes on and caches the answer for the next request.
  */
 export const getFlashCounterpartyUsername = async ({
   requestKey,
@@ -689,26 +702,42 @@ export const getFlashCounterpartyUsername = async ({
   lookup,
   deps = defaultDeps(),
   timeoutMs = LOOKUP_TIMEOUT_MS,
+  waitForProvider = true,
 }: {
   requestKey: object
   viewerAccountId: AccountId | undefined
   lookup: FlashCounterpartyLookup | undefined
   deps?: FlashCounterpartyDeps
   timeoutMs?: number
+  waitForProvider?: boolean
 }): Promise<string | null> => {
   if (!viewerAccountId || !lookup) return null
   const state = stateFor(requestKey)
   const dedupeKey = `${viewerAccountId}:${lookup.walletId}:${lookup.ibexTransactionId}`
   let result = state.results.get(dedupeKey)
   if (!result) {
-    result = lookupUsername({ deps, state, viewerAccountId, lookup }).catch((error) => {
+    let onNeedsProvider: () => void = () => undefined
+    const needsProvider = new Promise<void>((resolve) => {
+      onNeedsProvider = resolve
+    })
+    const username = lookupUsername({
+      deps,
+      state,
+      viewerAccountId,
+      lookup,
+      onNeedsProvider,
+    }).catch((error) => {
       baseLogger.warn(
         { error, ibexTransactionId: lookup.ibexTransactionId },
         "flashCounterparty: lookup failed",
       )
       return null
     })
+    result = { username, needsProvider }
     state.results.set(dedupeKey, result)
   }
-  return withTimeout(result, timeoutMs, null)
+  const answer = waitForProvider
+    ? result.username
+    : Promise.race([result.username, result.needsProvider.then(() => null)])
+  return withTimeout(answer, timeoutMs, null)
 }

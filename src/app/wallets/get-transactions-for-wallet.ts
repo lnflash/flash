@@ -1,5 +1,6 @@
 import { PartialResult } from "@app/partial-result"
 import { GridConfig } from "@config"
+import { InvalidPaginationArgumentsError } from "@domain/ledger"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
 import { OnChainNetwork, TxStatus } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
@@ -14,6 +15,23 @@ import {
 import { GResponse200 } from "ibex-client"
 import { ConnectionArguments } from "graphql-relay"
 
+import {
+  START_OF_HISTORY,
+  decodeIbexHistoryCursor,
+  encodeIbexHistoryCursor,
+} from "./ibex-history-cursor"
+import { readIbexHistoryPage } from "./ibex-history-page"
+
+// A page of history. `page` is set when the rows were read as one page of a
+// longer list, with a cursor for each row of `slice`.
+export type TransactionsPage<T> = PaginatedArray<T> & {
+  page?: {
+    cursors: string[]
+    endCursor: string | null
+    hasNextPage: boolean
+  }
+}
+
 export const getTransactionsForWallets = async ({
   wallets,
   paginationArgs,
@@ -24,11 +42,20 @@ export const getTransactionsForWallets = async ({
   // ENG-925: prepend the wallets' unconfirmed on-chain receives. Off for
   // exports, which list settled history only.
   includePendingOnChain?: boolean
-}): Promise<PartialResult<PaginatedArray<IbexTransaction>>> => {
-  const walletIds = wallets.map((wallet) => wallet.id)
+}): Promise<PartialResult<TransactionsPage<IbexTransaction>>> => {
+  // `last` reads the oldest rows, and no limit at all reads everything (the
+  // export): neither pages.
+  if (paginationArgs?.first != null && paginationArgs.last == null) {
+    return getTransactionsPage({
+      wallets,
+      first: paginationArgs.first,
+      after: paginationArgs.after ?? undefined,
+      includePendingOnChain,
+    })
+  }
 
   const ibexCalls = await Promise.all(
-    walletIds.map((id) =>
+    wallets.map(({ id }) =>
       Ibex.getAccountTransactions({
         account_id: id,
         ...toIbexPaginationArgs(paginationArgs),
@@ -37,11 +64,10 @@ export const getTransactionsForWallets = async ({
   )
 
   const ibexRows = ibexCalls.flatMap((resp) => (resp instanceof IbexError ? [] : resp))
-  const settled = toWalletTransactions(ibexRows)
   const labelled = await labelCardLoadHistory({
     wallets,
     ibexRows,
-    transactions: settled,
+    transactions: toWalletTransactions(ibexRows),
   })
 
   const pending =
@@ -54,6 +80,72 @@ export const getTransactionsForWallets = async ({
   return PartialResult.ok({
     slice: transactions,
     total: transactions.length,
+  })
+}
+
+const getTransactionsPage = async ({
+  wallets,
+  first,
+  after,
+  includePendingOnChain,
+}: {
+  wallets: Wallet[]
+  first: number
+  after: string | undefined
+  includePendingOnChain: boolean
+}): Promise<PartialResult<TransactionsPage<IbexTransaction>>> => {
+  const position = after === undefined ? undefined : decodeIbexHistoryCursor(after)
+  if (after !== undefined && !position) {
+    return PartialResult.err(new InvalidPaginationArgumentsError())
+  }
+
+  const history = await readIbexHistoryPage({
+    walletIds: wallets.map(({ id }) => id),
+    first,
+    after: position,
+  })
+  if (history instanceof IbexError) return PartialResult.err(history)
+
+  const pending =
+    includePendingOnChain && !position
+      ? (
+          await listPendingOnChainReceives({
+            wallets,
+            settledRows: [...history.entries.map(({ row }) => row), ...history.lookahead],
+          })
+        ).slice(0, first)
+      : []
+
+  // Pending rows take their places in the page; the settled rows they push out
+  // open the next one.
+  const entries = history.entries.slice(0, first - pending.length)
+  const settled = entries.flatMap(({ row, position }) =>
+    toWalletTransactions([row]).map((transaction) => ({ transaction, position })),
+  )
+  const labelled = await labelCardLoadHistory({
+    wallets,
+    ibexRows: entries.map(({ row }) => row),
+    transactions: settled.map(({ transaction }) => transaction),
+  })
+
+  const slice = [...pending, ...labelled]
+  const lastEntry = entries[entries.length - 1]
+  return PartialResult.ok({
+    slice,
+    total: slice.length,
+    page: {
+      cursors: [
+        // Nothing settled was shown yet at a pending row.
+        ...pending.map(() => encodeIbexHistoryCursor(START_OF_HISTORY)),
+        ...settled.map(({ position }) => encodeIbexHistoryCursor(position)),
+      ],
+      // Set even when every row of the page was left out of the list.
+      endCursor:
+        entries.length > 0 || pending.length > 0 || history.hasNextPage
+          ? encodeIbexHistoryCursor(lastEntry?.position ?? position ?? START_OF_HISTORY)
+          : null,
+      hasNextPage: history.hasNextPage || entries.length < history.entries.length,
+    },
   })
 }
 

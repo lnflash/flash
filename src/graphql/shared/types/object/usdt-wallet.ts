@@ -2,7 +2,9 @@ import { GT } from "@graphql/index"
 import {
   connectionArgs,
   connectionFromPaginatedArray,
+  connectionFromTransactionsPage,
   checkedConnectionArgs,
+  checkedTransactionsConnectionArgs,
 } from "@graphql/connections"
 import { normalizePaymentAmount } from "@graphql/shared/root/mutation"
 import { mapError } from "@graphql/error-map"
@@ -28,6 +30,7 @@ import OnChainAddress from "../scalar/on-chain-address"
 import Lnurl from "../scalar/lnurl"
 
 import { resolveCashWalletHistoryWalletsForWalletObject } from "./cash-wallet-history"
+import { getRequestBalanceForWallet } from "./request-balance"
 import { TransactionConnection } from "./transaction"
 import WalletSplit, { resolveWalletSplits } from "./wallet-split"
 
@@ -62,8 +65,10 @@ const UsdtWallet = GT.Object<Wallet>({
       type: FractionalCentAmount,
       description:
         "USDT balance in US cents as a float (1 USDT = 100 cents). Up to 4 decimal places when backed by USDT; up to 8 if the balance is reported in USD.",
-      resolve: async (source) => {
-        const balance = await Wallets.getBalanceForWallet({
+      resolve: async (source, _args, ctx, info) => {
+        const balance = await getRequestBalanceForWallet({
+          ctx,
+          info,
           walletId: source.id,
           currency: source.currency,
         })
@@ -100,7 +105,7 @@ const UsdtWallet = GT.Object<Wallet>({
       type: TransactionConnection,
       args: connectionArgs,
       resolve: async (source, args, ctx) => {
-        const paginationArgs = checkedConnectionArgs(args)
+        const paginationArgs = checkedTransactionsConnectionArgs(args)
         if (paginationArgs instanceof Error) {
           throw paginationArgs
         }
@@ -120,11 +125,7 @@ const UsdtWallet = GT.Object<Wallet>({
 
         if (!result?.slice) throw error
 
-        return connectionFromPaginatedArray<IbexTransaction>(
-          result.slice,
-          result.total,
-          paginationArgs,
-        )
+        return connectionFromTransactionsPage<IbexTransaction>(result, paginationArgs)
       },
     },
     transactionsByAddress: {

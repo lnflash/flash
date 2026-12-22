@@ -41,7 +41,8 @@ const Transaction = GT.Object<WalletTransaction>({
         the payer on a receive, the payee on a send. Only set when the link is
         verified from Flash's own records for the signed-in account's wallet;
         null otherwise (external payment, unverifiable or older row, or a
-        counterparty without a public username).`,
+        counterparty without a public username). A row seen for the first time is
+        also null while it is looked up; ask again a few seconds later.`,
       resolve: (
         source: WalletTransaction,
         _args: unknown,
@@ -58,6 +59,8 @@ const Transaction = GT.Object<WalletTransaction>({
           requestKey: context,
           viewerAccountId: context.domainAccount.id,
           lookup: via.flashCounterpartyLookup,
+          // The list never waits for IBEX to name a row.
+          waitForProvider: false,
         })
       },
     },

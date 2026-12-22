@@ -1019,5 +1019,26 @@ describe("getFlashCounterpartyUsername", () => {
         counterpartyWalletId: BOB_USD,
       })
     })
+
+    it("does not wait for IBEX when asked not to, and answers the next request from the cache", async () => {
+      const w = world()
+      w.state.providerDelayMs = 20
+      const ask = () =>
+        getFlashCounterpartyUsername({
+          requestKey: {},
+          viewerAccountId: ALICE,
+          lookup: aliceSendLookup(),
+          deps: w.deps,
+          waitForProvider: false,
+        })
+
+      await expect(ask()).resolves.toBeNull()
+      expect(w.state.cache.size).toBe(0)
+
+      await new Promise((r) => setTimeout(r, 100))
+      const calls = w.state.providerCalls
+      await expect(ask()).resolves.toBe("bob")
+      expect(w.state.providerCalls).toBe(calls)
+    })
   })
 })
