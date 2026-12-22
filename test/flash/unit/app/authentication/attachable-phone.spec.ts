@@ -1,8 +1,9 @@
-import { refusePhoneReleasedByLockedAccount } from "@app/authentication/released-phone"
+import { checkPhoneIsAttachable } from "@app/authentication/attachable-phone"
 
 import {
   CouldNotFindAccountFromKratosIdError,
   InactiveAccountError,
+  InvalidPhoneNumber,
   RepositoryError,
 } from "@domain/errors"
 
@@ -22,7 +23,7 @@ const account = (...statuses: string[]) => ({
   statusHistory: statuses.map((status) => ({ status })),
 })
 
-describe("refusePhoneReleasedByLockedAccount", () => {
+describe("checkPhoneIsAttachable", () => {
   const listByDeletedPhone = jest.fn()
   const findByUserId = jest.fn()
 
@@ -36,7 +37,7 @@ describe("refusePhoneReleasedByLockedAccount", () => {
   it("passes a number no account ever released", async () => {
     listByDeletedPhone.mockResolvedValue([])
 
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBe(true)
+    expect(await checkPhoneIsAttachable(phone)).toBe(true)
     expect(listByDeletedPhone).toHaveBeenCalledWith(phone)
     expect(findByUserId).not.toHaveBeenCalled()
   })
@@ -48,9 +49,7 @@ describe("refusePhoneReleasedByLockedAccount", () => {
   ])("refuses a number released by an account that is %s", async (_, previous) => {
     findByUserId.mockResolvedValue(previous)
 
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBeInstanceOf(
-      InactiveAccountError,
-    )
+    expect(await checkPhoneIsAttachable(phone)).toBeInstanceOf(InactiveAccountError)
     expect(findByUserId).toHaveBeenCalledWith("previous-holder")
   })
 
@@ -65,8 +64,28 @@ describe("refusePhoneReleasedByLockedAccount", () => {
   ])("passes a number released by an account that is %s", async (_, previous) => {
     findByUserId.mockResolvedValue(previous)
 
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBe(true)
+    expect(await checkPhoneIsAttachable(phone)).toBe(true)
   })
+
+  it.each(["+4407911123456", "+49015112345678"])(
+    "refuses %s, another spelling of a number that may be locked",
+    async (variant) => {
+      expect(await checkPhoneIsAttachable(variant as PhoneNumber)).toBeInstanceOf(
+        InvalidPhoneNumber,
+      )
+      expect(listByDeletedPhone).not.toHaveBeenCalled()
+    },
+  )
+
+  // Standard spellings, including one with a leading zero that belongs there
+  // and US area codes the pinned metadata does not know.
+  it.each(["+447911123456", "+390612345678", "+2250708091011", "+19835550100"])(
+    "passes %s",
+    async (standard) => {
+      listByDeletedPhone.mockResolvedValue([])
+      expect(await checkPhoneIsAttachable(standard as PhoneNumber)).toBe(true)
+    },
+  )
 
   it("checks every previous holder, not only the first", async () => {
     listByDeletedPhone.mockResolvedValue([{ id: "a" }, { id: "b" }, { id: "c" }])
@@ -75,17 +94,15 @@ describe("refusePhoneReleasedByLockedAccount", () => {
       .mockResolvedValueOnce(account("active", "closed"))
       .mockResolvedValueOnce(account("active", "locked"))
 
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBeInstanceOf(
-      InactiveAccountError,
-    )
+    expect(await checkPhoneIsAttachable(phone)).toBeInstanceOf(InactiveAccountError)
   })
 
   it("refuses when either lookup fails", async () => {
     const down = new RepositoryError("mongo down")
     findByUserId.mockResolvedValue(down)
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBe(down)
+    expect(await checkPhoneIsAttachable(phone)).toBe(down)
 
     listByDeletedPhone.mockResolvedValue(down)
-    expect(await refusePhoneReleasedByLockedAccount(phone)).toBe(down)
+    expect(await checkPhoneIsAttachable(phone)).toBe(down)
   })
 })

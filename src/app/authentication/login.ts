@@ -63,7 +63,7 @@ import {
   rewardFailedLoginAttemptPerIpLimits,
   rewardFailedLoginAttemptPerLoginIdentifierLimits,
 } from "./ratelimits"
-import { refusePhoneReleasedByLockedAccount } from "./released-phone"
+import { checkPhoneIsAttachable } from "./attachable-phone"
 
 /**
  * A locked or closed account does not get a new session. Called on every login path for
@@ -154,8 +154,8 @@ export const loginWithPhoneToken = async ({
     // this branch exists because we currently make no difference between a registration and login
     addAttributesToCurrentSpan({ "login.newAccount": true })
 
-    const notReleased = await refusePhoneReleasedByLockedAccount(phone)
-    if (notReleased instanceof Error) return notReleased
+    const attachable = await checkPhoneIsAttachable(phone)
+    if (attachable instanceof Error) return attachable
 
     const phoneMetadata = await isAllowedToOnboard({ ip, phone })
     if (phoneMetadata instanceof Error) return phoneMetadata
@@ -225,8 +225,8 @@ export const loginWithPhoneCookie = async ({
     // this branch exists because we currently make no difference between a registration and login
     addAttributesToCurrentSpan({ "login.newAccount": true })
 
-    const notReleased = await refusePhoneReleasedByLockedAccount(phone)
-    if (notReleased instanceof Error) return notReleased
+    const attachable = await checkPhoneIsAttachable(phone)
+    if (attachable instanceof Error) return attachable
 
     const kratosResult = await authService.createIdentityWithCookie({ phone })
     if (kratosResult instanceof Error) return kratosResult
@@ -384,10 +384,10 @@ export const loginDeviceUpgradeWithPhone = async ({
     // a. create kratos account
     // b. and c. migrate account/user collection in mongo via kratos/registration webhook
 
-    const notReleased = await refusePhoneReleasedByLockedAccount(phone)
-    if (notReleased instanceof Error) {
-      notifyUpgradeFailed("upgrade-failed", notReleased)
-      return notReleased
+    const attachable = await checkPhoneIsAttachable(phone)
+    if (attachable instanceof Error) {
+      notifyUpgradeFailed("upgrade-failed", attachable)
+      return attachable
     }
 
     // check if account is upgradeable
