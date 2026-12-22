@@ -109,28 +109,17 @@ const getTransactionsPage = async ({
     after: position,
     toItem: (row): IbexTransaction | undefined => toWalletTransactions([row])[0],
   })
-  if (history instanceof IbexError && position) return PartialResult.err(history)
+  if (history instanceof IbexError) return PartialResult.err(history)
 
-  const settledRows =
-    history instanceof IbexError
-      ? []
-      : [...history.entries.map(({ row }) => row), ...history.lookahead]
   const pending =
     includePendingOnChain && !position
-      ? (await listPendingOnChainReceives({ wallets, settledRows })).slice(0, first)
+      ? (
+          await listPendingOnChainReceives({
+            wallets,
+            settledRows: [...history.entries.map(({ row }) => row), ...history.lookahead],
+          })
+        ).slice(0, first)
       : []
-
-  if (history instanceof IbexError) {
-    // Pending receives are our own records: show them, with the settled rows
-    // still to load.
-    if (pending.length === 0) return PartialResult.err(history)
-    const cursor = encodeIbexHistoryCursor({ until: Date.now(), wallets: {} })
-    return PartialResult.ok({
-      slice: pending,
-      total: pending.length,
-      page: { cursors: pending.map(() => cursor), endCursor: cursor, hasNextPage: true },
-    })
-  }
 
   // Pending rows take their places in the page; the settled rows they push out
   // open the next one.

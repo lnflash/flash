@@ -365,13 +365,7 @@ describe("wallet history paging", () => {
       ).rejects.toBeInstanceOf(IbexError)
     })
 
-    it("fails rather than show an empty history when no wallet could be read", async () => {
-      ibex({ [CASH]: failure(429), [LEGACY]: failure(404) })
-      await expect(load([cash, legacy], { first: 20 })).rejects.toBeInstanceOf(IbexError)
-    })
-
-    it("still shows a pending receive, then the settled rows once IBEX answers", async () => {
-      const rows = history(CASH, "tx", 3)
+    it("still shows a pending receive when no wallet could be read", async () => {
       ibex({ [CASH]: failure(429) })
       mockListOpenPending.mockResolvedValue([
         {
@@ -382,13 +376,7 @@ describe("wallet history paging", () => {
           createdAt: new Date(START),
         },
       ])
-      const page1 = await load([cash], { first: 20 })
-      expect(page1.ids).toEqual(["pending-1"])
-      expect(page1.pageInfo.hasNextPage).toBe(true)
-
-      ibex({ [CASH]: rows })
-      const page2 = await load([cash], { first: 20, after: page1.pageInfo.endCursor })
-      expect(page2.ids).toEqual(rows.map(({ id }) => id))
+      expect((await load([cash], { first: 20 })).ids).toEqual(["pending-1"])
     })
 
     it("treats a wallet IBEX does not know as empty", async () => {

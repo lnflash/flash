@@ -262,8 +262,7 @@ export type IbexHistoryPage<T> = {
  *
  * On the first page a wallet IBEX fails to answer for is left out, so the
  * others still show; the page then reports a next one, which asks for it
- * again. A later page fails instead, so that no rows are skipped silently, and
- * so does a first page with nothing to show: it is not an empty history.
+ * again. A later page fails instead, so that no rows are skipped silently.
  */
 export const readIbexHistoryPage = async <T>({
   walletIds,
@@ -289,10 +288,7 @@ export const readIbexHistoryPage = async <T>({
   )
 
   const failed = reads.find((read): read is IbexError => read instanceof IbexError)
-  const readAnyRows = reads.some(
-    (read) => !(read instanceof IbexError) && read.rows.length > 0,
-  )
-  if (failed && (after || !readAnyRows)) return failed
+  if (failed && after) return failed
 
   const queues = reads.flatMap((read, i) =>
     read instanceof IbexError ? [] : [{ walletId: walletIds[i], ...read, taken: 0 }],
@@ -344,6 +340,6 @@ export const readIbexHistoryPage = async <T>({
     endPosition: position,
     hasNextPage:
       queues.some((queue) => queue.taken < queue.rows.length || queue.hasMore) ||
-      failed !== undefined,
+      (failed !== undefined && entries.length > 0),
   }
 }
