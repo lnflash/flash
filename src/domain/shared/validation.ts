@@ -4,6 +4,20 @@ import { WalletCurrency } from "./primitives"
 export const UuidRegex =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
+// The all-zero ("nil") UUID, with or without hyphens. Flash never mints an id
+// like it and no record carries one, so a request that names it was written
+// by hand. Used by the abuse auto-lock (docs/abuse-auto-lock.md).
+const NilUuidRegex = /^0{8}-?0{4}-?0{4}-?0{4}-?0{12}$/
+
+export const isNilUuid = (value: unknown): boolean =>
+  typeof value === "string" && NilUuidRegex.test(value.trim())
+
+// True when `value` cannot be a Flash-minted UUID: not a string, the nil UUID,
+// or anything that fails `UuidRegex`. Only for ids Flash itself mints as UUIDs
+// (wallet ids, cash-out offer ids).
+export const isNilOrMalformedUuid = (value: unknown): boolean =>
+  typeof value !== "string" || isNilUuid(value) || !UuidRegex.test(value)
+
 // Note: do not export. This symbol should only be used to create Validated<T> in this module
 const validatedSymbol = Symbol("validated")
 

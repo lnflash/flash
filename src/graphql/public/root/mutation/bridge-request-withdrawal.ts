@@ -1,3 +1,6 @@
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
+import { isNilUuid } from "@domain/shared"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import IError from "@graphql/shared/types/abstract/error"
@@ -32,10 +35,23 @@ const bridgeRequestWithdrawal = GT.Field({
   args: {
     input: { type: GT.NonNull(BridgeRequestWithdrawalInput) },
   },
-  resolve: async (_, args, { domainAccount }: GraphQLPublicContextAuth) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     const { amount, externalAccountId } = args.input
 
-    if (!/^\d+(\.\d{1,6})?$/.test(amount) || parseFloat(amount) <= 0) {
+    const wellFormed = /^\d+(\.\d{1,6})?$/.test(amount)
+    if (!wellFormed || parseFloat(amount) <= 0) {
+      // A negative, non-finite or malformed amount is a hand-written request:
+      // it counts towards the abuse auto-lock. An exact zero ("0", "0.00") is
+      // refused without a strike: a USDT balance in fractional cents can round
+      // to "0.00" in the app. Below the minimum or above the balance is
+      // something a user types, and is not struck either. Fired, not awaited.
+      if (domainAccount && !wellFormed) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.invalidWithdrawalAmount,
+          maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+        })
+      }
       return {
         errors: [mapAndParseErrorForGqlResponse(new BridgeInvalidAmountError())],
       }
@@ -65,6 +81,14 @@ const bridgeRequestWithdrawal = GT.Field({
       externalAccountId,
     )
     if (result instanceof Error) {
+      // An all-zero external account id is never one the app was given.
+      if (isNilUuid(externalAccountId)) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.forgedId,
+          maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+        })
+      }
       return { errors: [mapAndParseErrorForGqlResponse(result)] }
     }
 

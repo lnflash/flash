@@ -1,9 +1,11 @@
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import CashoutManager from "@app/offers/CashoutManager"
 import { Cashout } from "@config"
 import { AccountCashoutHeldError } from "@domain/accounts"
 import { OfferAlreadyExecuted } from "@domain/cache"
 import { NotImplementedError } from "@domain/errors"
-import { ErrorLevel } from "@domain/shared"
+import { ErrorLevel, isNilOrMalformedUuid } from "@domain/shared"
 import { InternalServerError } from "@graphql/error"
 import { mapToGqlErrorList } from "@graphql/error-map"
 import { GT } from "@graphql/index"
@@ -46,7 +48,7 @@ const InitiateCashoutMutation = GT.Field({
   extensions: {
     complexity: 60,
   },
-  resolve: async (_, args, { domainAccount }: GraphQLPublicContextAuth) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     if (!Cashout.Enabled) return new NotImplementedError("Cashout feature is not enabled")
     if (!domainAccount) throw new Error("Authentication required")
 
@@ -57,6 +59,17 @@ const InitiateCashoutMutation = GT.Field({
     }
 
     const offer = await CashoutManager.executeCashout(offerId, walletId, domainAccount.id)
+    // Offer ids are minted with randomUUID(); the app only replays one it was
+    // given. A malformed or all-zero one is a hand-written request and counts
+    // towards the abuse auto-lock. A well-formed id that has expired or was
+    // never issued (a stale offer) does not. Fired, not awaited.
+    if (offer instanceof Error && isNilOrMalformedUuid(offerId)) {
+      recordAbuseStrike({
+        accountId: domainAccount.id,
+        reason: AbuseStrikeReasons.forgedId,
+        maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+      })
+    }
     // Expected, not a fault: this offer was already executed, by an earlier
     // call or a concurrent duplicate. Return the typed code so the client can
     // ask for a new offer, and keep it out of the Critical exception stream.

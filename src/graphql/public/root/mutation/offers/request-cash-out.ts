@@ -1,6 +1,9 @@
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import CashoutManager from "@app/offers/CashoutManager"
 import { Cashout } from "@config"
 import { NotImplementedError } from "@domain/errors"
+import { isNilUuid } from "@domain/shared"
 import { mapToGqlErrorList } from "@graphql/error-map"
 import { GT } from "@graphql/index"
 import CashoutOffer from "@graphql/public/types/object/cashout-offer"
@@ -49,7 +52,7 @@ const RequestCashoutMutation = GT.Field({
   extensions: {
     complexity: 120,
   },
-  resolve: async (_, args, { domainAccount }: GraphQLPublicContextAuth) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     if (!Cashout.Enabled) return new NotImplementedError("Cashout feature is not enabled")
     if (!domainAccount) throw new Error("Authentication required")
 
@@ -66,7 +69,19 @@ const RequestCashoutMutation = GT.Field({
       bankAccountId,
       domainAccount.id,
     )
-    if (offer instanceof Error) return { errors: mapToGqlErrorList(offer) }
+    if (offer instanceof Error) {
+      // ERPNext bank account names are not UUIDs, so only the all-zero UUID is
+      // certain to be hand-written; it counts towards the abuse auto-lock.
+      // Fired, not awaited.
+      if (isNilUuid(bankAccountId)) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.forgedId,
+          maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+        })
+      }
+      return { errors: mapToGqlErrorList(offer) }
+    }
 
     return {
       errors: [],
