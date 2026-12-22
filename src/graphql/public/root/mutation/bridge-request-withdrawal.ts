@@ -1,3 +1,5 @@
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isNilUuid } from "@domain/shared"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import IError from "@graphql/shared/types/abstract/error"
@@ -36,6 +38,17 @@ const bridgeRequestWithdrawal = GT.Field({
     const { amount, externalAccountId } = args.input
 
     if (!/^\d+(\.\d{1,6})?$/.test(amount) || parseFloat(amount) <= 0) {
+      // The app sends a positive amount with two decimals and disables the
+      // button at zero, so a zero, negative or malformed amount is a
+      // hand-written request: it counts towards the abuse auto-lock. Below the
+      // minimum or above the balance is something a user types, and is not.
+      // Fired, not awaited.
+      if (domainAccount) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.invalidWithdrawalAmount,
+        })
+      }
       return {
         errors: [mapAndParseErrorForGqlResponse(new BridgeInvalidAmountError())],
       }
@@ -65,6 +78,13 @@ const bridgeRequestWithdrawal = GT.Field({
       externalAccountId,
     )
     if (result instanceof Error) {
+      // An all-zero external account id is never one the app was given.
+      if (isNilUuid(externalAccountId)) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.forgedId,
+        })
+      }
       return { errors: [mapAndParseErrorForGqlResponse(result)] }
     }
 

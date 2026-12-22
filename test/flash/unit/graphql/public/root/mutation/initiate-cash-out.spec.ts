@@ -22,6 +22,12 @@ jest.mock("@services/tracing", () => ({
   recordExceptionInCurrentSpan: (...args: unknown[]) => mockRecordException(...args),
 }))
 
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { forgedId: "forged-id" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
+
 jest.mock("@services/logger", () => ({
   baseLogger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }))
@@ -32,7 +38,7 @@ import { ErrorLevel } from "@domain/shared"
 import { InternalServerError } from "@graphql/error"
 import InitiateCashoutMutation from "@graphql/public/root/mutation/offers/initiate-cash-out"
 
-const offerId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+const offerId = "aaaaaaaa-bbbb-4ccc-9ddd-eeeeeeeeeeee"
 const walletId = "11111111-1111-4111-8111-111111111111"
 const accountId = "64df1a2b3c4d5e6f78901234" as AccountId
 const context = { domainAccount: { id: accountId } }
@@ -46,10 +52,10 @@ type Resolvable = {
   ) => Promise<unknown>
 }
 
-const initiateCashout = () =>
+const initiateCashout = (input: { offerId: string } = { offerId }) =>
   (InitiateCashoutMutation as unknown as Resolvable).resolve(
     null,
-    { input: { offerId, walletId } },
+    { input: { offerId: input.offerId, walletId } },
     context,
     {} as never,
   )
@@ -118,5 +124,48 @@ describe("initiateCashout resolver", () => {
     expect(mockRecordException).toHaveBeenCalledWith(
       expect.objectContaining({ error: notFound, level: ErrorLevel.Critical }),
     )
+  })
+
+  describe("abuse strikes", () => {
+    it.each([
+      ["the all-zero UUID", "00000000-0000-0000-0000-000000000000"],
+      ["a non-UUID", "offer-1"],
+      ["an injection attempt", "*"],
+    ])("strikes %s as offerId", async (_label, forged) => {
+      mockExecuteCashout.mockResolvedValue(new OfferNotFound())
+
+      const result = await initiateCashout({ offerId: forged })
+
+      expect(result).toBeInstanceOf(InternalServerError)
+      expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+      expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+        accountId,
+        reason: "forged-id",
+      })
+    })
+
+    it("does not strike a well-formed offer that expired or was never issued", async () => {
+      mockExecuteCashout.mockResolvedValue(new OfferNotFound())
+
+      await initiateCashout()
+
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    })
+
+    it("does not strike an offer that was already executed", async () => {
+      mockExecuteCashout.mockResolvedValue(new OfferAlreadyExecuted())
+
+      await initiateCashout()
+
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    })
+
+    it("does not strike a successful cash-out", async () => {
+      mockExecuteCashout.mockResolvedValue({ cashoutId: "ACC-CSH-2026-00001" })
+
+      await initiateCashout()
+
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    })
   })
 })

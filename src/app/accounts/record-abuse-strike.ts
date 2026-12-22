@@ -19,12 +19,12 @@ import { updateAccountStatus } from "./update-account-status"
  *
  * A STRIKE is a request the Flash apps cannot produce: only a hand-written
  * client sends it, so it says something about the caller and nothing about a
- * confused user. Today there is one source, a send with an invalid amount
- * (zero, negative, non-finite, fractional sats) refused by the send guard. Add
+ * confused user. The sources are listed in docs/abuse-auto-lock.md. Add
  * a source by calling `recordAbuseStrike` from the place that refuses the
  * request, and by adding its name to `AbuseStrikeReasons`. Do NOT add anything
  * a real user can trigger by mistake (a wrong PIN, an over-limit amount, a
- * mistyped address): the outcome here is a locked account.
+ * mistyped address, a well-formed id that is simply not found): the outcome
+ * here is a locked account. One request earns at most one strike.
  *
  * Strikes are counted per account in Redis (`rateLimits.abuseStrike`; the
  * default tolerates one an hour, so the second locks). Crossing the threshold:
@@ -43,7 +43,15 @@ import { updateAccountStatus } from "./update-account-status"
  */
 
 export const AbuseStrikeReasons = {
+  // The send guard refused a zero, negative, non-finite or fractional amount.
   invalidSendAmount: "invalid-send-amount",
+  // A send or cash-out from a wallet that belongs to another account.
+  foreignWalletSend: "foreign-wallet-send",
+  // A Bridge withdrawal amount that is zero, negative or malformed.
+  invalidWithdrawalAmount: "invalid-withdrawal-amount",
+  // A malformed wallet or offer id, or the all-zero UUID as any id, on a
+  // money call.
+  forgedId: "forged-id",
 } as const
 
 export type AbuseStrikeReason =
@@ -52,12 +60,7 @@ export type AbuseStrikeReason =
 export const AUTO_LOCK_COMMENT_PREFIX = "auto-lock:"
 
 export type AbuseStrikeOutcome =
-  | "off"
-  | "counted"
-  | "would-lock"
-  | "locked"
-  | "already-inactive"
-  | "failed"
+  "off" | "counted" | "would-lock" | "locked" | "already-inactive" | "failed"
 
 const fault = (error: Error, accountId: AccountId, step: string): "failed" => {
   recordExceptionInCurrentSpan({
@@ -77,10 +80,12 @@ export const recordAbuseStrike = async ({
   accountId: AccountId
   reason: AbuseStrikeReason
 }): Promise<AbuseStrikeOutcome> => {
-  const mode = getAbuseAutoLockMode()
-  if (mode === "off") return "off"
-
   try {
+    // Inside the try: a config fault must not become an unhandled rejection
+    // in a caller that fires this without awaiting it.
+    const mode = getAbuseAutoLockMode()
+    if (mode === "off") return "off"
+
     const strike = await RedisRateLimitService({
       keyPrefix: RateLimitPrefix.abuseStrike,
       limitOptions: getAbuseStrikeLimits(),

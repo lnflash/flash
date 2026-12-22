@@ -5,15 +5,36 @@ flags it for review. Code: `src/app/accounts/record-abuse-strike.ts`.
 
 ## What counts as a strike
 
-A request only a hand-written client sends. Today there is one source:
+A request only a hand-written client sends. Each is raised where the request is
+already refused, is fired without being awaited (it never changes or delays the
+response), and one request earns at most one strike.
 
-| reason                | where it is raised                                              |
-| --------------------- | --------------------------------------------------------------- |
-| `invalid-send-amount` | the send guard refuses a zero, negative or malformed amount     |
+| reason                      | where it is raised                                                                                                                                                                                                                                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-send-amount`       | the send guard refuses a zero, negative or malformed amount (`src/app/payments/authorize-send.ts`)                                                                                                                                                                                                                                                              |
+| `foreign-wallet-send`       | the wallet-id middleware refuses a send or cash-out whose `walletId` belongs to another account: every on-chain, Lightning, LNURL and intraledger send mutation (BTC and USD, send-all included), `requestCashout` and `initiateCashout` (`src/servers/middlewares/wallet-id.ts`)                                                                                  |
+| `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is zero, negative, non-finite or not a plain decimal with at most 6 places                                                                                                                                                                                                                                      |
+| `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; the all-zero UUID as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
+
+Not strikes, because a real user of the apps can cause them: a wrong PIN, an
+amount over a limit or the balance, an amount below the Bridge minimum, a
+mistyped address, an unknown but well-formed recipient, and any well-formed id
+that is simply not found (a stale offer, an expired withdrawal, a bank account
+removed in ERPNext, a wallet id that matches no wallet). Only the all-zero UUID
+is struck regardless, because no Flash record carries it. Queries and mutations
+that move no money out (invoice and address creation) are never struck.
+
+A `foreign-wallet-send` can come from an app holding a stale wallet id after an
+account switch, which is why the threshold stays at two strikes an hour.
 
 Add a source by calling `recordAbuseStrike` where the request is refused. Never
 add something a real user can do by mistake (wrong PIN, over-limit amount,
 mistyped address): the outcome is a locked account.
+
+To read an account's strike count (on TEST, say), look at the Redis key
+`abuse_strike:<accountId>`, written by the rate limiter
+(`RateLimitPrefix.abuseStrike`); it expires `duration` seconds after the first
+strike.
 
 ## Threshold
 

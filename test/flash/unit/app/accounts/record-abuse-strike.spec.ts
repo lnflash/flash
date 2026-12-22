@@ -167,5 +167,30 @@ describe("recordAbuseStrike", () => {
 
       expect(await strike()).toBe("failed")
     })
+
+    // Callers fire it without awaiting: a config fault must resolve, not reject.
+    it("a fault reading the mode is caught", async () => {
+      mockMode.mockImplementation(() => {
+        throw new Error("bad config")
+      })
+
+      await expect(strike()).resolves.toBe("failed")
+      expect(mockConsume).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("the new sources lock the same way", () => {
+    it.each([
+      AbuseStrikeReasons.foreignWalletSend,
+      AbuseStrikeReasons.invalidWithdrawalAmount,
+      AbuseStrikeReasons.forgedId,
+    ])("%s names itself in the lock comment", async (reason) => {
+      expect(await recordAbuseStrike({ accountId, reason })).toBe("locked")
+      expect(mockUpdateAccountStatus).toHaveBeenCalledWith(
+        expect.objectContaining({
+          comment: `${AUTO_LOCK_COMMENT_PREFIX} repeated ${reason}; review before unlocking`,
+        }),
+      )
+    })
   })
 })
