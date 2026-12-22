@@ -32,7 +32,10 @@ export const AccountsIpsRepository = (): IAccountsIPsRepository => {
         { upsert: true },
       )
 
-      if (result.upsertedCount !== 1 && result.modifiedCount !== 1) {
+      // Matched, not modified: the app sends requests in parallel, and two that land
+      // in the same millisecond write the same lastConnection. Mongo then matches
+      // the row and changes nothing, which is not a failure.
+      if (result.upsertedCount !== 1 && result.matchedCount !== 1) {
         return new PersistError("Couldn't update ip for accountIp")
       }
 
