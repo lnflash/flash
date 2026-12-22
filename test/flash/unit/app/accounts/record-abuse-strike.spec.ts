@@ -1,5 +1,6 @@
 import {
   AUTO_LOCK_COMMENT_PREFIX,
+  AbuseStrikeReason,
   AbuseStrikeReasons,
   recordAbuseStrike,
 } from "@app/accounts/record-abuse-strike"
@@ -195,7 +196,7 @@ describe("recordAbuseStrike", () => {
   })
 
   describe('maxMode: "log-only" (an API-key caller)', () => {
-    const capped = (reason = AbuseStrikeReasons.foreignWalletSend) =>
+    const capped = (reason: AbuseStrikeReason = AbuseStrikeReasons.foreignWalletSend) =>
       recordAbuseStrike({ accountId, reason, maxMode: "log-only" })
 
     it("in enforce, counts and reports but never locks or revokes keys", async () => {
