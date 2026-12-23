@@ -141,9 +141,7 @@ export const checkAccountAgeForScopes = ({
   if (moneyScopes.length === 0) return true
 
   const allowedFrom = new Date(accountCreatedAt.getTime() + minAgeDays * MS_PER_DAY)
-  // Written so that an account with no recorded creation date counts as old:
-  // every new one gets a date from the schema.
-  if (!(allowedFrom.getTime() > Date.now())) return true
+  if (allowedFrom.getTime() <= Date.now()) return true
 
   return new AccountTooNewForApiKeyScopeError(
     `New accounts must wait ${minAgeDays} days before creating API keys with these scopes: ${moneyScopes.join(

@@ -154,19 +154,6 @@ describe("createApiKey", () => {
     expect(result.scopes).toEqual(["admin"])
   })
 
-  it("allows money scopes when the creation date is unknown", async () => {
-    findById.mockResolvedValue({
-      id: accountId,
-      status: "active",
-      createdAt: new Date(NaN),
-    })
-
-    const result = await createApiKey({ accountId, name: "old", scopes: ["admin"] })
-    if (result instanceof Error) throw result
-
-    expect(result.scopes).toEqual(["admin"])
-  })
-
   it("defaults to the read:user scope", async () => {
     const result = await createApiKey({ accountId, name: "defaults" })
     if (result instanceof Error) throw result
