@@ -15,7 +15,11 @@ import { notifyOpsEvent, toDisplayAmount } from "@services/alerts/ops-events"
 import { EmailService } from "@services/email"
 import ErpNext from "@services/frappe/ErpNext"
 import { getFlashFeeDiscountPercent } from "@services/frappe/fee-discounts"
-import { BankAccountQueryError, ExchangeRateQueryError } from "@services/frappe/errors"
+import {
+  BankAccountQueryError,
+  BankAccountUpgradeRequiredError,
+  ExchangeRateQueryError,
+} from "@services/frappe/errors"
 import { AccountsRepository, WalletsRepository } from "@services/mongoose"
 
 import { capCashoutServiceFee } from "./fee-cap"
@@ -74,7 +78,7 @@ const CashoutManager = {
     if (account instanceof RepositoryError) return new ValidationError(account)
     // A cash-out hold (ENG-889) refuses before any invoice or offer exists.
     if (account.cashoutHold) return new AccountCashoutHeldError()
-    if (!account.erpParty) return new Error("Could not find erpParty for account")
+    if (!account.erpParty) return new BankAccountUpgradeRequiredError()
 
     // Source (user) and destination (Flash bank-owner) wallets are resolved from the
     // cutover guard — not from the client-supplied walletId, which is trusted only for
