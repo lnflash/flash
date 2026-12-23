@@ -5,5 +5,8 @@ export const getApiKeyConfig = () => {
     maxKeysPerAccount: yamlConfig.apiKeys?.maxKeysPerAccount ?? 10,
     // Requests/minute applied to keys without a per-key rateLimitPerMinute
     defaultRequestsPerMinute: yamlConfig.apiKeys?.defaultRequestsPerMinute ?? 120,
+    // Days an account must exist before it can create a key that can move money
+    minAccountAgeDaysForMoneyScopes:
+      yamlConfig.apiKeys?.minAccountAgeDaysForMoneyScopes ?? 7,
   }
 }

@@ -400,6 +400,7 @@ type YamlSchema = {
   apiKeys?: {
     maxKeysPerAccount?: number
     defaultRequestsPerMinute?: number
+    minAccountAgeDaysForMoneyScopes?: number
   }
 }
 

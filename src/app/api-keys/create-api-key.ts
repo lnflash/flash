@@ -1,6 +1,7 @@
 import { getApiKeyConfig } from "@config"
 import {
   MaxApiKeysPerAccountError,
+  checkAccountAgeForScopes,
   checkedToApiKeyIpConstraints,
   checkedToApiKeyName,
   checkedToApiKeyRateLimit,
@@ -64,6 +65,15 @@ export const createApiKey = async ({
   const isActive = AccountValidator(account).isActive()
   if (isActive instanceof Error) return isActive
 
+  const { maxKeysPerAccount, minAccountAgeDaysForMoneyScopes } = getApiKeyConfig()
+
+  const isOldEnough = checkAccountAgeForScopes({
+    scopes: checkedScopes,
+    accountCreatedAt: account.createdAt,
+    minAgeDays: minAccountAgeDaysForMoneyScopes,
+  })
+  if (isOldEnough instanceof Error) return isOldEnough
+
   // Enforce per-account key limit (prevent abuse)
   const apiKeysRepo = ApiKeysRepository()
   const existingKeys = await apiKeysRepo.findByAccountId(accountId)
@@ -71,7 +81,6 @@ export const createApiKey = async ({
     return existingKeys
   }
 
-  const { maxKeysPerAccount } = getApiKeyConfig()
   if (existingKeys.length >= maxKeysPerAccount) {
     return new MaxApiKeysPerAccountError(
       `Maximum number of API keys (${maxKeysPerAccount}) reached. Please revoke unused keys.`,

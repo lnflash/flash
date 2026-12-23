@@ -294,6 +294,7 @@ export const mapError = (error: Error): CustomApolloError => {
     case "InvalidApiKeyIpConstraintError":
     case "InvalidApiKeyRateLimitError":
     case "InvalidApiKeyFormatError":
+    case "AccountTooNewForApiKeyScopeError":
     case "MaxApiKeysPerAccountError":
     case "InsufficientApiKeyScopeError":
       message = error.message

@@ -2,6 +2,7 @@ import { createHash } from "crypto"
 
 import { createApiKey } from "@app/api-keys"
 import {
+  AccountTooNewForApiKeyScopeError,
   InvalidApiKeyNameError,
   InvalidApiKeyRateLimitError,
   InvalidApiKeyScopeError,
@@ -14,7 +15,10 @@ import { AccountsRepository } from "@services/mongoose"
 import { ApiKeysRepository } from "@services/mongoose/api-keys"
 
 jest.mock("@config", () => ({
-  getApiKeyConfig: jest.fn(() => ({ maxKeysPerAccount: 3 })),
+  getApiKeyConfig: jest.fn(() => ({
+    maxKeysPerAccount: 3,
+    minAccountAgeDaysForMoneyScopes: 7,
+  })),
 }))
 
 jest.mock("@services/tracing", () => ({
@@ -37,6 +41,13 @@ const mockedApiKeysRepository = ApiKeysRepository as jest.MockedFunction<
 
 const accountId = "account-id" as AccountId
 
+const DAY = 24 * 60 * 60 * 1000
+const accountAged = (ms: number) => ({
+  id: accountId,
+  status: "active",
+  createdAt: new Date(Date.now() - ms),
+})
+
 const findById = jest.fn()
 
 describe("createApiKey", () => {
@@ -45,7 +56,7 @@ describe("createApiKey", () => {
   let revoke: jest.Mock
 
   beforeEach(() => {
-    findById.mockResolvedValue({ id: accountId, status: "active" })
+    findById.mockResolvedValue(accountAged(30 * DAY))
     ;(AccountsRepository as jest.Mock).mockReturnValue({ findById })
     create = jest.fn().mockImplementation(async (newKey: NewApiKey) => ({
       id: toApiKeyId("record-id"),
@@ -88,6 +99,59 @@ describe("createApiKey", () => {
     expect(persisted.hashedKey).toMatch(/^[0-9a-f]{64}$/)
     expect(JSON.stringify(persisted)).not.toContain(secret)
     expect(persisted.hashedKey).toBe(createHash("sha256").update(secret).digest("hex"))
+  })
+
+  describe("on an account younger than 7 days", () => {
+    beforeEach(() => findById.mockResolvedValue(accountAged(7 * DAY - 60_000)))
+
+    it.each([
+      [["write:wallet"]],
+      [["write:transactions"]],
+      [["admin"]],
+      [["read:wallet", "write:wallet"]],
+    ] as [ApiKeyScope[]][])("refuses the scopes %p", async (scopes) => {
+      const result = await createApiKey({ accountId, name: "too soon", scopes })
+
+      expect(result).toBeInstanceOf(AccountTooNewForApiKeyScopeError)
+      expect(create).not.toHaveBeenCalled()
+    })
+
+    it("allows read scopes and write:user", async () => {
+      const scopes: ApiKeyScope[] = [
+        "read:wallet",
+        "read:transactions",
+        "read:user",
+        "write:user",
+      ]
+      const result = await createApiKey({ accountId, name: "read only", scopes })
+      if (result instanceof Error) throw result
+
+      expect(result.scopes).toEqual(scopes)
+    })
+
+    it("names the scopes and the date in the error", async () => {
+      const createdAt = new Date()
+      findById.mockResolvedValue({ id: accountId, status: "active", createdAt })
+
+      const result = await createApiKey({
+        accountId,
+        name: "too soon",
+        scopes: ["read:user", "admin"],
+      })
+
+      const from = new Date(createdAt.getTime() + 7 * DAY).toISOString()
+      expect((result as Error).message).toContain("scopes: admin.")
+      expect((result as Error).message).toContain(from)
+    })
+  })
+
+  it("allows money scopes once the account is 7 days old", async () => {
+    findById.mockResolvedValue(accountAged(7 * DAY))
+
+    const result = await createApiKey({ accountId, name: "aged", scopes: ["admin"] })
+    if (result instanceof Error) throw result
+
+    expect(result.scopes).toEqual(["admin"])
   })
 
   it("defaults to the read:user scope", async () => {

@@ -105,6 +105,10 @@ Per-key request limiting lives in an express middleware (`src/servers/middleware
 
 Config: `apiKeys.defaultRequestsPerMinute` (default 120) and `apiKeys.maxKeysPerAccount` (default 10), read via `src/config/api-keys.ts`.
 
+## Account age for keys that can move money
+
+`createApiKey` refuses `write:wallet`, `write:transactions` and `admin` while the account is younger than `apiKeys.minAccountAgeDaysForMoneyScopes` (default 7, `0` turns the rule off). Attackers were creating full-access keys minutes after signing up, and most abuse strikes earned through a key only count, they never lock (see `docs/abuse-auto-lock.md`). Existing keys keep working and can be rotated.
+
 ## Observability
 
 **Metrics (ENG-103)**: prom-client counters on the default registry (`src/services/api-keys-metrics.ts`):

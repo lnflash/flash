@@ -527,10 +527,17 @@ export const AccountsRepository = (): IAccountsRepository => {
   }
 }
 
+// A record stored without `created_at` reads back as created right now, because
+// Mongoose fills in the schema default. Its ObjectId holds the real date.
+const createdAtOf = (result: AccountRecord): Date =>
+  result.$isDefault?.("created_at")
+    ? result._id.getTimestamp()
+    : new Date(result.created_at)
+
 const translateToAccount = (result: AccountRecord): Account => ({
   id: fromObjectId<AccountId>(result._id),
   uuid: result.id as AccountUuid,
-  createdAt: new Date(result.created_at),
+  createdAt: createdAtOf(result),
   defaultWalletId: result.defaultWalletId as WalletId,
   username: result.username as Username,
   npub: result.npub as Npub,

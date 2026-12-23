@@ -69,6 +69,8 @@ interface WalletInvoiceRecord {
 
 interface AccountRecord {
   _id: ObjectId
+  // From the Mongoose document: true when the value is the schema default.
+  $isDefault?: (path: string) => boolean
   id: string
   kratosUserId: string
 
