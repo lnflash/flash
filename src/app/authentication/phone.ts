@@ -19,6 +19,7 @@ import {
   rewardFailedLoginAttemptPerIpLimits,
   rewardFailedLoginAttemptPerLoginIdentifierLimits,
 } from "./ratelimits"
+import { checkPhoneIsAttachable } from "./attachable-phone"
 
 export const verifyPhone = async (args: {
   userId: UserId
@@ -84,6 +85,9 @@ const executeVerifyPhone = async ({
   if (user.phone) {
     return new PhoneAlreadyExistsError()
   }
+
+  const attachable = await checkPhoneIsAttachable(phone)
+  if (attachable instanceof Error) return attachable
 
   const update = await users.update({ ...user, phone })
   if (update instanceof Error) return update

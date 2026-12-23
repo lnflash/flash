@@ -77,5 +77,6 @@ type UserUpdateInput = Omit<Partial<User>, "language" | "createdAt"> & {
 interface IUsersRepository {
   findById(id: UserId): Promise<User | RepositoryError>
   findByPhone(phone: PhoneNumber): Promise<User | RepositoryError>
+  listByDeletedPhone(phone: PhoneNumber): Promise<User[] | RepositoryError>
   update(user: UserUpdateInput): Promise<User | RepositoryError>
 }

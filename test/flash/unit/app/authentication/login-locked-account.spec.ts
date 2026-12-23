@@ -1,4 +1,5 @@
 import {
+  loginDeviceUpgradeWithPhone,
   loginWithDevice,
   loginWithEmailCookie,
   loginWithEmailToken,
@@ -15,7 +16,8 @@ import {
   AuthWithUsernamePasswordDeviceIdService,
   IdentityRepository,
 } from "@services/kratos"
-import { AccountsRepository } from "@services/mongoose"
+import { AccountsRepository, UsersRepository } from "@services/mongoose"
+import { TwilioClient } from "@services/twilio"
 import { notifySecurityEvent } from "@app/notifications/send-security-notification"
 
 jest.mock("@app/accounts/create-account", () => ({
@@ -41,6 +43,7 @@ jest.mock("@services/kratos", () => ({
 
 jest.mock("@services/mongoose", () => ({
   AccountsRepository: jest.fn(),
+  UsersRepository: jest.fn(),
   WalletsRepository: jest.fn(),
 }))
 
@@ -74,6 +77,7 @@ jest.mock("@app/authentication/ratelimits", () => ({
 jest.mock("@config", () => ({
   getAccountsOnboardConfig: jest.fn(() => ({
     ipMetadataValidationSettings: { enabled: false },
+    phoneMetadataValidationSettings: { enabled: false },
   })),
 }))
 
@@ -225,5 +229,66 @@ describe("login refuses a locked account before any session is created", () => {
     await new Promise(setImmediate)
 
     expect(notifySecurityEvent).not.toHaveBeenCalled()
+  })
+
+  describe("a number released by a locked account", () => {
+    const listByDeletedPhone = jest.fn()
+    const upgradeToPhoneSchema = jest.fn()
+
+    const attachPaths: [string, () => Promise<unknown>][] = [
+      ["loginWithPhoneToken", () => loginWithPhoneToken({ phone, code, ip })],
+      ["loginWithPhoneCookie", () => loginWithPhoneCookie({ phone, code, ip })],
+      [
+        "loginDeviceUpgradeWithPhone",
+        () =>
+          loginDeviceUpgradeWithPhone({
+            phone,
+            code,
+            ip,
+            account: { id: "device-account", kratosUserId: USER_ID } as Account,
+          }),
+      ],
+    ]
+    const identityWrites = () => [
+      phoneAuth.createIdentityWithSession,
+      phoneAuth.createIdentityWithCookie,
+      upgradeToPhoneSchema,
+    ]
+
+    beforeEach(() => {
+      getUserIdFromIdentifier.mockResolvedValue(new IdentifierNotFoundError())
+      listByDeletedPhone.mockResolvedValue([{ id: "previous-holder" }])
+      ;(UsersRepository as jest.Mock).mockReturnValue({ listByDeletedPhone })
+      ;(TwilioClient as jest.Mock).mockReturnValue({
+        getCarrier: jest.fn().mockResolvedValue({}),
+      })
+      ;(AuthWithUsernamePasswordDeviceIdService as jest.Mock).mockReturnValue({
+        upgradeToPhoneSchema,
+      })
+      upgradeToPhoneSchema.mockResolvedValue(true)
+      phoneAuth.createIdentityWithSession.mockResolvedValue({ authToken: "t" })
+      phoneAuth.createIdentityWithCookie.mockResolvedValue({})
+    })
+
+    it.each(attachPaths)("%s: cannot open a new account", async (_, login) => {
+      findByUserId.mockResolvedValue({ status: "locked", statusHistory: [] })
+
+      expect(await login()).toBeInstanceOf(InactiveAccountError)
+      expect(findByUserId).toHaveBeenCalledWith("previous-holder")
+      for (const write of identityWrites()) expect(write).not.toHaveBeenCalled()
+    })
+
+    it.each(attachPaths)(
+      "%s: a number from an account closed by its owner still signs up",
+      async (_, login) => {
+        findByUserId.mockResolvedValue({
+          status: "closed",
+          statusHistory: [{ status: "active" }, { status: "closed" }],
+        })
+
+        expect(await login()).not.toBeInstanceOf(Error)
+        expect(identityWrites().filter((c) => c.mock.calls.length > 0)).toHaveLength(1)
+      },
+    )
   })
 })

@@ -43,6 +43,11 @@ export const updateUserPhone = async ({
   const user = await usersRepo.findById(kratosUserId)
   if (user instanceof Error) return user
 
+  // Keep the replaced number on record: sign-up looks there for numbers that
+  // belonged to a locked account.
+  if (user.phone && user.phone !== phone) {
+    user.deletedPhones = [...(user.deletedPhones ?? []), user.phone]
+  }
   user.phone = phone
   const result = await usersRepo.update(user)
   if (result instanceof Error) return result
