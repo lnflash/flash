@@ -1,6 +1,6 @@
 import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
 import { isApiKeySessionId } from "@domain/api-keys"
-import { isNilUuid } from "@domain/shared"
+import { isMadeUpUuid } from "@domain/shared"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import IError from "@graphql/shared/types/abstract/error"
@@ -81,8 +81,8 @@ const bridgeRequestWithdrawal = GT.Field({
       externalAccountId,
     )
     if (result instanceof Error) {
-      // An all-zero external account id is never one the app was given.
-      if (isNilUuid(externalAccountId)) {
+      // A made-up external account id is never one the app was given.
+      if (isMadeUpUuid(externalAccountId)) {
         recordAbuseStrike({
           accountId: domainAccount.id,
           reason: AbuseStrikeReasons.forgedId,

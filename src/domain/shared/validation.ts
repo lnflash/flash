@@ -12,6 +12,17 @@ const NilUuidRegex = /^0{8}-?0{4}-?0{4}-?0{4}-?0{12}$/
 export const isNilUuid = (value: unknown): boolean =>
   typeof value === "string" && NilUuidRegex.test(value.trim())
 
+// A UUID nobody was given: the nil UUID, or one whose first eight digits are all
+// the same (00000000-0000-4000-8000-000000000001, seen in an attack on
+// 2026-12-23). A random UUID starts that way about once in 270 million, so use
+// this only to count a strike on a call that was already refused, never to
+// refuse one.
+const RepeatedLeadUuidRegex =
+  /^([0-9a-f])\1{7}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i
+
+export const isMadeUpUuid = (value: unknown): boolean =>
+  typeof value === "string" && RepeatedLeadUuidRegex.test(value.trim())
+
 // True when `value` cannot be a Flash-minted UUID: not a string, the nil UUID,
 // or anything that fails `UuidRegex`. Only for ids Flash itself mints as UUIDs
 // (wallet ids, cash-out offer ids).

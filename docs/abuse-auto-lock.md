@@ -16,14 +16,14 @@ that aliases the same mutation several times can earn one strike per alias.
 | `invalid-invoice-amount` | `lnUsdInvoiceCreate` with a negative amount. Zero is not struck: it returns an invoice of open amount |
 | `foreign-wallet-send`       | the wallet-id middleware refuses a send or cash-out whose `walletId` belongs to another account: every on-chain, Lightning, LNURL and intraledger send mutation (BTC and USD, send-all included), `requestCashout` and `initiateCashout` (`src/servers/middlewares/wallet-id.ts`); also an `initiateCashout` with another account's offer (`src/app/offers/CashoutManager.ts`)                                                                                  |
 | `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is negative, non-finite or not a plain decimal with at most 6 places. An exact zero (`0`, `0.00`, `0.000000`) is refused without a strike, because an app USDT balance in fractional cents can round to `0.00`                                                                                                  |
-| `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; the all-zero UUID as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
+| `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; a made-up UUID (all zeros, or its first eight digits all the same) as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
 
 Not strikes, because a real user of the apps can cause them: a wrong PIN, an
 amount over a limit or the balance, an amount below the Bridge minimum, a
 mistyped address, an unknown but well-formed recipient, and any well-formed id
 that is simply not found (a stale offer, an expired withdrawal, a bank account
-removed in ERPNext, a wallet id that matches no wallet). Only the all-zero UUID
-is struck regardless, because no Flash record carries it. Queries and mutations
+removed in ERPNext, a wallet id that matches no wallet). Only a made-up UUID
+(`isMadeUpUuid`) is struck regardless, because no record is given one. Queries and mutations
 that move no money out (invoice and address creation) are not struck either,
 except a negative invoice amount.
 

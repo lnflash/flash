@@ -3,7 +3,7 @@ import { isApiKeySessionId } from "@domain/api-keys"
 import CashoutManager from "@app/offers/CashoutManager"
 import { Cashout } from "@config"
 import { NotImplementedError } from "@domain/errors"
-import { isNilUuid } from "@domain/shared"
+import { isMadeUpUuid } from "@domain/shared"
 import { mapToGqlErrorList } from "@graphql/error-map"
 import { GT } from "@graphql/index"
 import CashoutOffer from "@graphql/public/types/object/cashout-offer"
@@ -70,10 +70,10 @@ const RequestCashoutMutation = GT.Field({
       domainAccount.id,
     )
     if (offer instanceof Error) {
-      // ERPNext bank account names are not UUIDs, so only the all-zero UUID is
+      // ERPNext bank account names are not UUIDs, so only a made-up UUID is
       // certain to be hand-written; it counts towards the abuse auto-lock.
       // Fired, not awaited.
-      if (isNilUuid(bankAccountId)) {
+      if (isMadeUpUuid(bankAccountId)) {
         recordAbuseStrike({
           accountId: domainAccount.id,
           reason: AbuseStrikeReasons.forgedId,

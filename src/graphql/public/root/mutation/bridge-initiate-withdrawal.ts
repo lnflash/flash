@@ -1,6 +1,6 @@
 import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
 import { isApiKeySessionId } from "@domain/api-keys"
-import { isNilUuid } from "@domain/shared"
+import { isMadeUpUuid } from "@domain/shared"
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import IError from "@graphql/shared/types/abstract/error"
@@ -42,9 +42,9 @@ const bridgeInitiateWithdrawal = GT.Field({
 
     const result = await BridgeService.initiateWithdrawal(domainAccount.id, withdrawalId)
     if (result instanceof Error) {
-      // An all-zero withdrawal id is never one the app was given; it counts
+      // A made-up withdrawal id is never one the app was given; it counts
       // towards the abuse auto-lock. Fired, not awaited.
-      if (isNilUuid(withdrawalId)) {
+      if (isMadeUpUuid(withdrawalId)) {
         recordAbuseStrike({
           accountId: domainAccount.id,
           reason: AbuseStrikeReasons.forgedId,
