@@ -11,6 +11,7 @@ import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import { Wallets } from "@app/index"
 import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
 import { isApiKeySessionId } from "@domain/api-keys"
+import { InvalidUsdPaymentAmountError } from "@domain/shared"
 import { resolveCashWalletMutationWalletIdForAccount } from "@app/cash-wallet-cutover"
 import FractionalCentAmount from "@graphql/public/types/scalar/cent-amount-fraction"
 
@@ -58,17 +59,6 @@ const LnUsdInvoiceCreateMutation = GT.Field<null, GraphQLPublicContextAuth>({
       }
     }
 
-    // The apps cannot ask for a negative amount, so it counts towards the abuse
-    // auto-lock. Refused in addInvoiceForSelf. Fired, not awaited. Zero is not
-    // struck: it has always been answered with an invoice of open amount.
-    if (amount < 0) {
-      recordAbuseStrike({
-        accountId: domainAccount.id,
-        reason: AbuseStrikeReasons.invalidInvoiceAmount,
-        maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
-      })
-    }
-
     const routedWalletId = await resolveCashWalletMutationWalletIdForAccount({
       account: domainAccount,
       walletId,
@@ -86,6 +76,17 @@ const LnUsdInvoiceCreateMutation = GT.Field<null, GraphQLPublicContextAuth>({
     })
 
     if (invoice instanceof Error) {
+      // The apps cannot ask for a negative amount, so it counts towards the
+      // abuse auto-lock. Only once addInvoiceForSelf has refused it, which is
+      // after its rate limit: a loop must not flood the ops feed. Fired, not
+      // awaited. Zero is not struck: it gets an invoice of open amount.
+      if (invoice instanceof InvalidUsdPaymentAmountError) {
+        recordAbuseStrike({
+          accountId: domainAccount.id,
+          reason: AbuseStrikeReasons.invalidInvoiceAmount,
+          maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+        })
+      }
       return { errors: [mapAndParseErrorForGqlResponse(invoice)] }
     }
 

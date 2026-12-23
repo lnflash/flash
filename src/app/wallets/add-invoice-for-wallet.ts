@@ -42,8 +42,6 @@ const addInvoiceForSelf = async ({
   memo = "",
   expiresIn,
 }: AddInvoiceForSelfArgs): Promise<LnInvoice | ApplicationError> => {
-  if (Number(amount ?? 0) < 0) return new InvalidUsdPaymentAmountError()
-
   const wallet = await WalletsRepository().findById(walletId)
   if (wallet instanceof Error) return wallet
 
@@ -55,6 +53,9 @@ const addInvoiceForSelf = async ({
 
   const limitOk = await checkSelfWalletIdRateLimits(wallet.accountId)
   if (limitOk instanceof Error) return limitOk
+
+  // After the rate limit, so that a refusal costs the caller a point too.
+  if (Number(amount ?? 0) < 0) return new InvalidUsdPaymentAmountError()
 
   const checkedAmount = amount
     ? usdWalletAmountFromInput(amount.toString(), wallet.currency)
@@ -139,8 +140,6 @@ const addInvoiceForRecipient = async ({
   memo = "",
   expiresIn,
 }: AddInvoiceForRecipientArgs): Promise<LnInvoice | ApplicationError> => {
-  if (Number(amount) < 0) return new InvalidUsdPaymentAmountError()
-
   const wallet = await WalletsRepository().findById(recipientWalletId)
   if (wallet instanceof Error) return wallet
 
@@ -152,6 +151,8 @@ const addInvoiceForRecipient = async ({
 
   const limitOk = await checkRecipientWalletIdRateLimits(wallet.accountId)
   if (limitOk instanceof Error) return limitOk
+
+  if (Number(amount) < 0) return new InvalidUsdPaymentAmountError()
 
   const checkedAmount = usdWalletAmountFromInput(amount.toString(), wallet.currency)
   if (checkedAmount instanceof Error) return checkedAmount

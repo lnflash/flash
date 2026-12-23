@@ -19,6 +19,7 @@ jest.mock("@app/accounts/record-abuse-strike", () => ({
   recordAbuseStrike: (...args: unknown[]) => mockRecordAbuseStrike(...args),
 }))
 
+import { InvoiceCreateRateLimiterExceededError } from "@domain/rate-limit/errors"
 import { InvalidUsdPaymentAmountError } from "@domain/shared"
 import LnUsdInvoiceCreateMutation from "@graphql/public/root/mutation/ln-usd-invoice-create"
 
@@ -57,11 +58,25 @@ describe("lnUsdInvoiceCreate counts a negative amount towards the abuse auto-loc
   })
 
   it("only reports, never locks, an API key's request", async () => {
+    mockAddInvoiceForSelfForUsdWallet.mockResolvedValue(
+      new InvalidUsdPaymentAmountError(),
+    )
+
     await create(-100, "apikey:key-id")
 
     expect(mockRecordAbuseStrike).toHaveBeenCalledWith(
       expect.objectContaining({ maxMode: "log-only" }),
     )
+  })
+
+  it("does not strike a request the rate limit refused", async () => {
+    mockAddInvoiceForSelfForUsdWallet.mockResolvedValue(
+      new InvoiceCreateRateLimiterExceededError(),
+    )
+
+    await create(-100)
+
+    expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
   })
 
   it.each([0, 0.5, 100])("does not strike %s", async (amount) => {
