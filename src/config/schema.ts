@@ -1418,11 +1418,18 @@ export const configSchema = {
           maximum: 10000,
           default: 120,
         },
+        minAccountAgeDaysForMoneyScopes: {
+          type: "integer",
+          minimum: 0,
+          maximum: 365,
+          default: 7,
+        },
       },
       additionalProperties: false,
       default: {
         maxKeysPerAccount: 10,
         defaultRequestsPerMinute: 120,
+        minAccountAgeDaysForMoneyScopes: 7,
       },
     },
   },

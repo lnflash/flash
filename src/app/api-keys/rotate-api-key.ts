@@ -18,7 +18,8 @@ export const rotateApiKey = async ({
 }): Promise<RotatedApiKey | DomainError> => {
   addAttributesToCurrentSpan({ "app.apiKeys.rotate.id": id })
 
-  // Rotation mints a key, so it follows the same rule as creation.
+  // Rotation mints a key, so a locked account cannot do it either. The account
+  // age rule of createApiKey is not repeated: the scopes were granted already.
   const account = await AccountsRepository().findById(accountId)
   if (account instanceof Error) return account
   const isActive = AccountValidator(account).isActive()

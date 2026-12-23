@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto"
 
 import {
+  AccountTooNewForApiKeyScopeError,
   InvalidApiKeyFormatError,
   InvalidApiKeyIpConstraintError,
   InvalidApiKeyNameError,
@@ -113,6 +114,42 @@ export const checkedToApiKeyScopes = (
     }
   }
   return scopes as ApiKeyScope[]
+}
+
+// Scopes that let a key move money. "admin" implies every other scope.
+const MONEY_SCOPES: readonly ApiKeyScope[] = [
+  "write:wallet",
+  "write:transactions",
+  "admin",
+]
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000
+
+// Attackers created full-access keys within minutes of signing up (prod,
+// 2026-12-23), and most abuse strikes earned through a key never lock the
+// account. A key that can move money therefore needs an account of some age.
+export const checkAccountAgeForScopes = ({
+  scopes,
+  accountCreatedAt,
+  minAgeDays,
+}: {
+  scopes: readonly ApiKeyScope[]
+  accountCreatedAt: Date
+  minAgeDays: number
+}): true | ValidationError => {
+  const moneyScopes = scopes.filter((scope) => MONEY_SCOPES.includes(scope))
+  if (moneyScopes.length === 0) return true
+
+  const allowedFrom = new Date(accountCreatedAt.getTime() + minAgeDays * MS_PER_DAY)
+  // Written so that an account with no recorded creation date counts as old:
+  // every new one gets a date from the schema.
+  if (!(allowedFrom.getTime() > Date.now())) return true
+
+  return new AccountTooNewForApiKeyScopeError(
+    `New accounts must wait ${minAgeDays} days before creating API keys with these scopes: ${moneyScopes.join(
+      ", ",
+    )}. Available from ${allowedFrom.toISOString()}.`,
+  )
 }
 
 const IPV4_CIDR =

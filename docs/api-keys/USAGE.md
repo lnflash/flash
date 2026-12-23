@@ -42,6 +42,7 @@ mutation ApiKeyCreate {
 Defaults and limits:
 - `scopes` defaults to `[read_user]` if omitted.
 - `rateLimitPerMinute`, if set, must be `1`–`10000`.
+- An account must be **7 days old** before it can create a key with `write_wallet`, `write_transactions` or `admin`. The error names the date it becomes possible. Read-only and `write_user` keys can be created at once.
 - An account may hold a bounded number of keys (platform default **10**); exceeding it returns `Maximum number of API keys (N) reached…`.
 
 ## 2. Authenticate requests
