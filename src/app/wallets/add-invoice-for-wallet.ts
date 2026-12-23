@@ -4,6 +4,7 @@ import { checkedToWalletId } from "@domain/wallets"
 import { RateLimitConfig } from "@domain/rate-limit"
 import { checkedToMinutes } from "@domain/primitives"
 import { UnsupportedCurrencyError } from "@domain/errors"
+import { InvalidUsdPaymentAmountError } from "@domain/shared"
 import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import {
   DEFAULT_EXPIRATIONS,
@@ -52,6 +53,9 @@ const addInvoiceForSelf = async ({
 
   const limitOk = await checkSelfWalletIdRateLimits(wallet.accountId)
   if (limitOk instanceof Error) return limitOk
+
+  // After the rate limit, so that a refusal costs the caller a point too.
+  if (Number(amount ?? 0) < 0) return new InvalidUsdPaymentAmountError()
 
   const checkedAmount = amount
     ? usdWalletAmountFromInput(amount.toString(), wallet.currency)
@@ -147,6 +151,8 @@ const addInvoiceForRecipient = async ({
 
   const limitOk = await checkRecipientWalletIdRateLimits(wallet.accountId)
   if (limitOk instanceof Error) return limitOk
+
+  if (Number(amount) < 0) return new InvalidUsdPaymentAmountError()
 
   const checkedAmount = usdWalletAmountFromInput(amount.toString(), wallet.currency)
   if (checkedAmount instanceof Error) return checkedAmount
