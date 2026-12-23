@@ -111,6 +111,7 @@ import { UnknownRepositoryError } from "@domain/errors"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { OfferAlreadyExecuted, UnknownCacheServiceError } from "@domain/cache"
 import { USDAmount, ValidationError } from "@domain/shared"
+import { BankAccountUpgradeRequiredError } from "@services/frappe/errors"
 
 const offerId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" as OfferId
 const walletId = "11111111-1111-4111-8111-111111111111" as WalletId
@@ -166,6 +167,23 @@ describe("CashoutManager authorization", () => {
       expect(mockResolveSelection).not.toHaveBeenCalled()
       expect(mockAddInvoice).not.toHaveBeenCalled()
       expect(mockStorageAdd).not.toHaveBeenCalled()
+    })
+
+    it("asks for the account upgrade when there is no ERPNext customer", async () => {
+      // Given an account that never completed its upgrade
+      mockFindAccountById.mockResolvedValue({ id: callerAccountId })
+
+      // When it requests an offer
+      const result = await CashoutManager.createOffer(
+        walletId,
+        amount,
+        "bank-1",
+        callerAccountId,
+      )
+
+      // Then the refusal is one the API can explain, and no invoice exists
+      expect(result).toBeInstanceOf(BankAccountUpgradeRequiredError)
+      expect(mockAddInvoice).not.toHaveBeenCalled()
     })
 
     it("proceeds when the walletId belongs to the caller", async () => {
