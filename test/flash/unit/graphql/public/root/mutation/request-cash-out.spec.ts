@@ -53,23 +53,25 @@ const requestCashout = (bankAccountId: string) =>
 describe("requestCashout abuse strikes", () => {
   beforeEach(() => jest.clearAllMocks())
 
-  it.each(["00000000-0000-0000-0000-000000000000", "00000000000000000000000000000000"])(
-    "strikes the all-zero bank account id %p once",
-    async (bankAccountId) => {
-      mockCreateOffer.mockResolvedValue(
-        new ValidationError(`Bank account not found: ${bankAccountId}`),
-      )
+  it.each([
+    "00000000-0000-0000-0000-000000000000",
+    "00000000000000000000000000000000",
+    "00000000-0000-4000-8000-000000000001",
+    "11111111-1111-4111-8111-111111111111",
+  ])("strikes the all-zero bank account id %p once", async (bankAccountId) => {
+    mockCreateOffer.mockResolvedValue(
+      new ValidationError(`Bank account not found: ${bankAccountId}`),
+    )
 
-      const result = await requestCashout(bankAccountId)
+    const result = await requestCashout(bankAccountId)
 
-      expect(result.errors).toHaveLength(1)
-      expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
-      expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
-        accountId,
-        reason: "forged-id",
-      })
-    },
-  )
+    expect(result.errors).toHaveLength(1)
+    expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId,
+      reason: "forged-id",
+    })
+  })
 
   it.each(["ACC-BANK-2026-00001", "3f2b9c1e-8d4a-4b7e-9f10-2a6c5d8e7b41"])(
     "does not strike an unknown but well-formed bank account %p",

@@ -249,7 +249,10 @@ describe("bridgeCancelWithdrawalRequest resolver", () => {
 
 // ── abuse strikes ─────────────────────────────────────────────────────────────
 
-const NIL_UUID = "00000000-0000-0000-0000-000000000000"
+const MADE_UP_UUIDS = [
+  "00000000-0000-0000-0000-000000000000",
+  "00000000-0000-4000-8000-000000000001",
+]
 
 describe("bridge withdrawal abuse strikes", () => {
   beforeEach(() => jest.clearAllMocks())
@@ -343,27 +346,30 @@ describe("bridge withdrawal abuse strikes", () => {
     expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
   })
 
-  it("strikes the all-zero external account id once", async () => {
-    ;(BridgeService.requestWithdrawal as jest.Mock).mockResolvedValue(
-      new BridgeError("External account not found for this account"),
-    )
+  it.each(MADE_UP_UUIDS)(
+    "strikes the made-up external account id once (%s)",
+    async (madeUpId) => {
+      ;(BridgeService.requestWithdrawal as jest.Mock).mockResolvedValue(
+        new BridgeError("External account not found for this account"),
+      )
 
-    await resolveBridgeMutation(
-      BridgeRequestWithdrawalMutation as BridgeWithdrawalMutation,
-      { amount: AMOUNT, externalAccountId: NIL_UUID },
-    )
+      await resolveBridgeMutation(
+        BridgeRequestWithdrawalMutation as BridgeWithdrawalMutation,
+        { amount: AMOUNT, externalAccountId: madeUpId },
+      )
 
-    expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
-    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
-      accountId: ACCOUNT_ID,
-      reason: "forged-id",
-    })
-  })
+      expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+      expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+        accountId: ACCOUNT_ID,
+        reason: "forged-id",
+      })
+    },
+  )
 
   it("strikes once when both the amount and the external account id are forged", async () => {
     await resolveBridgeMutation(
       BridgeRequestWithdrawalMutation as BridgeWithdrawalMutation,
-      { amount: "-1", externalAccountId: NIL_UUID },
+      { amount: "-1", externalAccountId: MADE_UP_UUIDS[0] },
     )
 
     expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
@@ -380,22 +386,25 @@ describe("bridge withdrawal abuse strikes", () => {
     expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
   })
 
-  it("strikes the all-zero withdrawal id on initiate", async () => {
-    ;(BridgeService.initiateWithdrawal as jest.Mock).mockResolvedValue(
-      new BridgeWithdrawalNotFoundError(),
-    )
+  it.each(MADE_UP_UUIDS)(
+    "strikes the made-up withdrawal id on initiate (%s)",
+    async (madeUpId) => {
+      ;(BridgeService.initiateWithdrawal as jest.Mock).mockResolvedValue(
+        new BridgeWithdrawalNotFoundError(),
+      )
 
-    await resolveBridgeMutation(
-      BridgeInitiateWithdrawalMutation as BridgeWithdrawalMutation,
-      { withdrawalId: NIL_UUID },
-    )
+      await resolveBridgeMutation(
+        BridgeInitiateWithdrawalMutation as BridgeWithdrawalMutation,
+        { withdrawalId: madeUpId },
+      )
 
-    expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
-    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
-      accountId: ACCOUNT_ID,
-      reason: "forged-id",
-    })
-  })
+      expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+      expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+        accountId: ACCOUNT_ID,
+        reason: "forged-id",
+      })
+    },
+  )
 
   it("does not strike a withdrawal id that is simply not found", async () => {
     ;(BridgeService.initiateWithdrawal as jest.Mock).mockResolvedValue(
