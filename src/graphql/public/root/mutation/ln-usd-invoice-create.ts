@@ -9,6 +9,8 @@ import WalletId from "@graphql/shared/types/scalar/wallet-id"
 import LnInvoicePayload from "@graphql/public/types/payload/ln-invoice"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import { Wallets } from "@app/index"
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { isApiKeySessionId } from "@domain/api-keys"
 import { resolveCashWalletMutationWalletIdForAccount } from "@app/cash-wallet-cutover"
 import FractionalCentAmount from "@graphql/public/types/scalar/cent-amount-fraction"
 
@@ -43,13 +45,28 @@ const LnUsdInvoiceCreateMutation = GT.Field<null, GraphQLPublicContextAuth>({
   args: {
     input: { type: GT.NonNull(LnUsdInvoiceCreateInput) },
   },
-  resolve: async (_, args, { domainAccount, cashWalletClientCapabilities }) => {
+  resolve: async (
+    _,
+    args,
+    { domainAccount, cashWalletClientCapabilities, sessionId },
+  ) => {
     const { walletId, amount, memo, expiresIn } = args.input
 
     for (const input of [walletId, amount, memo, expiresIn]) {
       if (input instanceof Error) {
         return { errors: [{ message: input.message }] }
       }
+    }
+
+    // The apps cannot ask for a negative amount, so it counts towards the abuse
+    // auto-lock. Refused in addInvoiceForSelf. Fired, not awaited. Zero is not
+    // struck: it has always been answered with an invoice of open amount.
+    if (amount < 0) {
+      recordAbuseStrike({
+        accountId: domainAccount.id,
+        reason: AbuseStrikeReasons.invalidInvoiceAmount,
+        maxMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
+      })
     }
 
     const routedWalletId = await resolveCashWalletMutationWalletIdForAccount({

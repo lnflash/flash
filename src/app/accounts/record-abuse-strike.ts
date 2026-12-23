@@ -44,8 +44,8 @@ import { updateAccountStatus } from "./update-account-status"
  * `maxMode: "log-only"` caps the mode for one strike: it is still counted and
  * crossing the threshold still posts `would-auto-lock`, but nothing is locked
  * and no key is revoked, whatever `abuseAutoLock.mode` says. The
- * `forged-id` and `invalid-withdrawal-amount` sources pass it when the request
- * carries an API key (`isApiKeySessionId`): a merchant script retrying a
+ * `forged-id`, `invalid-invoice-amount` and `invalid-withdrawal-amount` sources
+ * pass it when the request carries an API key (`isApiKeySessionId`): a merchant script retrying a
  * mistyped id must not lock itself and lose its keys.
  *
  * Unlocking is a person's decision, through the admin panel as for any lock.
@@ -58,6 +58,8 @@ import { updateAccountStatus } from "./update-account-status"
 export const AbuseStrikeReasons = {
   // The send guard refused a zero, negative, non-finite or fractional amount.
   invalidSendAmount: "invalid-send-amount",
+  // A negative amount on an invoice for the caller's own wallet.
+  invalidInvoiceAmount: "invalid-invoice-amount",
   // A send or cash-out from a wallet that belongs to another account.
   foreignWalletSend: "foreign-wallet-send",
   // A Bridge withdrawal amount that is negative, non-finite or malformed (an

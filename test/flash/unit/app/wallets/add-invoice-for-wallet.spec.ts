@@ -40,7 +40,7 @@ import {
   addInvoiceForSelfForUsdWallet,
   addInvoiceForRecipientForUsdWallet,
 } from "@app/wallets/add-invoice-for-wallet"
-import { WalletCurrency } from "@domain/shared"
+import { InvalidUsdPaymentAmountError, WalletCurrency } from "@domain/shared"
 
 const WALLET = "11111111-1111-4111-8111-111111111111"
 const SHADOW = "shadow-ibex-account"
@@ -162,5 +162,33 @@ describe("add-invoice-for-wallet invoice amount", () => {
     if (invoice instanceof Error) throw invoice
 
     expect(invoice.amount).toBe(2000)
+  })
+
+  it("refuses a negative amount before anything reaches IBEX", async () => {
+    const amount = -100 as FractionalCentAmount
+
+    expect(
+      await addInvoiceForSelfForUsdWallet({ walletId: WALLET, amount, memo: "" }),
+    ).toBeInstanceOf(InvalidUsdPaymentAmountError)
+    expect(
+      await addInvoiceForRecipientForUsdWallet({
+        recipientWalletId: WALLET,
+        amount,
+        memo: "",
+      }),
+    ).toBeInstanceOf(InvalidUsdPaymentAmountError)
+    expect(mockAddInvoice).not.toHaveBeenCalled()
+  })
+
+  it("still answers a zero amount on a self invoice with an open-amount invoice", async () => {
+    await addInvoiceForSelfForUsdWallet({
+      walletId: WALLET,
+      amount: 0 as FractionalCentAmount,
+      memo: "",
+    })
+
+    expect(mockAddInvoice).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: undefined }),
+    )
   })
 })

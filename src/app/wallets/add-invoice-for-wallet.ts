@@ -4,6 +4,7 @@ import { checkedToWalletId } from "@domain/wallets"
 import { RateLimitConfig } from "@domain/rate-limit"
 import { checkedToMinutes } from "@domain/primitives"
 import { UnsupportedCurrencyError } from "@domain/errors"
+import { InvalidUsdPaymentAmountError } from "@domain/shared"
 import { RateLimiterExceededError } from "@domain/rate-limit/errors"
 import {
   DEFAULT_EXPIRATIONS,
@@ -41,6 +42,8 @@ const addInvoiceForSelf = async ({
   memo = "",
   expiresIn,
 }: AddInvoiceForSelfArgs): Promise<LnInvoice | ApplicationError> => {
+  if (Number(amount ?? 0) < 0) return new InvalidUsdPaymentAmountError()
+
   const wallet = await WalletsRepository().findById(walletId)
   if (wallet instanceof Error) return wallet
 
@@ -136,6 +139,8 @@ const addInvoiceForRecipient = async ({
   memo = "",
   expiresIn,
 }: AddInvoiceForRecipientArgs): Promise<LnInvoice | ApplicationError> => {
+  if (Number(amount) < 0) return new InvalidUsdPaymentAmountError()
+
   const wallet = await WalletsRepository().findById(recipientWalletId)
   if (wallet instanceof Error) return wallet
 

@@ -6,7 +6,7 @@ import { AccountValidator } from "@domain/accounts"
 import { decodeInvoice, PaymentSendStatus } from "@domain/bitcoin/lightning"
 import { InternalTransferMarkerError } from "@domain/payment-splits/errors"
 import { checkedToWalletId } from "@domain/wallets"
-import { MismatchedCurrencyForWalletError } from "@domain/errors"
+import { MismatchedCurrencyForWalletError, SelfPaymentError } from "@domain/errors"
 
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { addAttributesToCurrentSpan } from "@services/tracing"
@@ -83,6 +83,10 @@ const intraledgerPaymentSendWalletId = async ({
 
   const payerWalletId = await authorizeWalletSpend({ walletId: senderWallet.id, payer })
   if (payerWalletId instanceof Error) return payerWalletId
+
+  // A wallet paying itself moves no money, so there is no reason to ask IBEX to
+  // try. Compared after cash-wallet routing: two ids can lead to one wallet.
+  if (senderWallet.id === recipientWallet.id) return new SelfPaymentError()
 
   if (senderWallet.currency !== recipientWallet.currency) {
     return new MismatchedCurrencyForWalletError()

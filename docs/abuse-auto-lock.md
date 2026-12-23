@@ -13,6 +13,7 @@ that aliases the same mutation several times can earn one strike per alias.
 | reason                      | where it is raised                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid-send-amount`       | the send guard refuses a zero, negative or malformed amount (`src/app/payments/authorize-send.ts`)                                                                                                                                                                                                                                                              |
+| `invalid-invoice-amount` | `lnUsdInvoiceCreate` with a negative amount. Zero is not struck: it returns an invoice of open amount |
 | `foreign-wallet-send`       | the wallet-id middleware refuses a send or cash-out whose `walletId` belongs to another account: every on-chain, Lightning, LNURL and intraledger send mutation (BTC and USD, send-all included), `requestCashout` and `initiateCashout` (`src/servers/middlewares/wallet-id.ts`); also an `initiateCashout` with another account's offer (`src/app/offers/CashoutManager.ts`)                                                                                  |
 | `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is negative, non-finite or not a plain decimal with at most 6 places. An exact zero (`0`, `0.00`, `0.000000`) is refused without a strike, because an app USDT balance in fractional cents can round to `0.00`                                                                                                  |
 | `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; the all-zero UUID as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
@@ -23,7 +24,8 @@ mistyped address, an unknown but well-formed recipient, and any well-formed id
 that is simply not found (a stale offer, an expired withdrawal, a bank account
 removed in ERPNext, a wallet id that matches no wallet). Only the all-zero UUID
 is struck regardless, because no Flash record carries it. Queries and mutations
-that move no money out (invoice and address creation) are never struck.
+that move no money out (invoice and address creation) are not struck either,
+except a negative invoice amount.
 
 ### Another account's wallet: locked on the first try
 
@@ -51,9 +53,9 @@ not lock: a wallet that got that far is a fault in our code, not the caller's.
 
 A request authenticated with an API key (its session id starts with `apikey:`,
 see `isApiKeySessionId` in `src/domain/api-keys`) is a merchant's script, and a
-script can retry a mistyped id (a trailing space, say) on its own. For `forged-id`
-and `invalid-withdrawal-amount` such a request is still counted, but behaves as
-`log-only` whatever `abuseAutoLock.mode` says: crossing the threshold posts
+script can retry a mistyped id (a trailing space, say) on its own. For `forged-id`,
+`invalid-invoice-amount` and `invalid-withdrawal-amount` such a request is still
+counted, but behaves as `log-only` whatever `abuseAutoLock.mode` says: crossing the threshold posts
 `would-auto-lock` (with `configuredMode` and `cappedTo: log-only` in its meta),
 the account is never locked and its keys are never revoked. The callers pass
 `maxMode: "log-only"` to `recordAbuseStrike`. `invalid-send-amount`

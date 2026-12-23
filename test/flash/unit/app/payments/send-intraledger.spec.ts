@@ -149,6 +149,7 @@ import {
   IdempotencyKeyReuseError,
   IntraledgerLimitsExceededError,
   MismatchedCurrencyForWalletError,
+  SelfPaymentError,
 } from "@domain/errors"
 import { InternalTransferMarkerError } from "@domain/payment-splits/errors"
 import { USDAmount, USDTAmount, WalletCurrency } from "@domain/shared"
@@ -225,6 +226,30 @@ describe("intraledgerPaymentSendWalletIdForUsdWallet", () => {
     )
     mockAddInvoice.mockResolvedValue(ibexAddInvoiceResponse)
     mockPayInvoice.mockResolvedValue(ibexPayResponse(2))
+  })
+
+  it("refuses a wallet that pays itself before anything reaches IBEX", async () => {
+    mockFindWalletById.mockResolvedValue(
+      wallet({
+        id: senderUsdtWalletId,
+        accountId: "sender-account",
+        currency: WalletCurrency.Usdt,
+      }),
+    )
+
+    const result = await intraledgerPaymentSendWalletIdForUsdWallet({
+      senderWalletId: senderUsdtWalletId,
+      recipientWalletId: senderUsdtWalletId,
+      amount: 100,
+      memo: null,
+      payer: { accountId: "sender-account" as AccountId },
+      authorize: allowSend,
+    })
+
+    expect(result).toBeInstanceOf(SelfPaymentError)
+    expect(mockAddInvoice).not.toHaveBeenCalled()
+    expect(mockRecordInternalTransferInvoice).not.toHaveBeenCalled()
+    expect(mockPayInvoice).not.toHaveBeenCalled()
   })
 
   it("keeps USD to USD using cent amount semantics", async () => {
