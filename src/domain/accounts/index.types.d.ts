@@ -231,6 +231,11 @@ interface IAccountsRepository {
     comment?: string
   }): Promise<Account | RepositoryError>
   listAccessEndedIds(accountIds: AccountId[]): Promise<AccountId[] | RepositoryError>
+  listByIds(accountIds: AccountId[]): Promise<Account[] | RepositoryError>
+  listLockedSince(args: {
+    since: Date
+    commentPrefix: string
+  }): Promise<Account[] | RepositoryError>
   listUnlockedAccounts(): AsyncGenerator<Account> | RepositoryError
   findById(accountId: AccountId): Promise<Account | RepositoryError>
   findByUserId(kratosUserId: UserId): Promise<Account | RepositoryError>

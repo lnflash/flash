@@ -52,6 +52,10 @@ describe("addEndpoint", () => {
     "https://kubernetes.default.svc/api",
     "https://graphql-admin.flash:4001/hook",
     "http://169.254.169.254/latest/meta-data",
+    "http://0x7f000001:4001/hook",
+    "http://2130706433/hook",
+    "http://user@127.1/hook",
+    "http://[::ffff:127.0.0.1]:4001/hook",
   ])("refuses %s and strikes the account", async (url) => {
     expect(await add(url)).toBeInstanceOf(InvalidUrlError)
     expect(mockAddEndpoint).not.toHaveBeenCalled()
@@ -74,6 +78,8 @@ describe("addEndpoint", () => {
     "http://localhost:3000/hook",
     "https://127.0.0.1:4001/hook",
     "http://192.168.1.20/hook",
+    "HTTP://LOCALHOST:3000/hook",
+    "http://[::1]:3000/hook",
   ])("refuses %s, and that strike never locks: it can be a mistake", async (url) => {
     expect(await add(url)).toBeInstanceOf(InvalidUrlError)
     expect(mockAddEndpoint).not.toHaveBeenCalled()

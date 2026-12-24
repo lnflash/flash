@@ -60,6 +60,44 @@ export const AccountsRepository = (): IAccountsRepository => {
     }
   }
 
+  const listByIds = async (
+    accountIds: AccountId[],
+  ): Promise<Account[] | RepositoryError> => {
+    try {
+      const results = await Account.find({
+        _id: { $in: accountIds.map((id) => toObjectId<AccountId>(id)) },
+      })
+      return results.map(translateToAccount)
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
+  // Locked now, with a lock entry since then whose comment starts like this.
+  const listLockedSince = async ({
+    since,
+    commentPrefix,
+  }: {
+    since: Date
+    commentPrefix: string
+  }): Promise<Account[] | RepositoryError> => {
+    try {
+      const results = await Account.find({
+        statusHistory: {
+          $elemMatch: {
+            status: AccountStatus.Locked,
+            updatedAt: { $gte: since },
+            comment: { $regex: `^${commentPrefix}` },
+          },
+        },
+        $expr: { $eq: [{ $last: "$statusHistory.status" }, AccountStatus.Locked] },
+      })
+      return results.map(translateToAccount)
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
   const findById = async (accountId: AccountId): Promise<Account | RepositoryError> => {
     try {
       const result = await Account.findOne({
@@ -509,6 +547,8 @@ export const AccountsRepository = (): IAccountsRepository => {
     findByUserId,
     listUnlockedAccounts,
     listAccessEndedIds,
+    listByIds,
+    listLockedSince,
     findById,
     findByUuid,
     findByUsername,

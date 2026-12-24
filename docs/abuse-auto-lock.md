@@ -18,7 +18,7 @@ that aliases the same mutation several times can earn one strike per alias.
 | `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is negative, non-finite or not a plain decimal with at most 6 places. An exact zero (`0`, `0.00`, `0.000000`) is refused without a strike, because an app USDT balance in fractional cents can round to `0.00`                                                                                                  |
 | `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; a made-up UUID (all zeros, or its first eight digits all the same) as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
 | `planted-code` | an account upgrade request or a bank account update request whose text holds an HTML tag used for scripts (`<script`, `<img`, `<iframe` and the like), a template (`{{`, `{%`), an event handler (`onerror=`) or a script address (`javascript:`). The same check covers the name on a Bridge KYC link (`bridgeInitiateKyc`) and the details of a Bridge external account (`bridgeCreateExternalAccount`), and the legal name on a virtual card (`virtualCardStart`). Any `<`, `>` or doubled brace is refused, but a stray one is not struck (`src/domain/shared/plain-text.ts`) |
-| `internal-target` | `updateExternalWallet` with an LNURL whose decoded address names our own network (localhost, a private IP address, cloud metadata). When the payee's address only turns out to point inside while the public LNURL-pay route is being served, the strike is counted and reported but never locks. `callbackEndpointAdd` refuses any address inside our network, and a Kubernetes service name or the cloud metadata address strikes in full; localhost or a LAN address is counted and reported but never locks by itself, because a developer can type it by mistake |
+| `internal-target` | `updateExternalWallet` with an LNURL whose decoded address names our own network (localhost, a private IP address, cloud metadata). When the payee's address only turns out to point inside while the public LNURL-pay route is being served, the strike is counted and reported but never locks. `callbackEndpointAdd` refuses any address inside our network, and a Kubernetes service name, the cloud metadata address or an IP address in disguise (`0x7f000001`, `[::ffff:127.0.0.1]`) strikes in full; localhost or a LAN address is counted and reported but never locks by itself, because a developer can type it by mistake |
 | `blocked-email-domain` | `userEmailRegistrationInitiate` with an address at a domain on `blockedEmailDomains` (`src/config/schema.ts`), or at a subdomain of one. Locks on the first strike: the owner asked for every account that uses such a domain to be blocked |
 
 Not strikes, because a real user of the apps can cause them: a wrong PIN, an
@@ -105,6 +105,15 @@ An auto-locked account carries a status comment that starts with `auto-lock:`
 and names the reason. Unlocking is a person's decision, made in the admin panel
 like any other lock. The API keys stay revoked after an unlock; the user creates
 new ones.
+
+## The addresses of a locked account
+
+The edge guard (lnflash/deployments, `tf-modules/edge/guard`) blocks the addresses of
+automatically locked accounts for 30 days. It reads them from `GET /edge/addresses` on
+the trigger server, which no ingress reaches (`src/app/accounts/edge-addresses.ts`).
+Left out, for a person to decide: an address any other open account has used, an
+account older than 30 days, and a lock made by hand. Unlocking the account lifts the
+block. The guard also asks there whether customers use an address that attacks the ERP.
 
 ## What any lock does
 

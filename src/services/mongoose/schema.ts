@@ -691,6 +691,9 @@ AccountIpsSchema.index({
   ip: 1,
 })
 
+// The edge guard asks who else uses an address.
+AccountIpsSchema.index({ ip: 1 })
+
 const UserSchema = new Schema(
   {
     createdAt: {

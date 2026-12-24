@@ -82,8 +82,28 @@ export const AccountsIpsRepository = (): IAccountsIPsRepository => {
     }
   }
 
+  const list = async (query: object): Promise<AccountIPUse[] | RepositoryError> => {
+    try {
+      const results = await AccountIps.find(query)
+      return results.map((result) => ({
+        accountId: fromObjectId<AccountId>(result._accountId),
+        ip: result.ip as IpAddress,
+        lastConnection: result.lastConnection,
+      }))
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
+  const listByAccountIds = (accountIds: AccountId[]) =>
+    list({ _accountId: { $in: accountIds.map((id) => toObjectId<AccountId>(id)) } })
+
+  const listByIps = (ips: IpAddress[]) => list({ ip: { $in: ips } })
+
   return {
     update,
+    listByAccountIds,
+    listByIps,
     findLastByAccountId,
     findByAccountIdAndIp,
   }
