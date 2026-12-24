@@ -184,6 +184,13 @@ export const validateEvidence = ({
           "Bridge KYC evidence requires an approved Bridge KYC on the account",
         )
       }
+      // It needs no file, but a key it does carry reaches the reviewer too, and
+      // it stands in for an equal legacy idDocument (see normalizeEvidence).
+      if (row.fileKey && !isIssuedKey(row.fileKey, username)) {
+        return new ValidationError(
+          `Evidence ${row.type} file key must be an ID document uploaded by this account`,
+        )
+      }
       continue
     }
 

@@ -190,6 +190,22 @@ describe("validateEvidence", () => {
       ).toBe(true)
     })
 
+    it("checks a key on a BRIDGE_KYC row, also when it repeats the legacy idDocument", () => {
+      const check = (fileKey: string) =>
+        validateEvidence({
+          ...base,
+          bridgeKycApproved: true,
+          evidence: normalizeEvidence({
+            evidence: [{ type: UpgradeEvidenceType.BridgeKyc, fileKey }],
+            idDocument: fileKey,
+          }),
+          strict: false,
+        })
+      expect(check(own("f.jpg"))).toBe(true)
+      expect(check("https://attacker.example.com/f.jpg")).toBeInstanceOf(ValidationError)
+      expect(check("javascript:void(0)")).toBeInstanceOf(ValidationError)
+    })
+
     it("rejects a malformed sha256", () => {
       const evidence = [
         { type: UpgradeEvidenceType.IdFront, fileKey: own("f.jpg"), sha256: "not-hex" },

@@ -123,6 +123,10 @@ describe("createUpgradeRequest with evidence", () => {
     ["city", { address: { ...input.address, city: "{{ 7*7 }}" } }, true],
     ["address line 2", { address: { ...input.address, line2: "Apt <3" } }, false],
     ["ID document", { idDocument: "<script>x</script>" }, true],
+    // No angle bracket: it closes the attribute the desk shows it in.
+    ["ID document", { idDocument: `x.png" onerror="alert(1)` }, true],
+    ["full name", { fullName: `Jane" onmouseover = "alert(1)` }, true],
+    ["full name", { fullName: "javascript:alert(1)" }, true],
   ])("refuses markup in the %s before writing anything", async (field, bad, struck) => {
     const result = await createUpgradeRequest(accountId, { ...input, ...bad })
 
