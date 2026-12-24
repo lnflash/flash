@@ -73,7 +73,9 @@ export const createBankAccountUpdateRequest = async (
     if (text.some(isPlantedCode)) {
       recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
     }
-    return new ValidationError("Remove < > and double braces from the bank details.")
+    return new ValidationError(
+      "Remove < >, double braces and code from the bank details.",
+    )
   }
 
   // v1: currency is locked. It drives the JMD-vs-USD cashout payout branch and

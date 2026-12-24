@@ -111,7 +111,9 @@ export const createUpgradeRequest = async (
     if (Object.values(text).some(isPlantedCode)) {
       recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
     }
-    return new ValidationError(`Remove < > and double braces from: ${refused.join(", ")}`)
+    return new ValidationError(
+      `Remove < >, double braces and code from: ${refused.join(", ")}`,
+    )
   }
 
   const user = await usersRepo.findById(account.kratosUserId)
