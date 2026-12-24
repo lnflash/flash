@@ -1,19 +1,57 @@
+import {
+  AbuseStrikeMaxMode,
+  AbuseStrikeReasons,
+  recordAbuseStrike,
+} from "@app/accounts/record-abuse-strike"
 import { getCallbackServiceConfig } from "@config"
 import { InvalidUrlError } from "@domain/callback/errors"
+import { baseLogger } from "@services/logger"
 import { CallbackService } from "@services/svix"
 import { UnknownSvixError } from "@services/svix/errors"
+import {
+  internalTargetOf,
+  isClusterOrMetadataHost,
+  validatePublicHttpUrl,
+} from "@utils/ssrf-guard"
 import { z } from "zod"
 
 export const addEndpoint = async ({
+  accountId,
   accountUuid,
   url,
+  maxStrikeMode,
 }: {
+  accountId: AccountId
   accountUuid: AccountUuid
   url: string
+  maxStrikeMode?: AbuseStrikeMaxMode
 }) => {
   const validationResult = z.string().url().safeParse(url)
   if (!validationResult.success) {
     return new InvalidUrlError(`${url} is invalid`)
+  }
+
+  // Only the target is judged here. Plain http stays allowed, as it always was
+  // for callbacks, so the guard gets the https form of the same address: it
+  // refuses http before it looks the name up. A name that doesn't resolve right
+  // now is let through; the callback service does the fetching, not this pod.
+  const checked = await validatePublicHttpUrl(url.replace(/^http:/i, "https:"))
+  if (internalTargetOf(checked)) {
+    baseLogger.warn(
+      { err: checked, accountId },
+      "addEndpoint: refused a callback address inside our own network",
+    )
+    // A developer can type localhost or a LAN address by mistake, so those are
+    // counted and reported but never lock by themselves. Our cluster names and
+    // the cloud metadata address are only typed on purpose. Fired, not awaited.
+    recordAbuseStrike({
+      accountId,
+      reason: AbuseStrikeReasons.internalTarget,
+      maxMode: isClusterOrMetadataHost(new URL(url).hostname)
+        ? maxStrikeMode
+        : "log-only",
+    })
+    return new InvalidUrlError("The callback address must be a public one")
   }
 
   const callbackService = CallbackService(getCallbackServiceConfig())

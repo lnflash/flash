@@ -1,4 +1,5 @@
 import { Callback } from "@app"
+import { isApiKeySessionId } from "@domain/api-keys"
 
 import { GT } from "@graphql/index"
 import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
@@ -24,12 +25,14 @@ const CallbackEndpointAdd = GT.Field<
   args: {
     input: { type: GT.NonNull(CallbackEndpointAddInput) },
   },
-  resolve: async (_, args, { domainAccount }: { domainAccount: Account }) => {
+  resolve: async (_, args, { domainAccount, sessionId }: GraphQLPublicContextAuth) => {
     const { url } = args.input
 
     const result = await Callback.addEndpoint({
+      accountId: domainAccount.id,
       accountUuid: domainAccount.uuid,
       url,
+      maxStrikeMode: isApiKeySessionId(sessionId) ? "log-only" : undefined,
     })
 
     if (result instanceof Error) {

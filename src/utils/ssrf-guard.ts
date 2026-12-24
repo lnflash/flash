@@ -76,8 +76,11 @@ const BLOCKED_HOSTNAMES = new Set([
 ])
 
 // Names that only exist inside a network: loopback, Kubernetes services
-// (name.namespace.svc and the full cluster.local form) and private-use zones.
-const INTERNAL_SUFFIXES = [".localhost", ".svc", ".cluster.local", ".internal"]
+// (name.namespace.svc, the full cluster.local form, and the short
+// name.namespace form for our own namespaces, neither of which is a public
+// top-level domain) and private-use zones.
+const CLUSTER_SUFFIXES = [".svc", ".cluster.local", ".flash", ".erp"]
+const INTERNAL_SUFFIXES = [".localhost", ".internal", ...CLUSTER_SUFFIXES]
 
 // ipaddr.js sorts every address into exactly one range, and "unicast" is the
 // only one that means "an ordinary routable public address". Everything else
@@ -118,6 +121,17 @@ export const isPrivateIpLiteral = (host: string): boolean => {
   const address = ipaddr.parse(bare)
   if (address.range() !== PUBLIC_RANGE) return true
   return address instanceof ipaddr.IPv6 && !address.match(PUBLIC_IPV6)
+}
+
+// Narrower than "internal": a Kubernetes service name or the cloud metadata
+// service. Nobody types those by mistake, unlike localhost or a LAN address.
+export const isClusterOrMetadataHost = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return (
+    host === "169.254.169.254" ||
+    host === "metadata.google.internal" ||
+    CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix))
+  )
 }
 
 // Scheme, blocked-name and literal-IP checks — the half of the policy that
