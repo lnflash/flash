@@ -101,6 +101,49 @@ describe("redactBodyForLog", () => {
     )
   })
 
+  describe("session tokens", () => {
+    const TOKEN = "ory_st_AbC123dEf456"
+    const logged = (body: unknown) =>
+      redactBodyForLog({ originalUrl: "/graphql" }, {}, body)
+
+    it("masks authToken in the variables and keeps the rest", () => {
+      const body = {
+        operationName: "userTotpRegistrationInitiate",
+        variables: { input: { authToken: TOKEN, other: "kept" } },
+      }
+      expect(logged(body)).toEqual({
+        operationName: "userTotpRegistrationInitiate",
+        variables: { input: { authToken: "[token]", other: "kept" } },
+      })
+      expect(body.variables.input.authToken).toBe(TOKEN)
+    })
+
+    it.each([
+      [
+        "inline in the query",
+        { query: `mutation { x(input: {authToken: "${TOKEN}"}) }` },
+      ],
+      [
+        "string-typed variables",
+        { variables: JSON.stringify({ input: { authToken: TOKEN } }) },
+      ],
+      ["a batch", [{ query: "{ a }" }, { variables: { input: { authToken: TOKEN } } }]],
+      ["another key", { variables: { session: TOKEN } }],
+      [
+        "deep nesting",
+        { a: { b: { c: { d: { e: { f: { g: { h: { i: { j: TOKEN } } } } } } } } } },
+      ],
+    ])("masks a token in %s", (_, body) => {
+      expect(JSON.stringify(logged(body))).not.toContain(TOKEN)
+    })
+
+    it("masks a token of another shape by its key", () => {
+      expect(
+        JSON.stringify(logged({ variables: { authToken: "other-shape" } })),
+      ).not.toContain("other-shape")
+    })
+  })
+
   it("returns bodies that are not objects unchanged", () => {
     expect(redactBodyForLog({ originalUrl: "/graphql" }, {}, undefined)).toBeUndefined()
     expect(redactBodyForLog({ originalUrl: "/graphql" }, {}, "text")).toBe("text")
