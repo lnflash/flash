@@ -1,0 +1,102 @@
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { internalTarget: "internal-target" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
+jest.mock("dns", () => ({
+  __esModule: true,
+  default: { promises: { lookup: jest.fn() } },
+}))
+jest.mock("@config", () => ({ getCallbackServiceConfig: () => ({ secret: "s" }) }))
+const mockAddEndpoint = jest.fn()
+jest.mock("@services/svix", () => ({
+  CallbackService: () => ({ addEndpoint: mockAddEndpoint }),
+}))
+jest.mock("@services/logger", () => ({ baseLogger: { warn: jest.fn() } }))
+
+import dns from "dns"
+
+import { addEndpoint } from "@app/callback"
+import { InvalidUrlError } from "@domain/callback/errors"
+
+import {
+  clearDevUnsafeModeFlags,
+  restoreDevUnsafeModeFlags,
+} from "test/flash/helpers/dev-context-env"
+
+const lookup = dns.promises.lookup as unknown as jest.Mock
+const accountId = "64df1a2b3c4d5e6f78901234" as AccountId
+const accountUuid = "5f0d9a1e-6c1b-4b0e-9a53-0d6f1f7f0c11" as AccountUuid
+const add = (url: string, maxStrikeMode?: "log-only") =>
+  addEndpoint({ accountId, accountUuid, url, maxStrikeMode })
+
+describe("addEndpoint", () => {
+  const savedNetwork = process.env.NETWORK
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    process.env.NETWORK = "mainnet"
+    clearDevUnsafeModeFlags()
+    lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }])
+    mockAddEndpoint.mockResolvedValue({ id: "ep_1" })
+  })
+
+  afterAll(() => {
+    if (savedNetwork === undefined) delete process.env.NETWORK
+    else process.env.NETWORK = savedNetwork
+    restoreDevUnsafeModeFlags()
+  })
+
+  it.each([
+    "http://graphql-admin.flash.svc.cluster.local:4001/graphql",
+    "https://kubernetes.default.svc/api",
+    "http://169.254.169.254/latest/meta-data",
+  ])("refuses %s and strikes the account", async (url) => {
+    expect(await add(url)).toBeInstanceOf(InvalidUrlError)
+    expect(mockAddEndpoint).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId,
+      reason: "internal-target",
+      maxMode: undefined,
+    })
+  })
+
+  it("caps the strike for an API key", async () => {
+    await add("http://169.254.169.254/", "log-only")
+
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith(
+      expect.objectContaining({ maxMode: "log-only" }),
+    )
+  })
+
+  it.each(["http://localhost:3000/hook", "http://192.168.1.20/hook"])(
+    "refuses %s without a strike: a developer types it by mistake",
+    async (url) => {
+      expect(await add(url)).toBeInstanceOf(InvalidUrlError)
+      expect(mockAddEndpoint).not.toHaveBeenCalled()
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    },
+  )
+
+  it("refuses a plain-http name that resolves inside, without a strike", async () => {
+    lookup.mockResolvedValue([{ address: "10.245.0.9", family: 4 }])
+
+    expect(await add("http://graphql-admin.flash:4001/")).toBeInstanceOf(InvalidUrlError)
+    expect(mockAddEndpoint).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+  })
+
+  it.each(["https://shop.example.com/hook", "http://shop.example.com/hook"])(
+    "still adds %s, unchanged",
+    async (url) => {
+      expect(await add(url)).toEqual({ id: "ep_1" })
+      expect(mockAddEndpoint).toHaveBeenCalledWith({ accountUuid, url })
+    },
+  )
+
+  it("still adds an address whose name can't be looked up right now", async () => {
+    lookup.mockRejectedValue(new Error("SERVFAIL"))
+
+    expect(await add("https://shop.example.com/hook")).toEqual({ id: "ep_1" })
+  })
+})

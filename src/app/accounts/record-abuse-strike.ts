@@ -72,7 +72,7 @@ export const AbuseStrikeReasons = {
   forgedId: "forged-id",
   // HTML or template code in text that goes to ERPNext.
   plantedCode: "planted-code",
-  // An external wallet address that points at our own network.
+  // An external wallet or callback address that points at our own network.
   internalTarget: "internal-target",
 } as const
 

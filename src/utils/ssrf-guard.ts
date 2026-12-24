@@ -120,6 +120,18 @@ export const isPrivateIpLiteral = (host: string): boolean => {
   return address instanceof ipaddr.IPv6 && !address.match(PUBLIC_IPV6)
 }
 
+// Narrower than "internal": a Kubernetes service name or the cloud metadata
+// service. Nobody types those by mistake, unlike localhost or a LAN address.
+export const isClusterOrMetadataHost = (hostname: string): boolean => {
+  const host = hostname.toLowerCase().replace(/\.$/, "")
+  return (
+    host === "169.254.169.254" ||
+    host === "metadata.google.internal" ||
+    host.endsWith(".svc") ||
+    host.endsWith(".cluster.local")
+  )
+}
+
 // Scheme, blocked-name and literal-IP checks — the half of the policy that
 // needs no network IO. The DNS half lives in validatePublicHttpUrl, which is
 // what every caller (including redirect validation) actually uses.
