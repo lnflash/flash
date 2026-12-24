@@ -5,6 +5,7 @@ import BridgeKycLink from "@graphql/public/types/object/bridge-kyc-link"
 import { BridgeConfig } from "@config"
 import BridgeService from "@services/bridge"
 import { BridgeDisabledError, BridgeAccountLevelError } from "@services/bridge/errors"
+import { checkPlainText } from "@app/accounts/check-plain-text"
 import { assertBridgeKycEligible } from "@app/bridge/kyc-gate"
 
 const BridgeInitiateKycPayload = GT.Object({
@@ -37,6 +38,12 @@ const bridgeInitiateKyc = GT.Field({
 
     if (!domainAccount || domainAccount.level <= 0) {
       return { errors: [mapAndParseErrorForGqlResponse(new BridgeAccountLevelError())] }
+    }
+
+    // Bridge's staff read this name, and it comes back to ours.
+    const plain = checkPlainText(domainAccount.id, { "full name": full_name })
+    if (plain instanceof Error) {
+      return { errors: [mapAndParseErrorForGqlResponse(plain)] }
     }
 
     // Bridge approves KYC for residents of countries it then refuses a USD

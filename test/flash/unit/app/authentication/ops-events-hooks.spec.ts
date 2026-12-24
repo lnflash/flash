@@ -53,6 +53,7 @@ jest.mock("@config", () => {
     getWhatsAppAuthUnsupportedCountries: jest.fn(() => []),
     getSmsAuthBlockedCountries: jest.fn(() => []),
     getWhatsAppAuthBlockedCountries: jest.fn(() => []),
+    getBlockedEmailDomains: jest.fn(() => []),
     getAccountsOnboardConfig: jest.fn(() => ({
       phoneMetadataValidationSettings: { enabled: false },
       ipMetadataValidationSettings: { enabled: false },

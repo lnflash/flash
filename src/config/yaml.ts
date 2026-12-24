@@ -594,6 +594,8 @@ export const getWhatsAppAuthBlockedCountries = (): CountryCode[] => {
   return yamlConfig.whatsAppAuthBlockedCountries as CountryCode[]
 }
 
+export const getBlockedEmailDomains = (): string[] => yamlConfig.blockedEmailDomains
+
 const NANP_CALLING_CODE = "1"
 
 /**

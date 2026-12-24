@@ -1,3 +1,4 @@
+import { checkPlainText } from "@app/accounts/check-plain-text"
 import { GridConfig } from "@config"
 import { gridApi } from "@services/grid"
 import { GridApi } from "@services/grid/api"
@@ -173,6 +174,8 @@ export const startVirtualCard = async ({
     return new GridInvalidInputError("The terms were not accepted")
   const name = normalizeLegalName(legalName)
   if (name === undefined) return new GridInvalidInputError("The name is not valid")
+  const plain = checkPlainText(account.id, { "legal name": name })
+  if (plain instanceof Error) return plain
 
   const started = await withCardLock(account.id, async (): Promise<true | Error> => {
     const existing = await loadCardholder(account.id)

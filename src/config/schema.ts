@@ -885,6 +885,14 @@ export const configSchema = {
       items: { type: "string" },
       default: [...SMS_PUMPING_HIGH_RISK_COUNTRIES],
     },
+    // Throwaway mail domains. An account that registers an address there, or
+    // at a subdomain, is refused and locked. The service spells its name with
+    // two r's; the one-r form is listed because anyone could register it.
+    blockedEmailDomains: {
+      type: "array",
+      items: { type: "string" },
+      default: ["guerrillamailblock.com", "guerillamailblock.com"],
+    },
     ibex: {
       type: "object",
       properties: {

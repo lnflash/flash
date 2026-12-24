@@ -2,11 +2,15 @@ import {
   notifySecurityEvent,
   SecurityNotificationKind,
 } from "@app/notifications/send-security-notification"
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
+import { getBlockedEmailDomains } from "@config"
 import { AccountAlreadyHasEmailError } from "@domain/authentication/errors"
+import { ValidationError } from "@domain/shared"
+import { isEmailAtDomain } from "@domain/users"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { AuthWithEmailPasswordlessService } from "@services/kratos"
 import { baseLogger } from "@services/logger"
-import { UsersRepository } from "@services/mongoose"
+import { AccountsRepository, UsersRepository } from "@services/mongoose"
 
 export const addEmailToIdentity = async ({
   email,
@@ -15,6 +19,17 @@ export const addEmailToIdentity = async ({
   email: EmailAddress
   userId: UserId
 }): Promise<AddEmailToIdentityResult | KratosError> => {
+  // Before Kratos stores the address or mails a code to it.
+  if (isEmailAtDomain(email, getBlockedEmailDomains())) {
+    const account = await AccountsRepository().findByUserId(userId)
+    if (account instanceof Error) return account
+    await recordAbuseStrike({
+      accountId: account.id,
+      reason: AbuseStrikeReasons.blockedEmailDomain,
+    })
+    return new ValidationError("This email provider is not accepted.")
+  }
+
   const authServiceEmail = AuthWithEmailPasswordlessService()
 
   const hasEmail = await authServiceEmail.hasEmail({ kratosUserId: userId })

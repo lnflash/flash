@@ -8,7 +8,7 @@ import {
   RequestStatus,
 } from "@services/frappe/models/AccountUpgradeRequest"
 import { BankAccount } from "@services/frappe/models/BankAccount"
-import { DomainError, ValidationError, hasMarkup, isPlantedCode } from "@domain/shared"
+import { DomainError, ValidationError } from "@domain/shared"
 import { AccountLevel, UpgradeEvidenceInput, legacyIdDocumentKey } from "@domain/accounts"
 import { SetDocTypeValueError, UpgradeRequestQueryError } from "@services/frappe/errors"
 import { SearchFilter } from "@services/frappe/SearchFilters"
@@ -18,7 +18,7 @@ import {
   prepareUpgradeEvidence,
   recordIdVerification,
 } from "./record-id-verification"
-import { AbuseStrikeReasons, recordAbuseStrike } from "./record-abuse-strike"
+import { checkPlainText } from "./check-plain-text"
 
 type RequestId = string & { __brand: "UpgradeRequestId" }
 type UpgradeStatusResponse = {
@@ -104,17 +104,8 @@ export const createUpgradeRequest = async (
   if (account instanceof Error) return account
 
   // Before anything is written: closing the pending requests comes further down.
-  const text = freeText(input)
-  const refused = Object.keys(text).filter((field) => hasMarkup(text[field]))
-  if (refused.length > 0) {
-    // Fired, not awaited.
-    if (Object.values(text).some(isPlantedCode)) {
-      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
-    }
-    return new ValidationError(
-      `Remove < >, double braces and code from: ${refused.join(", ")}`,
-    )
-  }
+  const plain = checkPlainText(accountId, freeText(input))
+  if (plain instanceof Error) return plain
 
   const user = await usersRepo.findById(account.kratosUserId)
   if (user instanceof Error) return user
