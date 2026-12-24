@@ -361,6 +361,7 @@ type YamlSchema = {
   whatsAppAuthUnsupportedCountries: string[]
   smsAuthBlockedCountries: string[]
   whatsAppAuthBlockedCountries: string[]
+  blockedEmailDomains: string[]
   ibex: IbexConfig
   bridge: BridgeConfig
   grid: GridConfig

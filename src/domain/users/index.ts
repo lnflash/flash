@@ -13,6 +13,7 @@ import { ValidationError } from "@domain/shared"
 
 import { Languages } from "./languages"
 
+export * from "./email-domain"
 export * from "./phone-metadata-authorizer"
 export * from "./phone-metadata-validator"
 

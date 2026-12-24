@@ -3,13 +3,13 @@ import ErpNext from "@services/frappe/ErpNext"
 import { BankAccount } from "@services/frappe/models/BankAccount"
 import { BankAccountUpdateRequest } from "@services/frappe/models/BankAccountUpdateRequest"
 import { RequestStatus } from "@services/frappe/models/AccountUpgradeRequest"
-import { ValidationError, hasMarkup, isPlantedCode } from "@domain/shared"
+import { ValidationError } from "@domain/shared"
 import {
   BankAccountQueryError,
   BankAccountUpdateRequestQueryError,
 } from "@services/frappe/errors"
 
-import { AbuseStrikeReasons, recordAbuseStrike } from "./record-abuse-strike"
+import { checkPlainText } from "./check-plain-text"
 
 type UpdateStatusResponse = {
   id: string
@@ -68,15 +68,12 @@ export const createBankAccountUpdateRequest = async (
     return new ValidationError("A valid account number is required.")
   }
 
-  const text = [proposed.bank, proposed.branch_code, proposed.bank_account_no]
-  if (text.some(hasMarkup)) {
-    if (text.some(isPlantedCode)) {
-      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
-    }
-    return new ValidationError(
-      "Remove < >, double braces and code from the bank details.",
-    )
-  }
+  const plain = checkPlainText(accountId, {
+    "bank name": proposed.bank,
+    "bank branch": proposed.branch_code,
+    "account number": proposed.bank_account_no,
+  })
+  if (plain instanceof Error) return plain
 
   // v1: currency is locked. It drives the JMD-vs-USD cashout payout branch and
   // the account's grouping in the app, so a currency change is "add a new

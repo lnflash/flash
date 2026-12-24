@@ -2,6 +2,12 @@ const mockInitiateKyc = jest.fn()
 const mockGetIdentity = jest.fn()
 const mockGetAllowedCountries = jest.fn()
 
+const mockStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { plantedCode: "planted-code" },
+  recordAbuseStrike: (...args: unknown[]) => mockStrike(...args),
+}))
+
 jest.mock("@services/bridge", () => ({
   __esModule: true,
   default: {
@@ -66,6 +72,7 @@ const resolveWith = async (
     level?: number
     phoneCountry?: string | undefined
     phone?: string | undefined
+    fullName?: string
   } = {},
 ): Promise<Result> => {
   // Explicit `undefined` must mean "no phone"; destructuring defaults would
@@ -83,7 +90,13 @@ const resolveWith = async (
 
   return resolve(
     null,
-    { input: { email: "user@example.com", type: "individual", full_name: "Test User" } },
+    {
+      input: {
+        email: "user@example.com",
+        type: "individual",
+        full_name: opts.fullName ?? "Test User",
+      },
+    },
     {
       domainAccount: {
         id: ACCOUNT_ID,
@@ -126,6 +139,21 @@ describe("bridgeInitiateKyc gate", () => {
       type: "individual",
       full_name: "Test User",
     })
+  })
+
+  it("refuses and strikes code in the name before Bridge or the country check", async () => {
+    const result = await resolveWith({
+      phoneCountry: "GB",
+      fullName: `Jane" onerror="alert(1)`,
+    })
+
+    expect(result.errors).toHaveLength(1)
+    expect(result.errors[0].message).toContain("full name")
+    expect(mockStrike).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      reason: "planted-code",
+    })
+    expect(mockInitiateKyc).not.toHaveBeenCalled()
   })
 
   it("refuses a phone country Bridge cannot serve and never reaches Bridge", async () => {

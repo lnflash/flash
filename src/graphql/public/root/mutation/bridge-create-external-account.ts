@@ -3,6 +3,7 @@ import { mapAndParseErrorForGqlResponse } from "@graphql/error-map"
 import IError from "@graphql/shared/types/abstract/error"
 import BridgeExternalAccount from "@graphql/public/types/object/bridge-external-account"
 import BridgeCreateExternalAccountInput from "@graphql/public/types/input/bridge-create-external-account-input"
+import { checkPlainText } from "@app/accounts/check-plain-text"
 import { BridgeConfig } from "@config"
 import BridgeService from "@services/bridge"
 import { BridgeDisabledError, BridgeAccountLevelError } from "@services/bridge/errors"
@@ -46,6 +47,21 @@ const bridgeCreateExternalAccount = GT.Field({
 
     if (!domainAccount || domainAccount.level <= 0) {
       return { errors: [mapAndParseErrorForGqlResponse(new BridgeAccountLevelError())] }
+    }
+
+    const plain = checkPlainText(domainAccount.id, {
+      "account owner name": input.accountOwnerName,
+      "bank name": input.bankName,
+      "account number": input.accountNumber,
+      "routing number": input.routingNumber,
+      "street": input.streetLine1,
+      "city": input.city,
+      "state": input.state,
+      "postal code": input.postalCode,
+      "country": input.country,
+    })
+    if (plain instanceof Error) {
+      return { errors: [mapAndParseErrorForGqlResponse(plain)] }
     }
 
     const result = await BridgeService.createExternalAccount(domainAccount.id, {
