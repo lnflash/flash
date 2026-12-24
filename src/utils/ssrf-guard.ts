@@ -76,8 +76,11 @@ const BLOCKED_HOSTNAMES = new Set([
 ])
 
 // Names that only exist inside a network: loopback, Kubernetes services
-// (name.namespace.svc and the full cluster.local form) and private-use zones.
-const INTERNAL_SUFFIXES = [".localhost", ".svc", ".cluster.local", ".internal"]
+// (name.namespace.svc, the full cluster.local form, and the short
+// name.namespace form for our own namespaces, neither of which is a public
+// top-level domain) and private-use zones.
+const CLUSTER_SUFFIXES = [".svc", ".cluster.local", ".flash", ".erp"]
+const INTERNAL_SUFFIXES = [".localhost", ".internal", ...CLUSTER_SUFFIXES]
 
 // ipaddr.js sorts every address into exactly one range, and "unicast" is the
 // only one that means "an ordinary routable public address". Everything else
@@ -127,8 +130,7 @@ export const isClusterOrMetadataHost = (hostname: string): boolean => {
   return (
     host === "169.254.169.254" ||
     host === "metadata.google.internal" ||
-    host.endsWith(".svc") ||
-    host.endsWith(".cluster.local")
+    CLUSTER_SUFFIXES.some((suffix) => host.endsWith(suffix))
   )
 }
 

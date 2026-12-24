@@ -50,6 +50,7 @@ describe("addEndpoint", () => {
   it.each([
     "http://graphql-admin.flash.svc.cluster.local:4001/graphql",
     "https://kubernetes.default.svc/api",
+    "https://graphql-admin.flash:4001/hook",
     "http://169.254.169.254/latest/meta-data",
   ])("refuses %s and strikes the account", async (url) => {
     expect(await add(url)).toBeInstanceOf(InvalidUrlError)
@@ -69,21 +70,28 @@ describe("addEndpoint", () => {
     )
   })
 
-  it.each(["http://localhost:3000/hook", "http://192.168.1.20/hook"])(
-    "refuses %s without a strike: a developer types it by mistake",
-    async (url) => {
-      expect(await add(url)).toBeInstanceOf(InvalidUrlError)
-      expect(mockAddEndpoint).not.toHaveBeenCalled()
-      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
-    },
-  )
+  it.each([
+    "http://localhost:3000/hook",
+    "https://127.0.0.1:4001/hook",
+    "http://192.168.1.20/hook",
+  ])("refuses %s, and that strike never locks: it can be a mistake", async (url) => {
+    expect(await add(url)).toBeInstanceOf(InvalidUrlError)
+    expect(mockAddEndpoint).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId,
+      reason: "internal-target",
+      maxMode: "log-only",
+    })
+  })
 
-  it("refuses a plain-http name that resolves inside, without a strike", async () => {
+  it("refuses a plain-http public name that resolves inside", async () => {
     lookup.mockResolvedValue([{ address: "10.245.0.9", family: 4 }])
 
-    expect(await add("http://graphql-admin.flash:4001/")).toBeInstanceOf(InvalidUrlError)
+    expect(await add("http://rebind.example.com/")).toBeInstanceOf(InvalidUrlError)
     expect(mockAddEndpoint).not.toHaveBeenCalled()
-    expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith(
+      expect.objectContaining({ maxMode: "log-only" }),
+    )
   })
 
   it.each(["https://shop.example.com/hook", "http://shop.example.com/hook"])(
@@ -91,6 +99,7 @@ describe("addEndpoint", () => {
     async (url) => {
       expect(await add(url)).toEqual({ id: "ep_1" })
       expect(mockAddEndpoint).toHaveBeenCalledWith({ accountUuid, url })
+      expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
     },
   )
 
