@@ -1,3 +1,8 @@
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { internalTarget: "internal-target" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
 jest.mock("@app/cash-wallet-cutover/presentation-for-account", () => ({
   resolveCashWalletPresentationForAccount: jest.fn(),
 }))
@@ -180,6 +185,45 @@ describe("GET /pay/lnurl/:username — SSRF guard wiring", () => {
       .mockResolvedValueOnce({ data: { pr: "lnbc1invoice" } })
     ;(extractPaymentHashFromBolt11 as jest.Mock).mockReturnValue("ab".repeat(32))
   }
+
+  it.each([
+    ["an internal lnurlp", "https://127.0.0.1:4001/graphql", undefined, 1],
+    [
+      "an internal invoice callback",
+      "https://pay.example.com/lnurl",
+      "https://169.254.169.254/latest",
+      1,
+    ],
+    ["a plain http lnurlp", "http://pay.example.com/lnurl", undefined, 0],
+  ])("%s: the strike is capped at log-only", async (_, lnurlp, callback, strikes) => {
+    boundWallet()
+    decodeLnurl.mockResolvedValue({ decodedLnurl: lnurlp })
+    axiosGet.mockResolvedValue({ data: { callback } })
+    ;(WalletsRepository as jest.Mock).mockReturnValue({
+      findById: jest.fn().mockResolvedValue({ lnurlp: "lnurl1test" }),
+    })
+    const res = makeRes()
+
+    await lnurlHandler()(makeReq(), res)
+
+    expect(res.status).toHaveBeenCalledWith(502)
+    expect(mockRecordAbuseStrike.mock.calls).toEqual(
+      Array(strikes).fill([
+        { accountId: "owner", reason: "internal-target", maxMode: "log-only" },
+      ]),
+    )
+  })
+
+  it("a name that resolves inside our network is counted against the payee", async () => {
+    boundWallet()
+    decodeLnurl.mockResolvedValue({ decodedLnurl: "https://rebind.example.com/x" })
+    lookup.mockResolvedValue([{ address: "10.0.0.5", family: 4 }])
+
+    await lnurlHandler()(makeReq(), makeRes())
+
+    expect(mockRecordAbuseStrike).toHaveBeenCalledTimes(1)
+    expect(axiosGet).not.toHaveBeenCalled()
+  })
 
   it("checks the same Flash wallet without issuing an invoice or contacting a provider", async () => {
     boundWallet()

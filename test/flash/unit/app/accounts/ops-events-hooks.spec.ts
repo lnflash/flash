@@ -171,7 +171,7 @@ describe("ops events — accounts hooks", () => {
         country: "Jamaica",
       },
       terminalsRequested: 1,
-      idDocument: "doc-1",
+      idDocument: "id_documents/testbiz/doc-1",
     }
 
     beforeEach(() => {

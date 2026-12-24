@@ -85,6 +85,15 @@ const clean = (value?: string | null): string | undefined => {
   return trimmed === "" ? undefined : trimmed
 }
 
+// Exactly what generateIdDocumentUploadUrl issues: the account's own folder and
+// one sanitized filename. Anything else in the key was not issued by us.
+const isIssuedKey = (fileKey: string, username: string) => {
+  const prefix = idDocumentKeyPrefixForUsername(username)
+  return (
+    fileKey.startsWith(prefix) && /^[a-zA-Z0-9._-]+$/.test(fileKey.slice(prefix.length))
+  )
+}
+
 // Merge the structured `evidence` list with the legacy `idDocument` key. The
 // legacy key becomes one ID_FRONT row unless the list already carries a row
 // with the same file key. Rows are copied and trimmed; nothing is validated
@@ -164,8 +173,6 @@ export const validateEvidence = ({
   bridgeKycApproved: boolean
   strict: boolean
 }): true | ValidationError => {
-  const ownPrefix = idDocumentKeyPrefixForUsername(username)
-
   for (const row of evidence) {
     if (!isUpgradeEvidenceType(row.type)) {
       return new ValidationError(`Unknown evidence type: ${String(row.type)}`)
@@ -180,17 +187,16 @@ export const validateEvidence = ({
       continue
     }
 
-    // Capture rows point at a file. The legacy idDocument row is exempt from
-    // the key rules outside strict mode — that field has never been checked
-    // and the current app must keep working.
-    const enforceKeyRules = strict || !row.legacy
+    // Capture rows point at a file. A missing legacy key is allowed outside
+    // strict mode. A present one is always checked: every released app sends
+    // the key it was issued, and a reviewer opens it.
     if (!row.fileKey) {
-      if (enforceKeyRules) {
+      if (strict || !row.legacy) {
         return new ValidationError(`Evidence ${row.type} is missing its file key`)
       }
       continue
     }
-    if (enforceKeyRules && !row.fileKey.startsWith(ownPrefix)) {
+    if (!isIssuedKey(row.fileKey, username)) {
       return new ValidationError(
         `Evidence ${row.type} file key must be an ID document uploaded by this account`,
       )
