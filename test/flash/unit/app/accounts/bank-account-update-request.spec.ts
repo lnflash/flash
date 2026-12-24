@@ -1,3 +1,9 @@
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { plantedCode: "planted-code" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
+
 jest.mock("@services/mongoose", () => {
   const findById = jest.fn()
   return { AccountsRepository: () => ({ findById }) }
@@ -52,6 +58,23 @@ const newValues = {
 describe("createBankAccountUpdateRequest", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+  })
+
+  it("refuses markup in the bank details", async () => {
+    findById.mockResolvedValue(ownedAccount)
+    erp.getBankAccountsByCustomer.mockResolvedValue([currentBank])
+
+    const result = await createBankAccountUpdateRequest(ACCOUNT_ID, {
+      bankAccountId: currentBank.name,
+      bankAccount: { ...newValues, branch_code: "<script>x</script>" },
+    })
+
+    expect(result).toBeInstanceOf(ValidationError)
+    expect(erp.postBankAccountUpdateRequest).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      reason: "planted-code",
+    })
   })
 
   it("rejects when the account has no erpParty", async () => {

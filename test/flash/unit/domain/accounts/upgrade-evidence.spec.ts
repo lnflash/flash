@@ -125,9 +125,16 @@ describe("validateEvidence", () => {
       expect(validateEvidence({ ...base, evidence: [], strict: false })).toBe(true)
     })
 
-    it("accepts the legacy idDocument row whatever its key looks like", () => {
-      const evidence = normalizeEvidence({ idDocument: "doc-1" })
-      expect(validateEvidence({ ...base, evidence, strict: false })).toBe(true)
+    it("holds the legacy idDocument row to a key this account was issued", () => {
+      const check = (idDocument: string) =>
+        validateEvidence({
+          ...base,
+          evidence: normalizeEvidence({ idDocument }),
+          strict: false,
+        })
+      expect(check(`id_documents/${base.username}/f.jpg`)).toBe(true)
+      expect(check("doc-1")).toBeInstanceOf(ValidationError)
+      expect(check("https://attacker.example.com/f.jpg")).toBeInstanceOf(ValidationError)
     })
 
     it("still holds structured rows to the id_documents/<username>/ prefix", () => {

@@ -8,7 +8,7 @@ import {
   RequestStatus,
 } from "@services/frappe/models/AccountUpgradeRequest"
 import { BankAccount } from "@services/frappe/models/BankAccount"
-import { DomainError, ValidationError } from "@domain/shared"
+import { DomainError, ValidationError, hasMarkup, isPlantedCode } from "@domain/shared"
 import { AccountLevel, UpgradeEvidenceInput, legacyIdDocumentKey } from "@domain/accounts"
 import { SetDocTypeValueError, UpgradeRequestQueryError } from "@services/frappe/errors"
 import { SearchFilter } from "@services/frappe/SearchFilters"
@@ -18,6 +18,7 @@ import {
   prepareUpgradeEvidence,
   recordIdVerification,
 } from "./record-id-verification"
+import { AbuseStrikeReasons, recordAbuseStrike } from "./record-abuse-strike"
 
 type RequestId = string & { __brand: "UpgradeRequestId" }
 type UpgradeStatusResponse = {
@@ -65,6 +66,33 @@ type MerchantUpgradeRequest = {
 
 type UpgradeRequest = ProUpgradeRequest | MerchantUpgradeRequest
 
+// Everything in the request that is free text and reaches ERPNext.
+const freeText = ({
+  fullName,
+  address,
+  bankAccount,
+  idDocument,
+  evidence,
+}: UpgradeRequest): Record<string, string | null | undefined> => ({
+  "full name": fullName,
+  "address title": address?.title,
+  "address line 1": address?.line1,
+  "address line 2": address?.line2,
+  "city": address?.city,
+  "state": address?.state,
+  "postal code": address?.postalCode,
+  "country": address?.country,
+  "bank name": bankAccount?.bank,
+  "bank branch": bankAccount?.branch_code,
+  "account type": bankAccount?.account_type,
+  "currency": bankAccount?.currency,
+  "account number": bankAccount?.bank_account_no,
+  "ID document": idDocument,
+  "evidence": evidence
+    ?.map((row) => [row.fileKey, row.documentType, row.issuingCountry].join(" "))
+    .join(" "),
+})
+
 export const createUpgradeRequest = async (
   accountId: AccountId,
   input: UpgradeRequest,
@@ -74,6 +102,17 @@ export const createUpgradeRequest = async (
 
   const account = await accountsRepo.findById(accountId)
   if (account instanceof Error) return account
+
+  // Before anything is written: closing the pending requests comes further down.
+  const text = freeText(input)
+  const refused = Object.keys(text).filter((field) => hasMarkup(text[field]))
+  if (refused.length > 0) {
+    // Fired, not awaited.
+    if (Object.values(text).some(isPlantedCode)) {
+      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
+    }
+    return new ValidationError(`Remove < > and double braces from: ${refused.join(", ")}`)
+  }
 
   const user = await usersRepo.findById(account.kratosUserId)
   if (user instanceof Error) return user

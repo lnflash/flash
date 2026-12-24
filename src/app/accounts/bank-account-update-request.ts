@@ -3,11 +3,13 @@ import ErpNext from "@services/frappe/ErpNext"
 import { BankAccount } from "@services/frappe/models/BankAccount"
 import { BankAccountUpdateRequest } from "@services/frappe/models/BankAccountUpdateRequest"
 import { RequestStatus } from "@services/frappe/models/AccountUpgradeRequest"
-import { ValidationError } from "@domain/shared"
+import { ValidationError, hasMarkup, isPlantedCode } from "@domain/shared"
 import {
   BankAccountQueryError,
   BankAccountUpdateRequestQueryError,
 } from "@services/frappe/errors"
+
+import { AbuseStrikeReasons, recordAbuseStrike } from "./record-abuse-strike"
 
 type UpdateStatusResponse = {
   id: string
@@ -64,6 +66,14 @@ export const createBankAccountUpdateRequest = async (
   }
   if (!proposed.bank_account_no || proposed.bank_account_no.trim().length < 4) {
     return new ValidationError("A valid account number is required.")
+  }
+
+  const text = [proposed.bank, proposed.branch_code, proposed.bank_account_no]
+  if (text.some(hasMarkup)) {
+    if (text.some(isPlantedCode)) {
+      recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.plantedCode })
+    }
+    return new ValidationError("Remove < > and double braces from the bank details.")
   }
 
   // v1: currency is locked. It drives the JMD-vs-USD cashout payout branch and

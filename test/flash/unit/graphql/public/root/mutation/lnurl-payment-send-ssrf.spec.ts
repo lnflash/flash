@@ -268,7 +268,7 @@ describe("lnurlPaymentSend — SSRF guard wiring", () => {
     const { baseLogger } = jest.requireMock("@services/logger")
     baseLogger.warn.mockClear()
     mockDecodeLnurl.mockResolvedValue({
-      decodedLnurl: "http://169.254.169.254/latest/meta-data",
+      decodedLnurl: "http://pay.example.com/lnurl",
     })
 
     await resolveMutation()

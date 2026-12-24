@@ -1,3 +1,7 @@
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: {},
+  recordAbuseStrike: jest.fn(),
+}))
 jest.mock("@services/ibex/client", () => ({
   __esModule: true,
   default: { invoiceFromHash: jest.fn() },

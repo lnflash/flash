@@ -2,6 +2,7 @@ import { AccountsRepository } from "@services/mongoose"
 import ErpNext from "@services/frappe/ErpNext"
 import { BankAccount } from "@services/frappe/models/BankAccount"
 import { RateLimitConfig } from "@domain/rate-limit"
+import { hasMarkup } from "@domain/shared"
 import { consumeLimiter } from "@services/rate-limit"
 import { baseLogger } from "@services/logger"
 import {
@@ -111,7 +112,7 @@ const validateDetails = async (
   // Checked before trimming: trim() would silently drop a leading or trailing
   // control character instead of rejecting it.
   for (const raw of [input.bankBranch, input.accountName, input.accountNumber]) {
-    if (UNSAFE_TEXT_REGEX.test(raw ?? "")) {
+    if (UNSAFE_TEXT_REGEX.test(raw ?? "") || hasMarkup(raw)) {
       return new BankAccountValidationError(BankAccountValidationReason.InvalidCharacters)
     }
   }

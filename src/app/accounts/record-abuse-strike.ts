@@ -46,7 +46,9 @@ import { updateAccountStatus } from "./update-account-status"
  * and no key is revoked, whatever `abuseAutoLock.mode` says. The
  * `forged-id`, `invalid-invoice-amount` and `invalid-withdrawal-amount` sources
  * pass it when the request carries an API key (`isApiKeySessionId`): a merchant script retrying a
- * mistyped id must not lock itself and lose its keys.
+ * mistyped id must not lock itself and lose its keys. The LNURL-pay route passes
+ * it for `internal-target`: there the payee's wallet provider gave the address,
+ * and a provider's DNS fault must not lock its customers.
  *
  * Unlocking is a person's decision, through the admin panel as for any lock.
  *
@@ -68,6 +70,10 @@ export const AbuseStrikeReasons = {
   // A malformed wallet or offer id, or the all-zero UUID as any id, on a
   // money call.
   forgedId: "forged-id",
+  // HTML or template code in text that goes to ERPNext.
+  plantedCode: "planted-code",
+  // An external wallet address that points at our own network.
+  internalTarget: "internal-target",
 } as const
 
 export type AbuseStrikeReason =

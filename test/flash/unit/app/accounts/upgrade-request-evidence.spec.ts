@@ -1,3 +1,9 @@
+const mockRecordAbuseStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { plantedCode: "planted-code" },
+  recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
+}))
+
 const mockFindAccountById = jest.fn()
 const mockFindUserById = jest.fn()
 const mockGetIdentity = jest.fn()
@@ -112,20 +118,64 @@ describe("createUpgradeRequest with evidence", () => {
     mockPostIdVerification.mockResolvedValue({ name: "IDV-0001" })
   })
 
-  it("legacy idDocument only: unchanged upgrade request + one ID_FRONT evidence row", async () => {
+  it.each([
+    ["full name", { fullName: "<img src=x onerror=alert(1)>" }, true],
+    ["city", { address: { ...input.address, city: "{{ 7*7 }}" } }, true],
+    ["address line 2", { address: { ...input.address, line2: "Apt <3" } }, false],
+    ["ID document", { idDocument: "<script>x</script>" }, true],
+  ])("refuses markup in the %s before writing anything", async (field, bad, struck) => {
+    const result = await createUpgradeRequest(accountId, { ...input, ...bad })
+
+    expect(result).toBeInstanceOf(ValidationError)
+    expect((result as Error).message).toContain(field)
+    expect(mockCloseUpgradeRequests).not.toHaveBeenCalled()
+    expect(mockPostUpgradeRequest).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike.mock.calls).toEqual(
+      struck ? [[{ accountId, reason: "planted-code" }]] : [],
+    )
+  })
+
+  it.each([
+    "https://attacker.example.com/x.png",
+    "id_documents/bob/front.jpg",
+    "id_documents/alice/../bob/front.jpg",
+    "id_documents/alice/front jpg",
+    "doc-1",
+  ])("refuses an ID document key it never issued: %s", async (idDocument) => {
+    const result = await createUpgradeRequest(accountId, { ...input, idDocument })
+
+    expect(result).toBeInstanceOf(ValidationError)
+    expect(mockPostUpgradeRequest).not.toHaveBeenCalled()
+  })
+
+  it("accepts the punctuation real names and addresses use", async () => {
     const result = await createUpgradeRequest(accountId, {
       ...input,
-      idDocument: "doc-1",
+      fullName: "Zoë O'Neil-Brown & Sons (Ltd.)",
+      address: { ...input.address, line1: 'Shop #4, "The Mall", 1/2 King St.' },
     })
 
     expect(result).toEqual({ id: "AUR-0001", status: "Pending" })
-    expect(postedUpgradeRequest().idDocument).toBe("doc-1")
+    expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+  })
+
+  it("legacy idDocument only: unchanged upgrade request + one ID_FRONT evidence row", async () => {
+    const result = await createUpgradeRequest(accountId, {
+      ...input,
+      idDocument: own("doc-1"),
+    })
+
+    expect(result).toEqual({ id: "AUR-0001", status: "Pending" })
+    expect(postedUpgradeRequest().idDocument).toBe(own("doc-1"))
 
     const idv = postedIdVerification()
     expect(idv.upgradeRequest).toBe("AUR-0001")
     expect(idv.identitySource).toBe("capture")
     expect(idv.evidence).toEqual([
-      expect.objectContaining({ type: UpgradeEvidenceType.IdFront, fileKey: "doc-1" }),
+      expect.objectContaining({
+        type: UpgradeEvidenceType.IdFront,
+        fileKey: own("doc-1"),
+      }),
     ])
     expect(mockGetCustomer).not.toHaveBeenCalled()
   })
@@ -285,7 +335,7 @@ describe("createUpgradeRequest with evidence", () => {
 
     const result = await createUpgradeRequest(accountId, {
       ...input,
-      idDocument: "doc-1",
+      idDocument: own("doc-1"),
     })
 
     expect(result).toEqual({ id: "AUR-0001", status: "Pending" })
@@ -301,7 +351,7 @@ describe("createUpgradeRequest with evidence", () => {
 
     const result = await createUpgradeRequest(accountId, {
       ...input,
-      idDocument: "doc-1",
+      idDocument: own("doc-1"),
     })
 
     expect(result).toBeInstanceOf(Error)
@@ -317,7 +367,7 @@ describe("prepareUpgradeEvidence strict mode", () => {
       prepareUpgradeEvidence({
         account,
         level: AccountLevel.Two,
-        idDocument: "doc-1",
+        idDocument: own("doc-1"),
         strict: true,
       }),
     ).toBeInstanceOf(ValidationError)
@@ -338,7 +388,7 @@ describe("prepareUpgradeEvidence strict mode", () => {
     const result = prepareUpgradeEvidence({
       account,
       level: AccountLevel.Two,
-      idDocument: "doc-1",
+      idDocument: own("doc-1"),
     })
     expect(result).not.toBeInstanceOf(Error)
   })

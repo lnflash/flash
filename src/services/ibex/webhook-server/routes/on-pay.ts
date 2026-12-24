@@ -2,6 +2,7 @@ import express, { Request, Response } from "express"
 import cors, { CorsOptions } from "cors"
 import rateLimitMiddleware from "express-rate-limit"
 
+import { AbuseStrikeReasons, recordAbuseStrike } from "@app/accounts/record-abuse-strike"
 import { DEFAULT_CASH_WALLET_CLIENT_CAPABILITIES } from "@app/cash-wallet-cutover/client-capability"
 import { WalletsRepository } from "@services/mongoose/wallets"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
@@ -15,7 +16,12 @@ import { AccountStatus } from "@domain/accounts/primitives"
 import { ErrorLevel } from "@domain/shared"
 import { WalletType } from "@domain/wallets"
 import { extractPaymentHashFromBolt11 } from "@utils"
-import { isSsrfBlockedError, ssrfFetch, validatePublicHttpUrl } from "@utils/ssrf-guard"
+import {
+  internalTargetOf,
+  isSsrfBlockedError,
+  ssrfFetch,
+  validatePublicHttpUrl,
+} from "@utils/ssrf-guard"
 
 import { authenticate, logRequest, validateIbexIp } from "../middleware"
 
@@ -69,11 +75,22 @@ const recordBlockedLnurlUrl = ({
   err,
   stage,
   username,
+  payeeId,
 }: {
   err: unknown
   stage: "lnurlp-callback" | "invoice-callback" | "redirect-or-connect"
   username?: unknown
-}) =>
+  payeeId?: AccountId
+}) => {
+  // The payee chose the address. Counted and reported, never locked: anyone can
+  // call this route, and a wallet provider's DNS fault would look the same.
+  if (payeeId && internalTargetOf(err)) {
+    recordAbuseStrike({
+      accountId: payeeId,
+      reason: AbuseStrikeReasons.internalTarget,
+      maxMode: "log-only",
+    })
+  }
   recordExceptionInCurrentSpan({
     error: err,
     level: ErrorLevel.Warn,
@@ -84,6 +101,7 @@ const recordBlockedLnurlUrl = ({
       ...(typeof username === "string" ? { "lnurlpay.blocked.username": username } : {}),
     },
   })
+}
 
 // IBEX invoice states: 0 OPEN / 1 SETTLED / 2 CANCEL / 3 ACCEPTED. The
 // preimage is proof of payment, so its release is gated on the single strict
@@ -178,6 +196,7 @@ router.get(
   cors(lnurlCorsOptions),
   logRequest,
   async (req: Request, resp: Response) => {
+    let payeeId: AccountId | undefined
     try {
       const { username } = req.params
       const { amount, nostr, comment, expectedWalletId, checkRecipient } = req.query
@@ -212,6 +231,7 @@ router.get(
       if (account instanceof Error) {
         return resp.status(404).json({ error: "User not found" })
       }
+      payeeId = account.id
       const scoped = expectedWalletId !== undefined || checkRecipient === "1"
       let recipient = account.defaultWalletId
       let presentedWalletId = recipient
@@ -298,6 +318,7 @@ router.get(
           err: checkedCallbackUrl,
           stage: "lnurlp-callback",
           username,
+          payeeId,
         })
         logger.warn(
           { err: checkedCallbackUrl, username },
@@ -321,6 +342,7 @@ router.get(
           err: checkedInvoiceAddress,
           stage: "invoice-callback",
           username,
+          payeeId,
         })
         logger.warn(
           { err: checkedInvoiceAddress, username },
@@ -386,8 +408,8 @@ router.get(
       // instanceof. Treat both like the other blocked-URL cases rather than a
       // generic 500 so callers see a consistent upstream failure.
       if (isSsrfBlockedError(err)) {
-        recordBlockedLnurlUrl({ err, stage: "redirect-or-connect" })
-        logger.warn({ err }, "LNURL-pay: blocked unsafe redirect target")
+        recordBlockedLnurlUrl({ err, stage: "redirect-or-connect", payeeId })
+        logger.warn({ err, payeeId }, "LNURL-pay: blocked unsafe redirect target")
         return resp.status(502).json({ error: "Invalid lnurl callback URL" })
       }
       logger.error({ err }, "LNURL-pay proxy callback failed")

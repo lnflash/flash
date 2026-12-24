@@ -36,8 +36,14 @@ import { isDevContext } from "@utils/dev-context"
 // is off, on a public unauthenticated route.
 
 export class SsrfBlockedUrlError extends Error {
-  constructor(url: string, reason: string) {
+  // Set when the target is inside our own network, as opposed to a plain http
+  // URL or a DNS failure: "named" when the URL says so itself, "resolved" when
+  // only its DNS answer does.
+  readonly internal?: "named" | "resolved"
+
+  constructor(url: string, reason: string, internal?: "named" | "resolved") {
     super(`Blocked outbound fetch to ${url}: ${reason}`)
+    this.internal = internal
     this.name = "SsrfBlockedUrlError"
   }
 }
@@ -47,14 +53,20 @@ export class SsrfBlockedUrlError extends Error {
 // `instanceof` on the top-level error alone would miss exactly the rebind case
 // the connect-time check exists to catch, and the route would answer 500
 // instead of "blocked upstream URL".
-export const isSsrfBlockedError = (err: unknown): boolean => {
+const findSsrfBlockedError = (err: unknown): SsrfBlockedUrlError | undefined => {
   let cursor: unknown = err
   for (let depth = 0; cursor instanceof Error && depth < 5; depth++) {
-    if (cursor instanceof SsrfBlockedUrlError) return true
+    if (cursor instanceof SsrfBlockedUrlError) return cursor
     cursor = (cursor as { cause?: unknown }).cause
   }
-  return false
+  return undefined
 }
+
+export const isSsrfBlockedError = (err: unknown): boolean =>
+  findSsrfBlockedError(err) !== undefined
+
+export const internalTargetOf = (err: unknown): "named" | "resolved" | undefined =>
+  findSsrfBlockedError(err)?.internal
 
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
@@ -62,6 +74,10 @@ const BLOCKED_HOSTNAMES = new Set([
   "metadata",
   "instance-data",
 ])
+
+// Names that only exist inside a network: loopback, Kubernetes services
+// (name.namespace.svc and the full cluster.local form) and private-use zones.
+const INTERNAL_SUFFIXES = [".localhost", ".svc", ".cluster.local", ".internal"]
 
 // ipaddr.js sorts every address into exactly one range, and "unicast" is the
 // only one that means "an ordinary routable public address". Everything else
@@ -108,16 +124,21 @@ export const isPrivateIpLiteral = (host: string): boolean => {
 // needs no network IO. The DNS half lives in validatePublicHttpUrl, which is
 // what every caller (including redirect validation) actually uses.
 const checkUrlSync = (url: URL): Error | null => {
-  if (url.protocol !== "https:" && !(isDevContext() && url.protocol === "http:")) {
+  if (isDevContext()) {
+    if (url.protocol === "https:" || url.protocol === "http:") return null
     return new SsrfBlockedUrlError(url.toString(), `scheme ${url.protocol} not allowed`)
   }
-  if (isDevContext()) return null
-  const host = url.hostname.toLowerCase()
-  if (BLOCKED_HOSTNAMES.has(host) || host.endsWith(".localhost")) {
-    return new SsrfBlockedUrlError(url.toString(), "blocked hostname")
+  // The host comes before the scheme: http://169.254.169.254 has to be reported
+  // as an internal target, not as a customer who typed http for https.
+  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  if (BLOCKED_HOSTNAMES.has(host) || INTERNAL_SUFFIXES.some((s) => host.endsWith(s))) {
+    return new SsrfBlockedUrlError(url.toString(), "blocked hostname", "named")
   }
   if (isPrivateIpLiteral(host)) {
-    return new SsrfBlockedUrlError(url.toString(), "private/reserved IP literal")
+    return new SsrfBlockedUrlError(url.toString(), "private/reserved IP literal", "named")
+  }
+  if (url.protocol !== "https:") {
+    return new SsrfBlockedUrlError(url.toString(), `scheme ${url.protocol} not allowed`)
   }
   return null
 }
@@ -208,7 +229,11 @@ export const validatePublicHttpUrl = async (
   }
   for (const { address } of addresses) {
     if (isPrivateIpLiteral(address)) {
-      return new SsrfBlockedUrlError(rawUrl, `resolves to private address ${address}`)
+      return new SsrfBlockedUrlError(
+        rawUrl,
+        `resolves to private address ${address}`,
+        "resolved",
+      )
     }
   }
   return url
@@ -245,6 +270,7 @@ export const ssrfLookup: LookupFunction = (hostname, options, callback) => {
               new SsrfBlockedUrlError(
                 hostname,
                 `connect-time DNS resolved to private address ${address}`,
+                "resolved",
               ),
             )
             return
