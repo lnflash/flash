@@ -23,16 +23,11 @@ export const edgeAddressesHandler = async (
     return
   }
 
-  let result: Awaited<ReturnType<typeof getEdgeAddresses>>
-  try {
-    result = await getEdgeAddresses(ask as IpAddress[])
-  } catch (err) {
-    result = err instanceof Error ? err : new Error(String(err))
-  }
-  if (result instanceof Error) {
-    baseLogger.error({ err: result }, "could not list addresses for the edge guard")
+  const list = await getEdgeAddresses(ask as IpAddress[]).catch((err: Error) => err)
+  if (list instanceof Error) {
+    baseLogger.error({ err: list }, "could not list addresses for the edge guard")
     res.status(503).json({ error: "unavailable" })
     return
   }
-  res.json(result)
+  res.json({ locked: list.locked, customers: list.customers })
 }
