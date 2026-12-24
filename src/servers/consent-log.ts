@@ -206,6 +206,30 @@ const redactCardVariables = (body: unknown): unknown => {
   return { ...(body as Record<string, unknown>), variables: "[redacted]" }
 }
 
+// A Kratos session token signs its holder in, so it never belongs in a log. Masked by
+// value wherever it stands (inline in the query text and in string-typed variables too),
+// and by key for a token of any other shape. The rest of the body stays readable.
+const SESSION_TOKEN = /ory_st_[a-zA-Z0-9_-]+/g
+const TOKEN_KEYS = new Set(["authtoken"])
+
+const maskTokens = (value: unknown, depth = 0): unknown => {
+  if (typeof value === "string") return value.replace(SESSION_TOKEN, "[token]")
+  if (typeof value !== "object" || value === null || Buffer.isBuffer(value)) return value
+  if (depth > MAX_DEPTH) return "[nested too deep to check]"
+  if (Array.isArray(value)) {
+    const items = value.map((item) => maskTokens(item, depth + 1))
+    return items.some((item, i) => item !== value[i]) ? items : value
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+  const masked = entries.map(([key, item]) => [
+    key,
+    TOKEN_KEYS.has(key.toLowerCase()) ? "[token]" : maskTokens(item, depth + 1),
+  ])
+  return masked.some(([, item], i) => item !== entries[i][1])
+    ? Object.fromEntries(masked)
+    : value
+}
+
 // The access-log url: a GraphQL GET carries its variables in the query string, so the
 // query string is dropped for /graphql.
 export const redactUrlForLog = (url: string | undefined): string | undefined =>
@@ -215,7 +239,8 @@ export const redactUrlForLog = (url: string | undefined): string | undefined =>
 // rule above as it is; drops the card webhook body entirely (a signed provider event); and
 // replaces a GraphQL body's `variables` when any key inside them is a sensitive one (the
 // start mutation's `legalName`) or the query or operation name is a card operation. Batched
-// GraphQL bodies are checked entry by entry. Every other body comes back unchanged.
+// GraphQL bodies are checked entry by entry. Session tokens are masked in every body. A
+// body with nothing to hide comes back unchanged.
 export const redactBodyForLog = (
   req: { originalUrl?: string; url?: string },
   res: { locals?: { consentLogIp?: unknown } },
@@ -228,9 +253,9 @@ export const redactBodyForLog = (
   if (consentChecked !== body) return consentChecked
   if (Array.isArray(body)) {
     const entries = body.map(redactCardVariables)
-    return entries.some((entry, i) => entry !== body[i]) ? entries : body
+    return maskTokens(entries.some((entry, i) => entry !== body[i]) ? entries : body)
   }
-  return redactCardVariables(body)
+  return maskTokens(redactCardVariables(body))
 }
 
 export default consentLogRouter
