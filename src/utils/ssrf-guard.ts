@@ -75,6 +75,10 @@ const BLOCKED_HOSTNAMES = new Set([
   "instance-data",
 ])
 
+// Names that only exist inside a network: loopback, Kubernetes services
+// (name.namespace.svc and the full cluster.local form) and private-use zones.
+const INTERNAL_SUFFIXES = [".localhost", ".svc", ".cluster.local", ".internal"]
+
 // ipaddr.js sorts every address into exactly one range, and "unicast" is the
 // only one that means "an ordinary routable public address". Everything else
 // either points inside our own network (private, loopback, linkLocal,
@@ -120,16 +124,21 @@ export const isPrivateIpLiteral = (host: string): boolean => {
 // needs no network IO. The DNS half lives in validatePublicHttpUrl, which is
 // what every caller (including redirect validation) actually uses.
 const checkUrlSync = (url: URL): Error | null => {
-  if (url.protocol !== "https:" && !(isDevContext() && url.protocol === "http:")) {
+  if (isDevContext()) {
+    if (url.protocol === "https:" || url.protocol === "http:") return null
     return new SsrfBlockedUrlError(url.toString(), `scheme ${url.protocol} not allowed`)
   }
-  if (isDevContext()) return null
-  const host = url.hostname.toLowerCase()
-  if (BLOCKED_HOSTNAMES.has(host) || host.endsWith(".localhost")) {
+  // The host comes before the scheme: http://169.254.169.254 has to be reported
+  // as an internal target, not as a customer who typed http for https.
+  const host = url.hostname.toLowerCase().replace(/\.$/, "")
+  if (BLOCKED_HOSTNAMES.has(host) || INTERNAL_SUFFIXES.some((s) => host.endsWith(s))) {
     return new SsrfBlockedUrlError(url.toString(), "blocked hostname", "named")
   }
   if (isPrivateIpLiteral(host)) {
     return new SsrfBlockedUrlError(url.toString(), "private/reserved IP literal", "named")
+  }
+  if (url.protocol !== "https:") {
+    return new SsrfBlockedUrlError(url.toString(), `scheme ${url.protocol} not allowed`)
   }
   return null
 }

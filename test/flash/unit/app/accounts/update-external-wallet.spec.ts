@@ -54,6 +54,10 @@ describe("updateExternalWallet", () => {
     "https://169.254.169.254/latest/meta-data",
     "https://localhost/x",
     "https://[::1]/x",
+    "http://169.254.169.254/latest/meta-data",
+    "http://graphql-admin.flash.svc.cluster.local:4001/graphql",
+    "https://kubernetes.default.svc/api",
+    "https://localhost./x",
   ])("refuses %s and strikes the account", async (decodedLnurl) => {
     mockDecodeLnurl.mockResolvedValue({ decodedLnurl })
 
@@ -71,6 +75,13 @@ describe("updateExternalWallet", () => {
 
     expect(await update()).toBeInstanceOf(InvalidLnurlError)
     expect(mockUpsertExternal).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
+  })
+
+  it("does not strike a public address that is only plain http", async () => {
+    mockDecodeLnurl.mockResolvedValue({ decodedLnurl: "http://pay.example.com/lnurl" })
+
+    expect(await update()).toEqual({ id: "wallet" })
     expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
   })
 
