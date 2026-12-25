@@ -4,7 +4,11 @@ import { checkedToLunurl } from "@domain/wallets"
 import Ibex from "@services/ibex/client"
 import { baseLogger } from "@services/logger"
 import { WalletsRepository } from "@services/mongoose"
-import { internalTargetOf, validatePublicHttpUrl } from "@utils/ssrf-guard"
+import {
+  internalTargetOf,
+  isDeliberateInternalUrl,
+  validatePublicHttpUrl,
+} from "@utils/ssrf-guard"
 
 import { AbuseStrikeReasons, recordAbuseStrike } from "./record-abuse-strike"
 
@@ -35,7 +39,12 @@ export const updateExternalWallet = async ({
       // Only an address that says so itself. A public name that resolves inside
       // can be a DNS fault at the customer's wallet provider. Fired, not awaited.
       if (target === "named") {
-        recordAbuseStrike({ accountId, reason: AbuseStrikeReasons.internalTarget })
+        recordAbuseStrike({
+          accountId,
+          reason: isDeliberateInternalUrl(decoded.decodedLnurl)
+            ? AbuseStrikeReasons.internalService
+            : AbuseStrikeReasons.internalTarget,
+        })
       }
       return new InvalidLnurlError()
     }

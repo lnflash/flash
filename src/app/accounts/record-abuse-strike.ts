@@ -39,7 +39,8 @@ import { updateAccountStatus } from "./update-account-status"
  * One strike needs no second: `foreign-wallet-send` locks on the FIRST try
  * (`LockOnFirstStrike`), whether it came from the app or an API key. A wallet
  * is spent by its owner or by nobody. It is not counted, so a Redis fault does
- * not let it through either. `blocked-email-domain` locks on the first try too.
+ * not let it through either. `blocked-email-domain` and `internal-service` lock
+ * on the first try too.
  *
  * `maxMode: "log-only"` caps the mode for one strike: it is still counted and
  * crossing the threshold still posts `would-auto-lock`, but nothing is locked
@@ -74,6 +75,9 @@ export const AbuseStrikeReasons = {
   plantedCode: "planted-code",
   // An external wallet or callback address that points at our own network.
   internalTarget: "internal-target",
+  // The same, where it names a service in our cluster or the cloud metadata
+  // service, or hides an internal IP address.
+  internalService: "internal-service",
   // An email address at a domain on `blockedEmailDomains`.
   blockedEmailDomain: "blocked-email-domain",
 } as const
@@ -84,6 +88,7 @@ export type AbuseStrikeReason =
 // Refused once is enough: these lock without waiting for a second strike.
 export const LockOnFirstStrike: ReadonlySet<AbuseStrikeReason> = new Set([
   AbuseStrikeReasons.foreignWalletSend,
+  AbuseStrikeReasons.internalService,
   AbuseStrikeReasons.blockedEmailDomain,
 ])
 

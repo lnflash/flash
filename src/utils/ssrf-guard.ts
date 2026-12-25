@@ -149,6 +149,11 @@ export const isDisguisedIp = (url: string): boolean => {
   return raw.replace(/\.$/, "") !== host
 }
 
+// The caller knows our insides or hides the address: never a mistake.
+export const isDeliberateInternalUrl = (url: string): boolean =>
+  URL.canParse(url) &&
+  (isClusterOrMetadataHost(new URL(url).hostname) || isDisguisedIp(url))
+
 // Scheme, blocked-name and literal-IP checks — the half of the policy that
 // needs no network IO. The DNS half lives in validatePublicHttpUrl, which is
 // what every caller (including redirect validation) actually uses.

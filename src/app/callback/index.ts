@@ -10,8 +10,7 @@ import { CallbackService } from "@services/svix"
 import { UnknownSvixError } from "@services/svix/errors"
 import {
   internalTargetOf,
-  isClusterOrMetadataHost,
-  isDisguisedIp,
+  isDeliberateInternalUrl,
   validatePublicHttpUrl,
 } from "@utils/ssrf-guard"
 import { z } from "zod"
@@ -45,14 +44,14 @@ export const addEndpoint = async ({
     // A developer can type localhost or a LAN address by mistake, so those are
     // counted and reported but never lock by themselves. Our cluster names,
     // the cloud metadata address and an IP address in disguise (0x7f000001) are
-    // only typed on purpose. Fired, not awaited.
+    // only typed on purpose, and lock at once. Fired, not awaited.
+    const deliberate = isDeliberateInternalUrl(url)
     recordAbuseStrike({
       accountId,
-      reason: AbuseStrikeReasons.internalTarget,
-      maxMode:
-        isClusterOrMetadataHost(new URL(url).hostname) || isDisguisedIp(url)
-          ? maxStrikeMode
-          : "log-only",
+      reason: deliberate
+        ? AbuseStrikeReasons.internalService
+        : AbuseStrikeReasons.internalTarget,
+      maxMode: deliberate ? maxStrikeMode : "log-only",
     })
     return new InvalidUrlError("The callback address must be a public one")
   }

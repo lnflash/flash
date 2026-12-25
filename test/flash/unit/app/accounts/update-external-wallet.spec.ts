@@ -1,6 +1,9 @@
 const mockRecordAbuseStrike = jest.fn()
 jest.mock("@app/accounts/record-abuse-strike", () => ({
-  AbuseStrikeReasons: { internalTarget: "internal-target" },
+  AbuseStrikeReasons: {
+    internalTarget: "internal-target",
+    internalService: "internal-service",
+  },
   recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
 }))
 jest.mock("dns", () => ({
@@ -51,12 +54,8 @@ describe("updateExternalWallet", () => {
 
   it.each([
     "https://127.0.0.1:4001/graphql",
-    "https://169.254.169.254/latest/meta-data",
     "https://localhost/x",
     "https://[::1]/x",
-    "http://169.254.169.254/latest/meta-data",
-    "http://graphql-admin.flash.svc.cluster.local:4001/graphql",
-    "https://kubernetes.default.svc/api",
     "https://localhost./x",
   ])("refuses %s and strikes the account", async (decodedLnurl) => {
     mockDecodeLnurl.mockResolvedValue({ decodedLnurl })
@@ -66,6 +65,23 @@ describe("updateExternalWallet", () => {
     expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
       accountId,
       reason: "internal-target",
+    })
+  })
+
+  it.each([
+    "https://169.254.169.254/latest/meta-data",
+    "http://169.254.169.254/latest/meta-data",
+    "http://graphql-admin.flash.svc.cluster.local:4001/graphql",
+    "https://kubernetes.default.svc/api",
+    "https://0x7f000001/x",
+  ])("refuses %s with a strike that locks at once", async (decodedLnurl) => {
+    mockDecodeLnurl.mockResolvedValue({ decodedLnurl })
+
+    expect(await update()).toBeInstanceOf(InvalidLnurlError)
+    expect(mockUpsertExternal).not.toHaveBeenCalled()
+    expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
+      accountId,
+      reason: "internal-service",
     })
   })
 

@@ -18,7 +18,8 @@ that aliases the same mutation several times can earn one strike per alias.
 | `invalid-withdrawal-amount` | `bridgeRequestWithdrawal` refuses an amount that is negative, non-finite or not a plain decimal with at most 6 places. An exact zero (`0`, `0.00`, `0.000000`) is refused without a strike, because an app USDT balance in fractional cents can round to `0.00`                                                                                                  |
 | `forged-id`                 | on the same send and cash-out mutations, a `walletId` the `WalletId` scalar refuses (not a UUID, or the all-zero UUID); on `initiateCashout`, a malformed or all-zero `offerId`; a made-up UUID (all zeros, or its first eight digits all the same) as `bankAccountId` (`requestCashout`), `externalAccountId` (`bridgeRequestWithdrawal`) or `withdrawalId` (`bridgeInitiateWithdrawal`), when the call is refused |
 | `planted-code` | an account upgrade request or a bank account update request whose text holds an HTML tag used for scripts (`<script`, `<img`, `<iframe` and the like), a template (`{{`, `{%`), an event handler (`onerror=`) or a script address (`javascript:`). The same check covers the name on a Bridge KYC link (`bridgeInitiateKyc`) and the details of a Bridge external account (`bridgeCreateExternalAccount`), and the legal name on a virtual card (`virtualCardStart`). Any `<`, `>` or doubled brace is refused, but a stray one is not struck (`src/domain/shared/plain-text.ts`) |
-| `internal-target` | `updateExternalWallet` with an LNURL whose decoded address names our own network (localhost, a private IP address, cloud metadata). When the payee's address only turns out to point inside while the public LNURL-pay route is being served, the strike is counted and reported but never locks. `callbackEndpointAdd` refuses any address inside our network, and a Kubernetes service name, the cloud metadata address or an IP address in disguise (`0x7f000001`, `[::ffff:127.0.0.1]`) strikes in full; localhost or a LAN address is counted and reported but never locks by itself, because a developer can type it by mistake |
+| `internal-target` | `updateExternalWallet` with an LNURL whose decoded address names our own network (localhost, a private IP address). When the payee's address only turns out to point inside while the public LNURL-pay route is being served, the strike is counted and reported but never locks. The same goes for a `callbackEndpointAdd` address of localhost or on a LAN, because a developer can type it by mistake |
+| `internal-service` | `updateExternalWallet` or `callbackEndpointAdd` with the address of a Kubernetes service, the cloud metadata service, or an IP address in disguise (`0x7f000001`, `[::ffff:127.0.0.1]`). Nobody types those by mistake, so it locks on the first strike. With an API key it is only reported |
 | `blocked-email-domain` | `userEmailRegistrationInitiate` with an address at a domain on `blockedEmailDomains` (`src/config/schema.ts`), or at a subdomain of one. Locks on the first strike: the owner asked for every account that uses such a domain to be blocked |
 
 Not strikes, because a real user of the apps can cause them: a wrong PIN, an
@@ -33,7 +34,7 @@ except a negative invoice amount.
 ### Another account's wallet: locked on the first try
 
 `foreign-wallet-send` does not wait for a second strike and does not depend on
-Redis (nor does `blocked-email-domain`). It applies to everyone, API keys included. A wallet id that matches no
+Redis (nor do `blocked-email-domain` and `internal-service`). It applies to everyone, API keys included. A wallet id that matches no
 wallet gets the same answer as another account's, and no strike.
 
 Known ways a genuine customer could trip it:
@@ -77,7 +78,7 @@ strike.
 
 `rateLimits.abuseStrike` in the values yaml. `points` is the number of strikes
 tolerated inside `duration`; the default `{ points: 1, duration: 3600 }` locks
-on the second strike within an hour. `foreign-wallet-send` and `blocked-email-domain` ignore it. Keep `blockDuration` equal to `duration`.
+on the second strike within an hour. `foreign-wallet-send`, `blocked-email-domain` and `internal-service` ignore it. Keep `blockDuration` equal to `duration`.
 
 ## The operator switch
 

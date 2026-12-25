@@ -197,6 +197,15 @@ describe("recordAbuseStrike", () => {
       })
     })
 
+    it("does the same for our internal services, but only reports for an API key", async () => {
+      const reason = AbuseStrikeReasons.internalService
+      expect(await recordAbuseStrike({ accountId, reason, maxMode: "log-only" })).toBe(
+        "would-lock",
+      )
+      expect(await recordAbuseStrike({ accountId, reason })).toBe("locked")
+      expect(mockConsume).not.toHaveBeenCalled()
+    })
+
     it("writes one lock for a burst of strikes in one request", async () => {
       const outcomes = await Promise.all([foreign(), foreign(), foreign()])
 
