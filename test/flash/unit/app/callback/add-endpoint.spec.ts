@@ -1,6 +1,9 @@
 const mockRecordAbuseStrike = jest.fn()
 jest.mock("@app/accounts/record-abuse-strike", () => ({
-  AbuseStrikeReasons: { internalTarget: "internal-target" },
+  AbuseStrikeReasons: {
+    internalTarget: "internal-target",
+    internalService: "internal-service",
+  },
   recordAbuseStrike: (args: unknown) => mockRecordAbuseStrike(args),
 }))
 jest.mock("dns", () => ({
@@ -61,7 +64,7 @@ describe("addEndpoint", () => {
     expect(mockAddEndpoint).not.toHaveBeenCalled()
     expect(mockRecordAbuseStrike).toHaveBeenCalledWith({
       accountId,
-      reason: "internal-target",
+      reason: "internal-service",
       maxMode: undefined,
     })
   })
