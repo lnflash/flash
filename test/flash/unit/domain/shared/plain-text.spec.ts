@@ -7,6 +7,7 @@ describe("text that goes to ERPNext", () => {
     "12 On Street, Flat 3 = rear",
     "Ontario = Canada",
     "Onyx & Sons: Script: Java",
+    "Lifestyle = Design Ltd, Freestyle Street",
     "id_documents/alice/on_front.jpg",
     "",
     undefined,
@@ -27,6 +28,12 @@ describe("text that goes to ERPNext", () => {
   ])("refuses and strikes code: %s", (text) => {
     expect(hasMarkup(text)).toBe(true)
     expect(isPlantedCode(text)).toBe(true)
+  })
+
+  it("refuses but does not strike a style attribute", () => {
+    const text = `x" style="background-image:url(//x.io/a)`
+    expect(hasMarkup(text)).toBe(true)
+    expect(isPlantedCode(text)).toBe(false)
   })
 
   it("refuses but does not strike a stray angle bracket", () => {

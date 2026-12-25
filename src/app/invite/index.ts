@@ -8,6 +8,7 @@ import {
 import { AccountsRepository } from "@services/mongoose"
 import { UnknownRepositoryError } from "@domain/errors"
 import { ValidationError } from "@domain/shared"
+import { checkPlainText } from "@app/accounts/check-plain-text"
 import { checkedToAccountId } from "@domain/accounts"
 import { sendInviteNotification } from "@services/notifications/invite"
 import { generateInviteToken } from "@utils"
@@ -32,6 +33,10 @@ export const createInvite = async ({
     if (contactValidation instanceof ValidationError) {
       return contactValidation
     }
+    // The format check lets a tag through as an email name. The address goes into
+    // messages and records that people open.
+    const plain = checkPlainText(accountId, { contact })
+    if (plain instanceof Error) return plain
 
     // Check rate limits
     const dailyLimitCheck = await checkInviteCreateRateLimit(accountId)

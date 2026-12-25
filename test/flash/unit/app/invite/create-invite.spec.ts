@@ -33,6 +33,12 @@ jest.mock("@services/notifications/invite", () => ({
   sendInviteNotification: (args: unknown) => mockSendInviteNotification(args),
 }))
 
+const mockStrike = jest.fn()
+jest.mock("@app/accounts/record-abuse-strike", () => ({
+  AbuseStrikeReasons: { plantedCode: "planted-code" },
+  recordAbuseStrike: (args: unknown) => mockStrike(args),
+}))
+
 const mockCreateRateLimit = jest.fn()
 const mockTargetRateLimit = jest.fn()
 jest.mock("@app/invite/rate-limits", () => ({
@@ -82,6 +88,22 @@ describe("createInvite", () => {
     })
     expect(result).toBeInstanceOf(ValidationError)
     expect(mockCreateRateLimit).not.toHaveBeenCalled()
+  })
+
+  it("refuses and strikes code in an email address", async () => {
+    const result = await createInvite({
+      accountId: ACCOUNT_ID,
+      contact: "<svg/onload=alert(1)>@example.com",
+      method: InviteMethod.EMAIL,
+    })
+
+    expect(result).toBeInstanceOf(ValidationError)
+    expect(mockStrike).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      reason: "planted-code",
+    })
+    expect(mockCreateRateLimit).not.toHaveBeenCalled()
+    expect(mockSave).not.toHaveBeenCalled()
   })
 
   it("rejects when the daily create limit is exceeded", async () => {
