@@ -73,6 +73,8 @@ const resolveWith = async (
     phoneCountry?: string | undefined
     phone?: string | undefined
     fullName?: string
+    type?: string
+    email?: string
   } = {},
 ): Promise<Result> => {
   // Explicit `undefined` must mean "no phone"; destructuring defaults would
@@ -92,8 +94,8 @@ const resolveWith = async (
     null,
     {
       input: {
-        email: "user@example.com",
-        type: "individual",
+        email: opts.email ?? "user@example.com",
+        type: "type" in opts ? opts.type : "individual",
         full_name: opts.fullName ?? "Test User",
       },
     },
@@ -218,6 +220,33 @@ describe("bridgeInitiateKyc gate", () => {
       "Verify your email address before starting identity verification.",
     )
     expect(mockInitiateKyc).not.toHaveBeenCalled()
+  })
+
+  it.each([{ type: "<img src=x onerror=a>" }, { email: "<script>a</script>@x.y" }])(
+    "refuses and strikes code in %p",
+    async (field) => {
+      const result = await resolveWith(field)
+
+      expect(result.errors).toHaveLength(1)
+      expect(mockInitiateKyc).not.toHaveBeenCalled()
+      expect(mockStrike).toHaveBeenCalledWith({
+        accountId: ACCOUNT_ID,
+        reason: "planted-code",
+      })
+    },
+  )
+
+  it("refuses an unknown type without a strike", async () => {
+    const result = await resolveWith({ type: "company" })
+
+    expect(result.errors).toHaveLength(1)
+    expect(mockInitiateKyc).not.toHaveBeenCalled()
+    expect(mockStrike).not.toHaveBeenCalled()
+  })
+
+  it.each(["individual", "business", "", undefined])("accepts type %p", async (type) => {
+    expect((await resolveWith({ type })).errors).toEqual([])
+    expect(mockInitiateKyc).toHaveBeenCalledTimes(1)
   })
 
   it("lets the country rule be switched off in config", async () => {

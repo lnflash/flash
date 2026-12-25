@@ -102,6 +102,32 @@ describe("getEdgeAddresses", () => {
     expect((await list()).locked).toStrictEqual([])
   })
 
+  it("lists an address with two such locks, though a new account there is open", async () => {
+    const second = mallory({ id: "second", history: [autoLock(ago(2 * HOUR))] })
+
+    given(mallory(), second, other({ age: HOUR }))
+    expect((await list()).locked).toStrictEqual([IP])
+
+    given(mallory(), second, other({ age: 8 * DAY }))
+    expect((await list()).locked).toStrictEqual([])
+  })
+
+  it("keeps it listed when the open account later turns a week old", async () => {
+    const lock = { ips: { [IP]: ago(9 * DAY) }, age: 10 * DAY }
+    given(
+      mallory({ ...lock, history: [autoLock(ago(9 * DAY))] }),
+      mallory({ ...lock, id: "second", history: [autoLock(ago(9 * DAY))] }),
+      other({ age: 9 * DAY }),
+    )
+    expect((await list()).locked).toStrictEqual([IP])
+  })
+
+  it("does not count a lock by hand as the second one", async () => {
+    const byHand = { ...autoLock(ago(HOUR)), comment: "chargebacks" }
+    given(mallory(), mallory({ id: "second", history: [byHand] }), other({ age: HOUR }))
+    expect((await list()).locked).toStrictEqual([])
+  })
+
   it("does not count other locked or closed accounts as users", async () => {
     given(mallory(), other({ history: [{ status: "closed", updatedAt: ago(DAY) }] }))
     expect((await list()).locked).toStrictEqual([IP])

@@ -5,8 +5,11 @@ import BridgeExternalAccount from "@graphql/public/types/object/bridge-external-
 import BridgeCreateExternalAccountInput from "@graphql/public/types/input/bridge-create-external-account-input"
 import { checkPlainText } from "@app/accounts/check-plain-text"
 import { BridgeConfig } from "@config"
+import { ValidationError } from "@domain/shared"
 import BridgeService from "@services/bridge"
 import { BridgeDisabledError, BridgeAccountLevelError } from "@services/bridge/errors"
+
+const BANK_ACCOUNT_TYPES = ["checking", "savings"]
 
 const BridgeCreateExternalAccountPayload = GT.Object({
   name: "BridgeCreateExternalAccountPayload",
@@ -31,7 +34,7 @@ const bridgeCreateExternalAccount = GT.Field({
         accountNumber: string
         routingNumber: string
         accountOwnerName: string
-        checkingOrSavings?: string
+        checkingOrSavings?: string | null
         streetLine1: string
         city: string
         state: string
@@ -59,9 +62,17 @@ const bridgeCreateExternalAccount = GT.Field({
       "state": input.state,
       "postal code": input.postalCode,
       "country": input.country,
+      "account type": input.checkingOrSavings,
     })
     if (plain instanceof Error) {
       return { errors: [mapAndParseErrorForGqlResponse(plain)] }
+    }
+    const checkingOrSavings = input.checkingOrSavings ?? "checking"
+    if (!BANK_ACCOUNT_TYPES.includes(checkingOrSavings)) {
+      const error = new ValidationError(
+        `checkingOrSavings must be ${BANK_ACCOUNT_TYPES.join(" or ")}`,
+      )
+      return { errors: [mapAndParseErrorForGqlResponse(error)] }
     }
 
     const result = await BridgeService.createExternalAccount(domainAccount.id, {
@@ -72,8 +83,7 @@ const bridgeCreateExternalAccount = GT.Field({
       account: {
         account_number: input.accountNumber,
         routing_number: input.routingNumber,
-        checking_or_savings:
-          (input.checkingOrSavings as "checking" | "savings") ?? "checking",
+        checking_or_savings: checkingOrSavings as "checking" | "savings",
       },
       address: {
         street_line_1: input.streetLine1,

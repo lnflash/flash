@@ -6,7 +6,10 @@ import { BridgeConfig } from "@config"
 import BridgeService from "@services/bridge"
 import { BridgeDisabledError, BridgeAccountLevelError } from "@services/bridge/errors"
 import { checkPlainText } from "@app/accounts/check-plain-text"
+import { ValidationError } from "@domain/shared"
 import { assertBridgeKycEligible } from "@app/bridge/kyc-gate"
+
+const KYC_TYPES = ["individual", "business"]
 
 const BridgeInitiateKycPayload = GT.Object({
   name: "BridgeInitiateKycPayload",
@@ -40,10 +43,19 @@ const bridgeInitiateKyc = GT.Field({
       return { errors: [mapAndParseErrorForGqlResponse(new BridgeAccountLevelError())] }
     }
 
-    // Bridge's staff read this name, and it comes back to ours.
-    const plain = checkPlainText(domainAccount.id, { "full name": full_name })
+    // Bridge's staff read this, and it comes back to ours.
+    const plain = checkPlainText(domainAccount.id, {
+      "full name": full_name,
+      "type": type,
+      "email": email,
+    })
     if (plain instanceof Error) {
       return { errors: [mapAndParseErrorForGqlResponse(plain)] }
+    }
+    // Left out or empty means individual.
+    if (type && !KYC_TYPES.includes(type)) {
+      const error = new ValidationError(`type must be ${KYC_TYPES.join(" or ")}`)
+      return { errors: [mapAndParseErrorForGqlResponse(error)] }
     }
 
     // Bridge approves KYC for residents of countries it then refuses a USD
