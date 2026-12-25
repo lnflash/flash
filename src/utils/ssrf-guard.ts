@@ -134,6 +134,21 @@ export const isClusterOrMetadataHost = (hostname: string): boolean => {
   )
 }
 
+// An IP address written so that a simple filter misses it: 0x7f000001, 2130706433,
+// 127.1 or [::ffff:127.0.0.1]. Browsers and Node read those as 127.0.0.1, but nobody
+// types them by mistake.
+export const isDisguisedIp = (url: string): boolean => {
+  const raw = url
+    .trim()
+    .match(/^[a-z][a-z0-9+.-]*:[/\\]*(?:[^/\\?#]*@)?(\[[^\]]*\]|[^:/\\?#]*)/i)?.[1]
+  if (!raw || !URL.canParse(url)) return false
+  const host = stripBrackets(new URL(url).hostname)
+  if (!ipaddr.isValid(host)) return false
+  const address = ipaddr.parse(host)
+  if (address instanceof ipaddr.IPv6) return address.isIPv4MappedAddress()
+  return raw.replace(/\.$/, "") !== host
+}
+
 // Scheme, blocked-name and literal-IP checks — the half of the policy that
 // needs no network IO. The DNS half lives in validatePublicHttpUrl, which is
 // what every caller (including redirect validation) actually uses.

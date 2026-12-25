@@ -71,12 +71,11 @@ const getContext = async (
         ...connectionParams,
       })
 
-      // TODO: check if nginx pass the ip to the header
-      // TODO: ip not been used currently for subscription.
-      // implement some rate limiting.
+      // From the edge's own header, never from connectionParams: the client writes
+      // those, and the address is recorded against the account (and can get blocked).
       const ipString = UNSECURE_IP_FROM_REQUEST_OBJECT
-        ? (connectionParams?.ip ?? ctx.extra?.request?.socket?.remoteAddress)
-        : connectionParams?.["x-real-ip"] || connectionParams?.["x-forwarded-for"]
+        ? ctx.extra?.request?.socket?.remoteAddress
+        : ctx.extra?.request?.headers?.["x-real-ip"]
 
       const ip = parseIps(ipString)
 

@@ -58,6 +58,7 @@ import { recordExceptionInCurrentSpan, wrapAsyncToRunInSpan } from "@services/tr
 
 import { SubscriptionInterruptedError } from "./errors"
 import { briaEventHandler } from "./event-handlers/bria"
+import { edgeAddressesHandler } from "./middlewares/edge-addresses"
 import healthzHandler from "./middlewares/healthz"
 
 const redisCache = RedisCacheService()
@@ -523,6 +524,7 @@ const healthCheck = () => {
       checkBriaStatus: false,
     }),
   )
+  app.get("/edge/addresses", edgeAddressesHandler)
   app.listen(port, () => logger.info(`Health check listening on port ${port}!`))
 }
 

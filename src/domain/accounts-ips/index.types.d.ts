@@ -27,7 +27,15 @@ type FindByAccountIdAndIpArgs = {
   ip: IpAddress
 }
 
+type AccountIPUse = {
+  accountId: AccountId
+  ip: IpAddress
+  lastConnection: Date
+}
+
 interface IAccountsIPsRepository {
+  listByAccountIds(accountIds: AccountId[]): Promise<AccountIPUse[] | RepositoryError>
+  listByIps(ips: IpAddress[]): Promise<AccountIPUse[] | RepositoryError>
   update(accountIp: AccountIP | AccountIPNew): Promise<true | RepositoryError>
   findByAccountIdAndIp(
     input: FindByAccountIdAndIpArgs,
