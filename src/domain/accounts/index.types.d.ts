@@ -214,6 +214,27 @@ type AccountValidator = {
   validateWalletForAccount(wallet: Wallet): true | ValidationError
 }
 
+// The stored fields that say where the account holding an npub stands, read
+// for many npubs at once (`listStandingByNpubs`). `level` and `statusHistory`
+// are as stored: an old record may have no level, and its history may be empty.
+type AccountStandingRecord = {
+  readonly npub: Npub
+  readonly uuid: AccountUuid
+  readonly createdAt: Date
+  readonly level: AccountLevel | undefined
+  readonly statusHistory: AccountStatusHistory
+}
+
+// What `accountStanding` reads from those fields.
+type AccountStanding = {
+  // "unknown" when the record has no readable status.
+  status: AccountStatus | "unknown"
+  active: boolean
+  level: AccountLevel
+  // null when not locked, and when a locked record holds no time for its lock.
+  lockedAt: Date | null
+}
+
 // `unsetNpub` reads the pre-update document to decide whether anything was
 // actually freed, so it is the only place the removed npub still exists — the
 // updated document no longer carries it. Handing it back saves the caller a
@@ -246,6 +267,7 @@ interface IAccountsRepository {
   findByUsername(username: Username): Promise<Account | RepositoryError>
   // listBusinessesForMap(): Promise<BusinessMapMarker[] | RepositoryError>
   findByNpub(npub: Npub): Promise<Account | RepositoryError>
+  listStandingByNpubs(npubs: Npub[]): Promise<AccountStandingRecord[] | RepositoryError>
   unsetNpub(accountId: AccountId): Promise<NpubUnset | RepositoryError>
   // `AccountAlreadyHasNpubError` in the union is the write-time guard: the
   // caller's "target holds no npub" check is a read from before the release,

@@ -1440,6 +1440,25 @@ export const configSchema = {
         minAccountAgeDaysForMoneyScopes: 7,
       },
     },
+    // Switch for POST /nostr/accounts on the trigger port
+    // (src/servers/trigger-routes.ts). Off by default: unless the yaml says
+    // `enabled: true` the route is not registered and the path answers 404.
+    //
+    // Every pod reads the same yaml and this schema refuses a key it does not
+    // know, so the key may only be written once every pod runs an image that
+    // has this entry:
+    //   to turn on   1. release the image that has this entry, to every pod
+    //                2. then set nostrAccountsEndpoint.enabled to true
+    //   to go back   1. remove the nostrAccountsEndpoint key from the yaml
+    //                2. only then roll back to an image without this entry
+    nostrAccountsEndpoint: {
+      type: "object",
+      properties: {
+        enabled: { type: "boolean", default: false },
+      },
+      additionalProperties: false,
+      default: { enabled: false },
+    },
   },
   required: [
     "lightningAddressDomain",
