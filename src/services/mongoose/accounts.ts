@@ -15,6 +15,7 @@ import {
 import { UsdDisplayCurrency } from "@domain/fiat"
 import { AccountAlreadyHasNpubError } from "@domain/nostr"
 
+import { baseLogger } from "@services/logger"
 import { Account } from "@services/mongoose/schema"
 
 export { Account }
@@ -164,6 +165,52 @@ export const AccountsRepository = (): IAccountsRepository => {
         return new CouldNotFindAccountFromNpubError(npub)
       }
       return translateToAccount(result)
+    } catch (err) {
+      return parseRepositoryError(err)
+    }
+  }
+
+  // The accounts that hold these npubs, as one query for the whole list, with
+  // only the fields that say where each account stands.
+  //
+  // `$type: "string"` is restated for the reason given at `findByNpub`: the
+  // unique index on `npub` is partial on that predicate, and mongo plans an
+  // index scan only for a query that repeats it (asserted with `explain` in
+  // test/flash/integration/accounts/nostr-accounts.spec.ts).
+  //
+  // Lean and projected: the fields come back as stored and are mapped here, so
+  // a record with no level or an empty history is still an answer for its own
+  // npub. A record with no uuid is the exception: nothing can name that account
+  // to the caller, so it is left out and logged by its database id. Its npub
+  // then reads as held by no account, and the rest of the list is not affected.
+  const listStandingByNpubs = async (
+    npubs: Npub[],
+  ): Promise<AccountStandingRecord[] | RepositoryError> => {
+    if (npubs.length === 0) return []
+    try {
+      const results: StandingFields[] = await Account.find(
+        { npub: { $in: npubs, $type: "string" } },
+        { _id: 1, id: 1, npub: 1, level: 1, statusHistory: 1, created_at: 1 },
+      ).lean()
+
+      const records: AccountStandingRecord[] = []
+      for (const result of results) {
+        if (typeof result.id !== "string" || result.id === "") {
+          baseLogger.error(
+            { accountId: `${result._id}` },
+            "left an account with no uuid out of a standing read",
+          )
+          continue
+        }
+        records.push({
+          npub: result.npub as Npub,
+          uuid: result.id as AccountUuid,
+          createdAt: storedCreatedAt(result),
+          level: result.level as AccountLevel | undefined,
+          statusHistory: Array.isArray(result.statusHistory) ? result.statusHistory : [],
+        })
+      }
+      return records
     } catch (err) {
       return parseRepositoryError(err)
     }
@@ -553,6 +600,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     findByUuid,
     findByUsername,
     findByNpub,
+    listStandingByNpubs,
     unsetNpub,
     claimNpub,
     update,
@@ -573,6 +621,18 @@ const createdAtOf = (result: AccountRecord): Date =>
   result.$isDefault?.("created_at")
     ? result._id.getTimestamp()
     : new Date(result.created_at)
+
+// The fields `listStandingByNpubs` projects, as a lean read returns them: the
+// schema fills in nothing, so any of them but `_id` may be absent.
+type StandingFields = Pick<AccountRecord, "_id"> &
+  Partial<Pick<AccountRecord, "id" | "npub" | "level" | "statusHistory" | "created_at">>
+
+// The same fallback as `createdAtOf`, for a lean read: with no stored date the
+// field is simply absent, and the ObjectId holds the real one.
+const storedCreatedAt = ({ _id, created_at }: StandingFields): Date =>
+  created_at instanceof Date && !Number.isNaN(created_at.getTime())
+    ? created_at
+    : _id.getTimestamp()
 
 const translateToAccount = (result: AccountRecord): Account => ({
   id: fromObjectId<AccountId>(result._id),

@@ -280,6 +280,15 @@ export const getAbuseAutoLockMode = (): SendGuardMode => {
   return mode === "off" || mode === "enforce" || mode === "log-only" ? mode : "log-only"
 }
 
+/**
+ * Switch for POST /nostr/accounts on the trigger port
+ * (src/servers/trigger-routes.ts). On only where the yaml says
+ * `nostrAccountsEndpoint.enabled: true`. A yaml without the key, without the
+ * value, or with anything else reads as off, and the route is not registered.
+ */
+export const isNostrAccountsEndpointEnabled = (config = yamlConfig): boolean =>
+  config.nostrAccountsEndpoint?.enabled === true
+
 // Fallback mirrors the schema default, for a deployment yaml that overrides the
 // whole rateLimits block without this key.
 export const getAbuseStrikeLimits = () =>

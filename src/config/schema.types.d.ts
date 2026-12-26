@@ -403,6 +403,12 @@ type YamlSchema = {
     defaultRequestsPerMinute?: number
     minAccountAgeDaysForMoneyScopes?: number
   }
+  // Switch for POST /nostr/accounts on the trigger port — see
+  // `nostrAccountsEndpoint` in src/config/schema.ts. Optional: a deployment
+  // yaml without the key reads as off.
+  nostrAccountsEndpoint?: {
+    enabled?: boolean
+  }
 }
 
 type FrappeCredentials = {

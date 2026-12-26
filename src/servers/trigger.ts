@@ -1,6 +1,5 @@
 import EventEmitter from "events"
 
-import express from "express"
 import {
   GetInvoiceResult,
   subscribeToBackups,
@@ -58,8 +57,7 @@ import { recordExceptionInCurrentSpan, wrapAsyncToRunInSpan } from "@services/tr
 
 import { SubscriptionInterruptedError } from "./errors"
 import { briaEventHandler } from "./event-handlers/bria"
-import { edgeAddressesHandler } from "./middlewares/edge-addresses"
-import healthzHandler from "./middlewares/healthz"
+import { triggerRoutes } from "./trigger-routes"
 
 const redisCache = RedisCacheService()
 const logger = baseLogger.child({ module: "trigger" })
@@ -513,18 +511,9 @@ const main = () => {
 }
 
 const healthCheck = () => {
-  const app = express()
+  // No options: which routes exist is for the configuration to say.
+  const app = triggerRoutes()
   const port = TRIGGER_PORT
-  app.get(
-    "/healthz",
-    healthzHandler({
-      checkDbConnectionStatus: true,
-      checkRedisStatus: true,
-      checkLndsStatus: false,
-      checkBriaStatus: false,
-    }),
-  )
-  app.get("/edge/addresses", edgeAddressesHandler)
   app.listen(port, () => logger.info(`Health check listening on port ${port}!`))
 }
 
