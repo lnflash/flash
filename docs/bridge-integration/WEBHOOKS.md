@@ -38,6 +38,8 @@ Sent when a user's KYC application is approved.
 Sent when a user's KYC application is rejected.
 -   **Action**: Update user's `bridgeKycStatus` to `rejected`.
 
+A rejected user can start the check again. Bridge keeps them on `rejected` meanwhile and sends about ten events with that same status, so no event marks a second rejection as new. Starting again therefore leaves `bridgeKycStatus` alone and sets `bridgeKycRetry`; the hourly Bridge Job notifies the user once Bridge has left the customer unchanged for 30 minutes (`src/app/bridge/notify-kyc-retry-results.ts`). It keeps watching for 30 days after the start, so a later change gets its own notice. Any other result changes the status, and the event for it notifies the user.
+
 ### Deposit Events
 
 #### `deposit.completed`

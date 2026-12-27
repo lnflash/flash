@@ -4,9 +4,11 @@ import { getLanguageOrDefault } from "@domain/locale"
 import {
   DeviceTokensNotRegisteredNotificationsServiceError,
   FlashNotificationCategories,
+  InvalidDeviceNotificationsServiceError,
   NotificationsServiceError,
 } from "@domain/notifications"
 import { removeDeviceTokens } from "@app/users/remove-device-tokens"
+import { customerRejectionReasons } from "@services/bridge/rejection-reasons"
 import { baseLogger } from "@services/logger"
 import { AccountsRepository } from "@services/mongoose/accounts"
 import { UsersRepository } from "@services/mongoose/users"
@@ -49,20 +51,6 @@ export const toBridgeKycNotificationOutcome = (
   return null
 }
 
-const formatRejectionReason = (rejectionReasons: unknown[]): string | undefined => {
-  const reasons = rejectionReasons
-    .map((reason) => {
-      if (typeof reason === "string") return reason
-      if (reason && typeof reason === "object" && "reason" in reason) {
-        return String((reason as { reason: unknown }).reason)
-      }
-      return null
-    })
-    .filter((reason): reason is string => Boolean(reason))
-
-  return reasons.length > 0 ? reasons.join(", ") : undefined
-}
-
 export const sendBridgeKycNotification = async ({
   accountId: accountIdRaw,
   outcome,
@@ -85,14 +73,14 @@ export const sendBridgeKycNotification = async ({
 
   const locale = getLanguageOrDefault(user.language)
   const phraseBase = `notification.bridgeKyc.${outcome}`
-  const rejectionReason = formatRejectionReason(rejectionReasons)
+  const rejectionReason = customerRejectionReasons(rejectionReasons).join(", ")
 
   const title = i18n.__({ phrase: `${phraseBase}.title`, locale })
   const bodyPhrase =
     outcome === "rejected" && rejectionReason
       ? `${phraseBase}.bodyWithReason`
       : `${phraseBase}.body`
-  const body = i18n.__({ phrase: bodyPhrase, locale }, { reason: rejectionReason ?? "" })
+  const body = i18n.__({ phrase: bodyPhrase, locale }, { reason: rejectionReason })
 
   const result = await PushNotificationsService().sendFilteredNotification({
     deviceTokens: user.deviceTokens,
@@ -116,24 +104,33 @@ export const sendBridgeKycNotification = async ({
   return true
 }
 
-export const sendBridgeKycNotificationBestEffort = async (
+/**
+ * Sends the notice and drops the devices that are gone. An error means that no
+ * device got it and a later send may work. Having no device at all is not one.
+ */
+export const deliverBridgeKycNotification = async (
   args: Parameters<typeof sendBridgeKycNotification>[0],
-): Promise<void> => {
+): Promise<true | ApplicationError> => {
   const result = await sendBridgeKycNotification(args)
+  if (result instanceof InvalidDeviceNotificationsServiceError) return true
+  if (!(result instanceof DeviceTokensNotRegisteredNotificationsServiceError)) {
+    return result
+  }
 
-  if (result instanceof DeviceTokensNotRegisteredNotificationsServiceError) {
-    const accountId = checkedToAccountId(args.accountId)
-    if (accountId instanceof Error) return
-
-    const account = await AccountsRepository().findById(accountId)
-    if (account instanceof Error) return
-
+  const account = await AccountsRepository().findById(args.accountId as AccountId)
+  if (!(account instanceof Error)) {
     await removeDeviceTokens({
       userId: account.kratosUserId,
       deviceTokens: result.tokens,
     })
-    return
   }
+  return result.successCount > 0 ? true : result
+}
+
+export const sendBridgeKycNotificationBestEffort = async (
+  args: Parameters<typeof sendBridgeKycNotification>[0],
+): Promise<void> => {
+  const result = await deliverBridgeKycNotification(args)
 
   if (result instanceof Error) {
     baseLogger.warn(

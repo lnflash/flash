@@ -101,9 +101,9 @@
         "title": "Verification closed"
       },
       "rejected": {
-        "body": "Your identity verification was not approved.",
-        "bodyWithReason": "Your identity verification was not approved: {{reason}}.",
-        "title": "Verification unsuccessful"
+        "body": "The ID check did not pass. Open Flash to try again. Your Flash account is not affected.",
+        "bodyWithReason": "The ID check did not pass: {{reason}}. Open Flash to try again. Your Flash account is not affected.",
+        "title": "US dollar account not approved yet"
       }
     },
     "referral": {

@@ -411,6 +411,8 @@ export const AccountsRepository = (): IAccountsRepository => {
   // retries, or customer.created + customer.updated racing) collapse to one
   // winner — losers see changed:false and must skip notifications and
   // side effects. Returns the pre-update status of the winning transition.
+  // A changed status is the result of a repeated check, so it ends the wait
+  // for one.
   const transitionBridgeKycStatus = async (
     id: AccountId,
     nextStatus:
@@ -430,7 +432,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     try {
       const result = await Account.findOneAndUpdate(
         { _id: toObjectId<AccountId>(id), bridgeKycStatus: { $ne: nextStatus } },
-        { $set: { bridgeKycStatus: nextStatus } },
+        { $set: { bridgeKycStatus: nextStatus }, $unset: { bridgeKycRetry: "" } },
         { new: false },
       )
       if (!result) {
@@ -462,6 +464,7 @@ export const AccountsRepository = (): IAccountsRepository => {
         | "approved"
         | "rejected"
         | "offboarded"
+      bridgeKycRetry?: BridgeKycRetry
       bridgeEthereumAddress?: string
     },
   ): Promise<Account | RepositoryError> => {
@@ -473,6 +476,63 @@ export const AccountsRepository = (): IAccountsRepository => {
       )
       if (!result) return new RepositoryError("Account not found")
       return translateToAccount(result)
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  const listBridgeKycRetries = async (): Promise<
+    AccountBridgeKycRetry[] | RepositoryError
+  > => {
+    try {
+      const results = await Account.find(
+        { "bridgeKycRetry.seenAt": { $type: "date" } },
+        {
+          _id: 1,
+          bridgeCustomerId: 1,
+          bridgeKycRetry: 1,
+          statusHistory: { $slice: -1 },
+        },
+      ).lean()
+      return results.map(({ _id, bridgeCustomerId, bridgeKycRetry, statusHistory }) => ({
+        accountId: fromObjectId<AccountId>(_id),
+        status: statusHistory?.[0]?.status as AccountStatus | undefined,
+        bridgeCustomerId: bridgeCustomerId as BridgeCustomerId | undefined,
+        retry: bridgeKycRetry as BridgeKycRetry,
+      }))
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  // Both writes below hold only while the wait is still where the caller read
+  // it. False when a status change or a later start got there first.
+  const advanceBridgeKycRetry = async (
+    id: AccountId,
+    from: Date,
+    seenAt: Date,
+  ): Promise<boolean | RepositoryError> => {
+    try {
+      const result = await Account.updateOne(
+        { "_id": toObjectId<AccountId>(id), "bridgeKycRetry.seenAt": from },
+        { $set: { "bridgeKycRetry.seenAt": seenAt } },
+      )
+      return result.matchedCount === 1
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  const endBridgeKycRetry = async (
+    id: AccountId,
+    from: Date,
+  ): Promise<boolean | RepositoryError> => {
+    try {
+      const result = await Account.updateOne(
+        { "_id": toObjectId<AccountId>(id), "bridgeKycRetry.seenAt": from },
+        { $unset: { bridgeKycRetry: "" } },
+      )
+      return result.matchedCount === 1
     } catch (error) {
       return parseRepositoryError(error)
     }
@@ -607,6 +667,9 @@ export const AccountsRepository = (): IAccountsRepository => {
     appendStatus,
     transitionBridgeKycStatus,
     updateBridgeFields,
+    listBridgeKycRetries,
+    advanceBridgeKycRetry,
+    endBridgeKycRetry,
     findByBridgeEthereumAddress,
     findByBridgeCustomerId,
     placeCashoutHold,
@@ -697,6 +760,12 @@ const translateToAccount = (result: AccountRecord): Account => ({
   bridgeKycStatus: (result.bridgeKycStatus === "pending"
     ? "open"
     : result.bridgeKycStatus) as Account["bridgeKycStatus"],
+  bridgeKycRetry: result.bridgeKycRetry
+    ? {
+        startedAt: new Date(result.bridgeKycRetry.startedAt),
+        seenAt: new Date(result.bridgeKycRetry.seenAt),
+      }
+    : undefined,
   bridgeEthereumAddress: result.bridgeEthereumAddress,
   cashoutHold: result.cashoutHold
     ? {

@@ -339,6 +339,7 @@ describeDeployed("API read-only probes", () => {
       ["cashoutRate", `{ cashoutRate { exchangeRate feeBasisPoints } }`],
       ["myReferrals", `{ myReferrals { totalInvites acceptedCount } }`],
       ["bridgeKycStatus", `{ bridgeKycStatus }`],
+      ["bridgeKycRejectionReasons", `{ bridgeKycRejectionReasons }`],
     ]
     const keyReachableScreens: Array<[string, string]> = [
       ["supportedBanks", `{ supportedBanks { name } }`],

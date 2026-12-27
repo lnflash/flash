@@ -1,9 +1,16 @@
 import {
   BridgeKycNotificationOutcome,
+  deliverBridgeKycNotification,
   isBridgeKycInitiated,
   sendBridgeKycNotification,
   toBridgeKycNotificationOutcome,
 } from "@app/bridge/send-kyc-notification"
+import { removeDeviceTokens } from "@app/users/remove-device-tokens"
+import {
+  DeviceTokensNotRegisteredNotificationsServiceError,
+  InvalidDeviceNotificationsServiceError,
+  NotificationsServiceUnreachableServerError,
+} from "@domain/notifications"
 import { AccountsRepository } from "@services/mongoose/accounts"
 import { UsersRepository } from "@services/mongoose/users"
 import {
@@ -200,5 +207,49 @@ describe("sendBridgeKycNotification", () => {
     })
 
     expect(result).toBe(true)
+  })
+
+  describe("deliverBridgeKycNotification", () => {
+    const deliver = () =>
+      deliverBridgeKycNotification({
+        accountId,
+        outcome: "rejected",
+        kycStatus: "rejected",
+      })
+    const stale = (successCount: number) =>
+      new DeviceTokensNotRegisteredNotificationsServiceError(
+        ["token-1" as DeviceToken],
+        successCount,
+      )
+
+    it.each([
+      ["one device got it and another is gone", stale(1), true],
+      ["the customer has no device", new InvalidDeviceNotificationsServiceError(), true],
+      [
+        "no device got it",
+        stale(0),
+        expect.any(DeviceTokensNotRegisteredNotificationsServiceError),
+      ],
+      [
+        "the push service is down",
+        new NotificationsServiceUnreachableServerError(),
+        expect.any(NotificationsServiceUnreachableServerError),
+      ],
+    ])("when %s", async (_, sent, expected) => {
+      sendFilteredNotification.mockResolvedValueOnce(sent)
+
+      expect(await deliver()).toEqual(expected)
+    })
+
+    it("drops the devices that are gone", async () => {
+      sendFilteredNotification.mockResolvedValueOnce(stale(1))
+
+      await deliver()
+
+      expect(removeDeviceTokens).toHaveBeenCalledWith({
+        userId: "user-id",
+        deviceTokens: ["token-1"],
+      })
+    })
   })
 })

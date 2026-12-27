@@ -20,6 +20,7 @@ const mockWatchCustomers = jest.fn()
 const mockMatchDeposits = jest.fn()
 const mockReconcileDeposits = jest.fn()
 const mockReconcileWithdrawals = jest.fn()
+const mockKycRetries = jest.fn()
 const mockSetupMongo = jest.fn()
 const mockCloseMongo = jest.fn()
 const mockFlushAlerts = jest.fn()
@@ -48,6 +49,10 @@ jest.mock("@services/bridge/reconciliation", () => ({
   reconcileBridgeAndIbexDeposits: (...args: unknown[]) => mockReconcileDeposits(...args),
   reconcileBridgeAndIbexWithdrawals: (...args: unknown[]) =>
     mockReconcileWithdrawals(...args),
+}))
+
+jest.mock("@app/bridge/notify-kyc-retry-results", () => ({
+  notifyBridgeKycRetryResults: (...args: unknown[]) => mockKycRetries(...args),
 }))
 
 jest.mock("@services/mongodb", () => ({
@@ -118,12 +123,28 @@ beforeEach(() => {
     ibexWithoutBridge: 0,
   })
   mockReconcileWithdrawals.mockResolvedValue(withdrawalSummary())
+  mockKycRetries.mockResolvedValue({ waiting: 0, notified: 1, failures: 0 })
 })
 
 describe("runBridgeFundsRequestsCron", () => {
   it("uses 0 for success and a non-zero failure code", () => {
     expect(OK_EXIT_CODE).toBe(0)
     expect(FAILED_EXIT_CODE).not.toBe(0)
+  })
+
+  it("tells customers about repeated ID checks even when another step throws", async () => {
+    mockWatchCustomers.mockRejectedValue(new Error("Bridge down"))
+
+    expect(await runBridgeFundsRequestsCron()).toBe(FAILED_EXIT_CODE)
+    expect(mockKycRetries).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails when the repeated ID checks cannot be read, not when one is left to retry", async () => {
+    mockKycRetries.mockResolvedValueOnce({ waiting: 0, notified: 0, failures: 1 })
+    expect(await runBridgeFundsRequestsCron()).toBe(OK_EXIT_CODE)
+
+    mockKycRetries.mockResolvedValueOnce(new Error("mongo down"))
+    expect(await runBridgeFundsRequestsCron()).toBe(FAILED_EXIT_CODE)
   })
 
   it("does nothing and exits 0 when Bridge is disabled", async () => {

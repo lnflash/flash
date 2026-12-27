@@ -97,9 +97,9 @@
         "title": "Verificación cerrada"
       },
       "rejected": {
-        "body": "Su verificación de identidad no fue aprobada.",
-        "bodyWithReason": "Su verificación de identidad no fue aprobada: {{reason}}.",
-        "title": "Verificación no exitosa"
+        "body": "La verificación de identidad no fue aprobada. Abra Flash para intentarlo de nuevo. Su cuenta Flash no se ve afectada.",
+        "bodyWithReason": "La verificación de identidad no fue aprobada: {{reason}}. Abra Flash para intentarlo de nuevo. Su cuenta Flash no se ve afectada.",
+        "title": "Cuenta en dólares aún no aprobada"
       }
     },
     "referral": {
