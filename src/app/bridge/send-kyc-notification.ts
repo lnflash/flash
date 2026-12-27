@@ -4,6 +4,7 @@ import { getLanguageOrDefault } from "@domain/locale"
 import {
   DeviceTokensNotRegisteredNotificationsServiceError,
   FlashNotificationCategories,
+  InvalidDeviceNotificationsServiceError,
   NotificationsServiceError,
 } from "@domain/notifications"
 import { removeDeviceTokens } from "@app/users/remove-device-tokens"
@@ -103,24 +104,33 @@ export const sendBridgeKycNotification = async ({
   return true
 }
 
-export const sendBridgeKycNotificationBestEffort = async (
+/**
+ * Sends the notice and drops the devices that are gone. An error means that no
+ * device got it and a later send may work. Having no device at all is not one.
+ */
+export const deliverBridgeKycNotification = async (
   args: Parameters<typeof sendBridgeKycNotification>[0],
-): Promise<void> => {
+): Promise<true | ApplicationError> => {
   const result = await sendBridgeKycNotification(args)
+  if (result instanceof InvalidDeviceNotificationsServiceError) return true
+  if (!(result instanceof DeviceTokensNotRegisteredNotificationsServiceError)) {
+    return result
+  }
 
-  if (result instanceof DeviceTokensNotRegisteredNotificationsServiceError) {
-    const accountId = checkedToAccountId(args.accountId)
-    if (accountId instanceof Error) return
-
-    const account = await AccountsRepository().findById(accountId)
-    if (account instanceof Error) return
-
+  const account = await AccountsRepository().findById(args.accountId as AccountId)
+  if (!(account instanceof Error)) {
     await removeDeviceTokens({
       userId: account.kratosUserId,
       deviceTokens: result.tokens,
     })
-    return
   }
+  return result.successCount > 0 ? true : result
+}
+
+export const sendBridgeKycNotificationBestEffort = async (
+  args: Parameters<typeof sendBridgeKycNotification>[0],
+): Promise<void> => {
+  const result = await deliverBridgeKycNotification(args)
 
   if (result instanceof Error) {
     baseLogger.warn(

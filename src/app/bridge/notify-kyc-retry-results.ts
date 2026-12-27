@@ -9,24 +9,25 @@
  * that is still "rejected" is the result.
  *
  * Any other result changes the status, and the webhook tells the customer.
+ *
+ * The wait goes on after a notice, from the change it was about. If Bridge had
+ * only saved half a try by then, the real result still gets its own notice.
  */
 
 import { AccountsRepository } from "@services/mongoose/accounts"
 import BridgeApiClient, { type Customer } from "@services/bridge/client"
+import { hasNewsSince } from "@services/bridge/kyc-retry"
 import { baseLogger } from "@services/logger"
 
-import { sendBridgeKycNotificationBestEffort } from "./send-kyc-notification"
+import { deliverBridgeKycNotification } from "./send-kyc-notification"
 
 const logger = baseLogger.child({ module: "bridge-kyc-retry-results" })
 
 const MINUTE_MS = 60 * 1000
 
-// Starting again makes Bridge touch the customer within seconds (11 s in
-// production), before the user has sent anything.
-export const RETRY_START_MS = 2 * MINUTE_MS
-// The events of one try came at most 40 seconds apart, over one minute.
-export const RETRY_SETTLED_MS = 5 * MINUTE_MS
-// The user opened the check and never finished it.
+// The events of one try came at most 40 seconds apart, over one minute. The rest
+// is for a user who stops halfway, say to find their passport.
+export const RETRY_SETTLED_MS = 30 * MINUTE_MS
 export const RETRY_ABANDONED_MS = 7 * 24 * 60 * MINUTE_MS
 
 export type KycRetrySummary = {
@@ -37,14 +38,44 @@ export type KycRetrySummary = {
 
 type RetryState = "in-progress" | "rejected-again" | "over"
 
-const retryState = (customer: Customer, retriedAt: Date, now: number): RetryState => {
+const retryState = (
+  customer: Customer,
+  { startedAt, seenAt }: BridgeKycRetry,
+  now: number,
+): RetryState => {
   if (customer.status !== "rejected") return "over"
-
-  const updatedAt = Date.parse(customer.updated_at)
-  if (updatedAt > retriedAt.getTime() + RETRY_START_MS) {
-    return now - updatedAt >= RETRY_SETTLED_MS ? "rejected-again" : "in-progress"
+  if (hasNewsSince(customer, seenAt)) {
+    const quietFor = now - Date.parse(customer.updated_at)
+    return quietFor >= RETRY_SETTLED_MS ? "rejected-again" : "in-progress"
   }
-  return now - retriedAt.getTime() >= RETRY_ABANDONED_MS ? "over" : "in-progress"
+  return now - startedAt.getTime() >= RETRY_ABANDONED_MS ? "over" : "in-progress"
+}
+
+// Claims the news before sending, so that nobody is told twice, and gives it
+// back when the notice could not be sent. False when someone else got there.
+const announce = async (
+  accountId: AccountId,
+  { seenAt }: BridgeKycRetry,
+  customer: Customer,
+): Promise<boolean | Error> => {
+  const accounts = AccountsRepository()
+  const newsAt = new Date(customer.updated_at)
+
+  const claimed = await accounts.advanceBridgeKycRetry(accountId, seenAt, newsAt)
+  if (claimed !== true) return claimed
+
+  const sent = await deliverBridgeKycNotification({
+    accountId,
+    outcome: "rejected",
+    kycStatus: "rejected",
+    rejectionReasons: customer.rejection_reasons,
+  }).catch((error: unknown) =>
+    error instanceof Error ? error : new Error(String(error)),
+  )
+  if (sent === true) return true
+
+  const givenBack = await accounts.advanceBridgeKycRetry(accountId, newsAt, seenAt)
+  return givenBack instanceof Error ? givenBack : sent
 }
 
 export const notifyBridgeKycRetryResults = async (): Promise<
@@ -56,30 +87,23 @@ export const notifyBridgeKycRetryResults = async (): Promise<
 
   const summary: KycRetrySummary = { waiting: 0, notified: 0, failures: 0 }
 
-  for (const retry of retries) {
-    const { accountId, bridgeCustomerId, retriedAt } = retry
+  for (const { accountId, bridgeCustomerId, retry } of retries) {
     try {
       const customer = bridgeCustomerId
         ? await BridgeApiClient.getCustomer(bridgeCustomerId)
         : undefined
+      const state = customer ? retryState(customer, retry, Date.now()) : "over"
 
-      const state = customer ? retryState(customer, retriedAt, Date.now()) : "over"
       if (state === "in-progress") {
         summary.waiting++
-        continue
+      } else if (state === "over" || !customer) {
+        const ended = await accounts.endBridgeKycRetry(accountId, retry.seenAt)
+        if (ended instanceof Error) throw ended
+      } else {
+        const announced = await announce(accountId, retry, customer)
+        if (announced instanceof Error) throw announced
+        if (announced) summary.notified++
       }
-
-      const settled = await accounts.settleBridgeKycRetry(retry)
-      if (settled instanceof Error) throw settled
-      if (!settled || !customer || state === "over") continue
-
-      await sendBridgeKycNotificationBestEffort({
-        accountId,
-        outcome: "rejected",
-        kycStatus: "rejected",
-        rejectionReasons: customer.rejection_reasons,
-      })
-      summary.notified++
     } catch (error) {
       logger.error({ error, accountId }, "Could not settle a repeated Bridge check")
       summary.failures++

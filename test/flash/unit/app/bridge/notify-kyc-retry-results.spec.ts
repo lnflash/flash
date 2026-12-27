@@ -6,11 +6,15 @@ jest.mock("@services/bridge/client", () => ({
 }))
 
 jest.mock("@app/bridge/send-kyc-notification", () => ({
-  sendBridgeKycNotificationBestEffort: jest.fn().mockResolvedValue(undefined),
+  deliverBridgeKycNotification: jest.fn(),
 }))
 
 jest.mock("@services/logger", () => {
-  const stub: Record<string, unknown> = { info: jest.fn(), error: jest.fn() }
+  const stub: Record<string, unknown> = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+  }
   stub.child = () => stub
   return { baseLogger: stub }
 })
@@ -19,27 +23,34 @@ import {
   RETRY_ABANDONED_MS,
   notifyBridgeKycRetryResults,
 } from "@app/bridge/notify-kyc-retry-results"
-import { sendBridgeKycNotificationBestEffort } from "@app/bridge/send-kyc-notification"
+import { deliverBridgeKycNotification } from "@app/bridge/send-kyc-notification"
 import { RepositoryError } from "@domain/errors"
+import { NotificationsServiceError } from "@domain/notifications"
 import BridgeApiClient from "@services/bridge/client"
 import { AccountsRepository } from "@services/mongoose/accounts"
 
 const getCustomer = BridgeApiClient.getCustomer as jest.Mock
-const sendNotice = sendBridgeKycNotificationBestEffort as jest.Mock
+const sendNotice = deliverBridgeKycNotification as jest.Mock
 
 // The spacing of a real try: a start, an echo of it, then the last change.
 const STARTED = new Date("2026-01-05T10:00:00.000Z")
+const SEEN = new Date("2026-01-05T10:01:00.000Z")
 const START_ECHO = "2026-01-05T10:00:12.000Z"
 const LAST_CHANGE = "2026-01-05T10:15:37.456Z"
-const NEXT_JOB_RUN = new Date("2026-01-05T10:45:00.000Z")
+const NEXT_JOB_RUN = new Date("2026-01-05T11:17:00.000Z")
 const REASONS = [{ reason: "Incorrect ID type selected", created_at: null }]
 
-const retry = { accountId: "account-1", bridgeCustomerId: "cust-1", retriedAt: STARTED }
+const waiting = {
+  accountId: "account-1",
+  bridgeCustomerId: "cust-1",
+  retry: { startedAt: STARTED, seenAt: SEEN },
+}
 
 const listBridgeKycRetries = jest.fn()
-const settleBridgeKycRetry = jest.fn()
+const advanceBridgeKycRetry = jest.fn()
+const endBridgeKycRetry = jest.fn()
 
-const customer = (fields: Record<string, unknown>) =>
+const customer = (fields: Record<string, unknown> = {}) =>
   getCustomer.mockResolvedValue({
     status: "rejected",
     updated_at: LAST_CHANGE,
@@ -48,28 +59,30 @@ const customer = (fields: Record<string, unknown>) =>
   })
 
 beforeEach(() => {
-  jest.clearAllMocks()
+  jest.resetAllMocks()
   jest.useFakeTimers().setSystemTime(NEXT_JOB_RUN)
-  listBridgeKycRetries.mockResolvedValue([retry])
-  settleBridgeKycRetry.mockResolvedValue(true)
+  listBridgeKycRetries.mockResolvedValue([waiting])
+  advanceBridgeKycRetry.mockResolvedValue(true)
+  endBridgeKycRetry.mockResolvedValue(true)
+  sendNotice.mockResolvedValue(true)
   ;(AccountsRepository as jest.Mock).mockReturnValue({
     listBridgeKycRetries,
-    settleBridgeKycRetry,
+    advanceBridgeKycRetry,
+    endBridgeKycRetry,
   })
 })
 
 afterEach(() => jest.useRealTimers())
 
 describe("notifyBridgeKycRetryResults", () => {
-  it("tells the customer once when the new try is rejected too", async () => {
-    customer({})
+  it("tells the customer when the new try is rejected too", async () => {
+    customer()
 
     expect(await notifyBridgeKycRetryResults()).toEqual({
       waiting: 0,
       notified: 1,
       failures: 0,
     })
-    expect(settleBridgeKycRetry).toHaveBeenCalledWith(retry)
     expect(sendNotice).toHaveBeenCalledTimes(1)
     expect(sendNotice).toHaveBeenCalledWith({
       accountId: "account-1",
@@ -79,20 +92,40 @@ describe("notifyBridgeKycRetryResults", () => {
     })
   })
 
+  it("goes on waiting from that change, so it is told once and a later one is still seen", async () => {
+    customer()
+    const told = {
+      ...waiting,
+      retry: { startedAt: STARTED, seenAt: new Date(LAST_CHANGE) },
+    }
+
+    await notifyBridgeKycRetryResults()
+    expect(advanceBridgeKycRetry.mock.calls).toEqual([
+      ["account-1", SEEN, told.retry.seenAt],
+    ])
+    expect(endBridgeKycRetry).not.toHaveBeenCalled()
+
+    listBridgeKycRetries.mockResolvedValue([told])
+    expect(await notifyBridgeKycRetryResults()).toMatchObject({ waiting: 1, notified: 0 })
+
+    customer({ updated_at: "2026-01-05T10:40:00.000Z" })
+    expect(await notifyBridgeKycRetryResults()).toMatchObject({ notified: 1 })
+  })
+
   it("waits while only the start itself has touched the customer", async () => {
     customer({ updated_at: START_ECHO })
 
     expect(await notifyBridgeKycRetryResults()).toMatchObject({ waiting: 1, notified: 0 })
-    expect(settleBridgeKycRetry).not.toHaveBeenCalled()
-    expect(sendNotice).not.toHaveBeenCalled()
+    expect(advanceBridgeKycRetry).not.toHaveBeenCalled()
+    expect(endBridgeKycRetry).not.toHaveBeenCalled()
   })
 
-  it("waits while Bridge is still working on the try", async () => {
-    jest.setSystemTime(new Date("2026-01-05T10:17:00.000Z"))
-    customer({})
+  it("waits while the user or Bridge may still be busy with the try", async () => {
+    jest.setSystemTime(new Date("2026-01-05T10:45:00.000Z"))
+    customer()
 
     expect(await notifyBridgeKycRetryResults()).toMatchObject({ waiting: 1, notified: 0 })
-    expect(settleBridgeKycRetry).not.toHaveBeenCalled()
+    expect(sendNotice).not.toHaveBeenCalled()
   })
 
   it.each(["active", "under_review", "incomplete"])(
@@ -101,7 +134,7 @@ describe("notifyBridgeKycRetryResults", () => {
       customer({ status })
 
       expect(await notifyBridgeKycRetryResults()).toMatchObject({ notified: 0 })
-      expect(settleBridgeKycRetry).toHaveBeenCalledWith(retry)
+      expect(endBridgeKycRetry).toHaveBeenCalledWith("account-1", SEEN)
       expect(sendNotice).not.toHaveBeenCalled()
     },
   )
@@ -112,21 +145,42 @@ describe("notifyBridgeKycRetryResults", () => {
 
     await notifyBridgeKycRetryResults()
 
-    expect(settleBridgeKycRetry).toHaveBeenCalledWith(retry)
+    expect(endBridgeKycRetry).toHaveBeenCalledWith("account-1", SEEN)
     expect(sendNotice).not.toHaveBeenCalled()
   })
 
   it("stays quiet when a status change or a later start got there first", async () => {
-    customer({})
-    settleBridgeKycRetry.mockResolvedValue(false)
+    customer()
+    advanceBridgeKycRetry.mockResolvedValue(false)
 
     expect(await notifyBridgeKycRetryResults()).toMatchObject({ notified: 0 })
     expect(sendNotice).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["is refused", () => sendNotice.mockResolvedValue(new NotificationsServiceError())],
+    ["throws", () => sendNotice.mockRejectedValue(new Error("socket hang up"))],
+  ])("leaves the notice for the next run when the send %s", async (_, fail) => {
+    customer()
+    fail()
+
+    expect(await notifyBridgeKycRetryResults()).toMatchObject({
+      notified: 0,
+      failures: 1,
+    })
+    expect(advanceBridgeKycRetry).toHaveBeenLastCalledWith(
+      "account-1",
+      new Date(LAST_CHANGE),
+      SEEN,
+    )
+  })
+
   it("goes on with the next account when one cannot be read", async () => {
-    listBridgeKycRetries.mockResolvedValue([retry, { ...retry, accountId: "account-2" }])
-    customer({})
+    listBridgeKycRetries.mockResolvedValue([
+      waiting,
+      { ...waiting, accountId: "account-2" },
+    ])
+    customer()
     getCustomer.mockRejectedValueOnce(new Error("timeout"))
 
     expect(await notifyBridgeKycRetryResults()).toEqual({

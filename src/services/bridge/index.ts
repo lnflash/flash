@@ -65,6 +65,7 @@ import BridgeApiClient, {
   type CreateExternalAccountRequest,
   type ExternalAccount,
 } from "./client"
+import { RETRY_START_MS, previousTryHasNews } from "./kyc-retry"
 import { PlaidLinkTokenStore } from "./plaid-link-token-store"
 import { customerRejectionReasons } from "./rejection-reasons"
 import {
@@ -466,6 +467,15 @@ const initiateKyc = async ({
     return true
   }
 
+  // Starting once more must not hide the result of a try already sent.
+  const { bridgeCustomerId, bridgeKycRetry } = account
+  const unseenSince =
+    bridgeCustomerId &&
+    bridgeKycRetry &&
+    (await previousTryHasNews(bridgeCustomerId, bridgeKycRetry))
+      ? bridgeKycRetry.seenAt
+      : undefined
+
   // A customer this account already holds keeps the status it has. Writing a
   // fresh one here made Bridge's next event, which still carries the previous
   // rejection, look like a new result, and the user was told about it again.
@@ -476,9 +486,16 @@ const initiateKyc = async ({
     if (account.bridgeCustomerId !== customerId || !account.bridgeKycStatus) {
       return { bridgeCustomerId: customerId, bridgeKycStatus: firstStatus }
     }
-    return account.bridgeKycStatus === "rejected"
-      ? { bridgeCustomerId: customerId, bridgeKycRetriedAt: new Date() }
-      : { bridgeCustomerId: customerId }
+    if (account.bridgeKycStatus !== "rejected") return { bridgeCustomerId: customerId }
+
+    const startedAt = new Date()
+    return {
+      bridgeCustomerId: customerId,
+      bridgeKycRetry: {
+        startedAt,
+        seenAt: unseenSince ?? new Date(startedAt.getTime() + RETRY_START_MS),
+      },
+    }
   }
 
   try {
@@ -533,10 +550,11 @@ const initiateKyc = async ({
       const free = await refuseIfHeldElsewhere(customerId)
       if (free instanceof Error) return free
 
-      await AccountsRepository().updateBridgeFields(
+      const updateResult = await AccountsRepository().updateBridgeFields(
         accountId,
         fieldsForStart(customerId, "not_started"),
       )
+      if (updateResult instanceof Error) return updateResult
 
       return {
         kycLink: bridgeError.response.existing_kyc_link.kyc_link,

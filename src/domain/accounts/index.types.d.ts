@@ -116,17 +116,26 @@ type Account = {
     | "approved"
     | "rejected"
     | "offboarded"
+  // Set while a customer Bridge rejected has started the check again.
+  bridgeKycRetry?: BridgeKycRetry
   bridgeEthereumAddress?: string
   // ENG-889: set while cash-outs are held for this account (see
   // AccountCashoutHold). Absent means cash-outs are allowed.
   cashoutHold?: AccountCashoutHold
 }
 
-// An account waiting for the result of a repeated Bridge check.
+// The wait for the result of a repeated Bridge check.
 type BridgeKycRetry = {
+  startedAt: Date
+  // What Bridge changed on the customer up to this moment is not news: the start
+  // itself, or a result the customer was already told about.
+  seenAt: Date
+}
+
+type AccountBridgeKycRetry = {
   accountId: AccountId
   bridgeCustomerId?: BridgeCustomerId
-  retriedAt: Date
+  retry: BridgeKycRetry
 }
 
 // A per-account block on cash-outs. The reason and source are for ops only and
@@ -317,12 +326,17 @@ interface IAccountsRepository {
         | "approved"
         | "rejected"
         | "offboarded"
-      bridgeKycRetriedAt?: Date
+      bridgeKycRetry?: BridgeKycRetry
       bridgeEthereumAddress?: string
     },
   ): Promise<Account | RepositoryError>
-  listBridgeKycRetries(): Promise<BridgeKycRetry[] | RepositoryError>
-  settleBridgeKycRetry(retry: BridgeKycRetry): Promise<boolean | RepositoryError>
+  listBridgeKycRetries(): Promise<AccountBridgeKycRetry[] | RepositoryError>
+  advanceBridgeKycRetry(
+    id: AccountId,
+    from: Date,
+    seenAt: Date,
+  ): Promise<boolean | RepositoryError>
+  endBridgeKycRetry(id: AccountId, from: Date): Promise<boolean | RepositoryError>
 
   findByBridgeEthereumAddress(address: string): Promise<Account | RepositoryError>
 

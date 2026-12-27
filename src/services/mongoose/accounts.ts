@@ -432,7 +432,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     try {
       const result = await Account.findOneAndUpdate(
         { _id: toObjectId<AccountId>(id), bridgeKycStatus: { $ne: nextStatus } },
-        { $set: { bridgeKycStatus: nextStatus }, $unset: { bridgeKycRetriedAt: "" } },
+        { $set: { bridgeKycStatus: nextStatus }, $unset: { bridgeKycRetry: "" } },
         { new: false },
       )
       if (!result) {
@@ -464,7 +464,7 @@ export const AccountsRepository = (): IAccountsRepository => {
         | "approved"
         | "rejected"
         | "offboarded"
-      bridgeKycRetriedAt?: Date
+      bridgeKycRetry?: BridgeKycRetry
       bridgeEthereumAddress?: string
     },
   ): Promise<Account | RepositoryError> => {
@@ -481,34 +481,52 @@ export const AccountsRepository = (): IAccountsRepository => {
     }
   }
 
-  const listBridgeKycRetries = async (): Promise<BridgeKycRetry[] | RepositoryError> => {
+  const listBridgeKycRetries = async (): Promise<
+    AccountBridgeKycRetry[] | RepositoryError
+  > => {
     try {
       const results = await Account.find(
-        { bridgeKycRetriedAt: { $type: "date" } },
-        { _id: 1, bridgeCustomerId: 1, bridgeKycRetriedAt: 1 },
+        { "bridgeKycRetry.seenAt": { $type: "date" } },
+        { _id: 1, bridgeCustomerId: 1, bridgeKycRetry: 1 },
       ).lean()
-      return results.map((result) => ({
-        accountId: fromObjectId<AccountId>(result._id),
-        bridgeCustomerId: result.bridgeCustomerId as BridgeCustomerId | undefined,
-        retriedAt: new Date(result.bridgeKycRetriedAt as Date),
+      return results.map(({ _id, bridgeCustomerId, bridgeKycRetry }) => ({
+        accountId: fromObjectId<AccountId>(_id),
+        bridgeCustomerId: bridgeCustomerId as BridgeCustomerId | undefined,
+        retry: bridgeKycRetry as BridgeKycRetry,
       }))
     } catch (error) {
       return parseRepositoryError(error)
     }
   }
 
-  // Ends the wait for one repeated check. True only for the call that ended it:
-  // false when a status change or a later start got there first.
-  const settleBridgeKycRetry = async ({
-    accountId,
-    retriedAt,
-  }: BridgeKycRetry): Promise<boolean | RepositoryError> => {
+  // Both writes below hold only while the wait is still where the caller read
+  // it. False when a status change or a later start got there first.
+  const advanceBridgeKycRetry = async (
+    id: AccountId,
+    from: Date,
+    seenAt: Date,
+  ): Promise<boolean | RepositoryError> => {
     try {
       const result = await Account.updateOne(
-        { _id: toObjectId<AccountId>(accountId), bridgeKycRetriedAt: retriedAt },
-        { $unset: { bridgeKycRetriedAt: "" } },
+        { "_id": toObjectId<AccountId>(id), "bridgeKycRetry.seenAt": from },
+        { $set: { "bridgeKycRetry.seenAt": seenAt } },
       )
-      return result.modifiedCount === 1
+      return result.matchedCount === 1
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  const endBridgeKycRetry = async (
+    id: AccountId,
+    from: Date,
+  ): Promise<boolean | RepositoryError> => {
+    try {
+      const result = await Account.updateOne(
+        { "_id": toObjectId<AccountId>(id), "bridgeKycRetry.seenAt": from },
+        { $unset: { bridgeKycRetry: "" } },
+      )
+      return result.matchedCount === 1
     } catch (error) {
       return parseRepositoryError(error)
     }
@@ -644,7 +662,8 @@ export const AccountsRepository = (): IAccountsRepository => {
     transitionBridgeKycStatus,
     updateBridgeFields,
     listBridgeKycRetries,
-    settleBridgeKycRetry,
+    advanceBridgeKycRetry,
+    endBridgeKycRetry,
     findByBridgeEthereumAddress,
     findByBridgeCustomerId,
     placeCashoutHold,
@@ -735,6 +754,12 @@ const translateToAccount = (result: AccountRecord): Account => ({
   bridgeKycStatus: (result.bridgeKycStatus === "pending"
     ? "open"
     : result.bridgeKycStatus) as Account["bridgeKycStatus"],
+  bridgeKycRetry: result.bridgeKycRetry
+    ? {
+        startedAt: new Date(result.bridgeKycRetry.startedAt),
+        seenAt: new Date(result.bridgeKycRetry.seenAt),
+      }
+    : undefined,
   bridgeEthereumAddress: result.bridgeEthereumAddress,
   cashoutHold: result.cashoutHold
     ? {

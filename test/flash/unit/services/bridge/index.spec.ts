@@ -539,12 +539,16 @@ describe("initiateKyc — whose email, whose customer", () => {
     })
 
     describe("the account already has that customer and starts again", () => {
-      const holding = (bridgeKycStatus?: string) => {
+      const RETRY = { startedAt: expect.any(Date), seenAt: expect.any(Date) }
+      const written = () => updateBridgeFields.mock.calls[0][1]
+
+      const holding = (bridgeKycStatus?: string, bridgeKycRetry?: BridgeKycRetry) => {
         ;(AccountsRepository as jest.Mock).mockReturnValue({
           findById: jest.fn().mockResolvedValue({
             ...kycAccount,
             bridgeCustomerId: EXISTING_CUSTOMER,
             bridgeKycStatus,
+            bridgeKycRetry,
           }),
           updateBridgeFields,
           findByBridgeCustomerId: jest.fn().mockResolvedValue({ id: ACCOUNT_ID }),
@@ -558,8 +562,59 @@ describe("initiateKyc — whose email, whose customer", () => {
 
         expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
           bridgeCustomerId: EXISTING_CUSTOMER,
-          bridgeKycRetriedAt: expect.any(Date),
+          bridgeKycRetry: RETRY,
         })
+      })
+
+      describe("an earlier try is still waited for", () => {
+        const earlier = {
+          startedAt: new Date("2026-01-05T10:00:00.000Z"),
+          seenAt: new Date("2026-01-05T10:01:00.000Z"),
+        }
+        const getCustomer = BridgeClient.getCustomer as jest.Mock
+
+        beforeEach(() => holding("rejected", earlier))
+
+        it("keeps a result the customer was not told yet in sight", async () => {
+          getCustomer.mockResolvedValueOnce({ updated_at: "2026-01-05T10:15:37.456Z" })
+
+          expectSuccess(await start())
+
+          expect(written().bridgeKycRetry.seenAt).toEqual(earlier.seenAt)
+          expect(written().bridgeKycRetry.startedAt).not.toEqual(earlier.startedAt)
+          // Asking for the link touches the customer, so the read comes first.
+          expect(getCustomer.mock.invocationCallOrder[0]).toBeLessThan(
+            createKycLink.mock.invocationCallOrder[0],
+          )
+        })
+
+        it.each([
+          [
+            "nothing was sent in it",
+            () =>
+              getCustomer.mockResolvedValueOnce({
+                updated_at: "2026-01-05T10:00:12.000Z",
+              }),
+          ],
+          [
+            "Bridge cannot be read",
+            () => getCustomer.mockRejectedValueOnce(new Error("timeout")),
+          ],
+        ])("waits from the new start when %s", async (_, bridge) => {
+          bridge()
+
+          expectSuccess(await start())
+
+          const { startedAt, seenAt } = written().bridgeKycRetry
+          expect(seenAt.getTime() - startedAt.getTime()).toBe(60_000)
+        })
+      })
+
+      it("returns no link when the start could not be stored", async () => {
+        holding("rejected")
+        updateBridgeFields.mockResolvedValueOnce(new RepositoryError("down"))
+
+        expect(await start()).toBeInstanceOf(RepositoryError)
       })
 
       it.each(["incomplete", "under_review", "offboarded"])(
@@ -594,7 +649,7 @@ describe("initiateKyc — whose email, whose customer", () => {
 
         expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
           bridgeCustomerId: EXISTING_CUSTOMER,
-          bridgeKycRetriedAt: expect.any(Date),
+          bridgeKycRetry: RETRY,
         })
       })
     })
