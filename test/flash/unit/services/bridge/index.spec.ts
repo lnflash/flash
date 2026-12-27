@@ -538,6 +538,67 @@ describe("initiateKyc — whose email, whose customer", () => {
       expect(updateBridgeFields).toHaveBeenCalledTimes(1)
     })
 
+    describe("the account already has that customer and starts again", () => {
+      const holding = (bridgeKycStatus?: string) => {
+        ;(AccountsRepository as jest.Mock).mockReturnValue({
+          findById: jest.fn().mockResolvedValue({
+            ...kycAccount,
+            bridgeCustomerId: EXISTING_CUSTOMER,
+            bridgeKycStatus,
+          }),
+          updateBridgeFields,
+          findByBridgeCustomerId: jest.fn().mockResolvedValue({ id: ACCOUNT_ID }),
+        })
+      }
+
+      it("keeps a rejected status, so the old rejection is not announced again, and notes the retry", async () => {
+        holding("rejected")
+
+        expectSuccess(await start())
+
+        expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
+          bridgeCustomerId: EXISTING_CUSTOMER,
+          bridgeKycRetriedAt: expect.any(Date),
+        })
+      })
+
+      it.each(["incomplete", "under_review", "offboarded"])(
+        "keeps a status of %s without waiting for a retry",
+        async (status) => {
+          holding(status)
+
+          expectSuccess(await start())
+
+          expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
+            bridgeCustomerId: EXISTING_CUSTOMER,
+          })
+        },
+      )
+
+      it("sets a first status when none was stored", async () => {
+        holding(undefined)
+
+        expectSuccess(await start())
+
+        expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
+          bridgeCustomerId: EXISTING_CUSTOMER,
+          bridgeKycStatus: "not_started",
+        })
+      })
+
+      it("keeps the status when Bridge answers with a new link for the same customer", async () => {
+        holding("rejected")
+        createKycLink.mockReset().mockResolvedValue(links(EXISTING_CUSTOMER))
+
+        expectSuccess(await start())
+
+        expect(updateBridgeFields).toHaveBeenCalledWith(ACCOUNT_ID, {
+          bridgeCustomerId: EXISTING_CUSTOMER,
+          bridgeKycRetriedAt: expect.any(Date),
+        })
+      })
+    })
+
     it("does not write when the holder lookup fails", async () => {
       findByBridgeCustomerId.mockResolvedValue(new RepositoryError("down"))
 
@@ -551,6 +612,55 @@ describe("initiateKyc — whose email, whose customer", () => {
 
     expect(await start()).toBeInstanceOf(BridgeKycEmailInUseError)
     expect(updateBridgeFields).not.toHaveBeenCalled()
+  })
+})
+
+describe("getKycRejectionReasons", () => {
+  const getCustomer = BridgeClient.getCustomer as jest.Mock
+  const reasonsFor = (account: Record<string, unknown>) => {
+    ;(AccountsRepository as jest.Mock).mockReturnValue({
+      findById: jest.fn().mockResolvedValue({ ...mockAccount, ...account }),
+    })
+    return BridgeService.getKycRejectionReasons(ACCOUNT_ID as AccountId)
+  }
+
+  beforeEach(() => jest.clearAllMocks())
+
+  it("returns Bridge's customer wording, never the developer one", async () => {
+    getCustomer.mockResolvedValueOnce({
+      status: "rejected",
+      rejection_reasons: [
+        {
+          reason: "Incorrect ID type selected",
+          developer_reason: "internal detail",
+          created_at: null,
+        },
+      ],
+    })
+
+    expect(await reasonsFor({ bridgeCustomerId: "cust-1" })).toEqual([
+      "Incorrect ID type selected",
+    ])
+  })
+
+  it("returns null when Bridge no longer rejects the customer", async () => {
+    getCustomer.mockResolvedValueOnce({
+      status: "active",
+      rejection_reasons: [{ reason: "Old reason" }],
+    })
+
+    expect(await reasonsFor({ bridgeCustomerId: "cust-1" })).toBeNull()
+  })
+
+  it("returns null without asking Bridge when the account has no customer", async () => {
+    expect(await reasonsFor({ bridgeCustomerId: undefined })).toBeNull()
+    expect(getCustomer).not.toHaveBeenCalled()
+  })
+
+  it("returns the error when Bridge cannot be read", async () => {
+    getCustomer.mockRejectedValueOnce(new Error("timeout"))
+
+    expect(await reasonsFor({ bridgeCustomerId: "cust-1" })).toBeInstanceOf(Error)
   })
 })
 

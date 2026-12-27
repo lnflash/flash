@@ -1,5 +1,5 @@
 /**
- * Hourly Bridge watch Job (ENG-889, ENG-891). Four steps, each run whatever
+ * Hourly Bridge watch Job (ENG-889, ENG-891). Five steps, each run whatever
  * the others did:
  *
  *  1. Funds requests (recalls). Bridge sends no webhook when a sender's bank
@@ -23,6 +23,8 @@
  *     Bridge paid out, and alerts, once, on one Bridge failed or has not paid
  *     out WITHDRAWAL_STUCK_AFTER_MS after IBEX sent the USDT. It used to run
  *     daily over a 15 minute window, the same blind spot as deposits.
+ *  5. Repeated ID checks. notifyBridgeKycRetryResults tells a customer whose
+ *     new try Bridge rejected again, which no webhook event marks as a result.
  *
  * Runs from its own hourly k8s CronJob (charts:
  * bridge-funds-requests-cronjob.yaml, which points at this file's built path,
@@ -46,6 +48,7 @@ import {
   MATCH_LOOKBACK_MS,
   matchBridgeDepositsToIbex,
 } from "@app/bridge/match-ibex-deposits"
+import { notifyBridgeKycRetryResults } from "@app/bridge/notify-kyc-retry-results"
 
 import { watchBridgeCustomerStatuses } from "@services/bridge/customer-status-watch"
 import { watchBridgeFundsRequests } from "@services/bridge/funds-requests"
@@ -169,12 +172,31 @@ const withdrawalStep = async (): Promise<boolean> => {
   return false
 }
 
+const kycRetryStep = async (): Promise<boolean> => {
+  const summary = await notifyBridgeKycRetryResults()
+  if (summary instanceof Error) {
+    logger.error({ error: summary }, "bridge repeated ID check step could not run")
+    return true
+  }
+  if (summary.failures > 0) {
+    logger.warn({ summary }, "bridge repeated ID checks finished; some left to retry")
+  } else {
+    logger.info({ summary }, "bridge repeated ID checks finished")
+  }
+  return false
+}
+
 const watchBridgeHourlyJob = async (): Promise<number> => {
   const fundsFailed = await runStep("funds-requests", fundsRequestsStep)
   const customersFailed = await runStep("customer-statuses", customerStatusStep)
   const depositsFailed = await runStep("deposits", depositMatchStep)
   const withdrawalsFailed = await runStep("withdrawals", withdrawalStep)
-  return fundsFailed || customersFailed || depositsFailed || withdrawalsFailed
+  const kycRetriesFailed = await runStep("kyc-retries", kycRetryStep)
+  return fundsFailed ||
+    customersFailed ||
+    depositsFailed ||
+    withdrawalsFailed ||
+    kycRetriesFailed
     ? FAILED_EXIT_CODE
     : OK_EXIT_CODE
 }

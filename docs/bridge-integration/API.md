@@ -233,6 +233,23 @@ query BridgeKycStatus {
 
 ---
 
+### `bridgeKycRejectionReasons`
+
+Why Bridge rejected the user, in Bridge's own words for the customer. Read live from Bridge.
+
+**Request:**
+```graphql
+query BridgeKycRejectionReasons {
+  bridgeKycRejectionReasons
+}
+```
+
+**Possible Values:**
+- A list of reasons, e.g. `["Incorrect ID type selected"]`: `bridgeKycStatus` is `"rejected"`. Empty when Bridge gave none.
+- `null`: Bridge does not reject the user.
+
+---
+
 ### `bridgeVirtualAccount`
 
 Returns the user's virtual account details if one exists.

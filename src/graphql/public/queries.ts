@@ -25,6 +25,7 @@ import TransactionDetailsQuery from "./root/query/transaction-details"
 import LatestAccountUpgradeRequestQuery from "./root/query/account-upgrade-request"
 import SupportedBanksQuery from "./root/query/supported-banks"
 import BridgeKycStatusQuery from "./root/query/bridge-kyc-status"
+import BridgeKycRejectionReasonsQuery from "./root/query/bridge-kyc-rejection-reasons"
 import FygaroTopupAllowanceQuery from "./root/query/fygaro-topup-allowance"
 import FygaroTopupStatusQuery from "./root/query/fygaro-topup-status"
 import BridgeVirtualAccountQuery from "./root/query/bridge-virtual-account"
@@ -72,6 +73,7 @@ export const queryFields = {
       transactionDetails: TransactionDetailsQuery,
       latestAccountUpgradeRequest: LatestAccountUpgradeRequestQuery,
       bridgeKycStatus: BridgeKycStatusQuery,
+      bridgeKycRejectionReasons: BridgeKycRejectionReasonsQuery,
       fygaroTopupAllowance: FygaroTopupAllowanceQuery,
       fygaroTopupStatus: FygaroTopupStatusQuery,
       bridgeVirtualAccount: BridgeVirtualAccountQuery,

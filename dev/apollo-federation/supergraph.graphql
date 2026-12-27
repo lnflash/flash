@@ -2814,6 +2814,11 @@ type Query
   """
   apiKeys: [ApiKey!]!
   bridgeExternalAccounts: [BridgeExternalAccount]
+
+  """
+  Why Bridge rejected the identity check for the US dollar account, in words meant for the customer. Null unless `bridgeKycStatus` is `rejected`; empty when Bridge gave no reason.
+  """
+  bridgeKycRejectionReasons: [String!]
   bridgeKycStatus: String
   bridgeVirtualAccount: BridgeVirtualAccount
   bridgeWithdrawalRequest(id: ID!): BridgeWithdrawal

@@ -7,6 +7,7 @@ import {
   NotificationsServiceError,
 } from "@domain/notifications"
 import { removeDeviceTokens } from "@app/users/remove-device-tokens"
+import { customerRejectionReasons } from "@services/bridge/rejection-reasons"
 import { baseLogger } from "@services/logger"
 import { AccountsRepository } from "@services/mongoose/accounts"
 import { UsersRepository } from "@services/mongoose/users"
@@ -49,20 +50,6 @@ export const toBridgeKycNotificationOutcome = (
   return null
 }
 
-const formatRejectionReason = (rejectionReasons: unknown[]): string | undefined => {
-  const reasons = rejectionReasons
-    .map((reason) => {
-      if (typeof reason === "string") return reason
-      if (reason && typeof reason === "object" && "reason" in reason) {
-        return String((reason as { reason: unknown }).reason)
-      }
-      return null
-    })
-    .filter((reason): reason is string => Boolean(reason))
-
-  return reasons.length > 0 ? reasons.join(", ") : undefined
-}
-
 export const sendBridgeKycNotification = async ({
   accountId: accountIdRaw,
   outcome,
@@ -85,14 +72,14 @@ export const sendBridgeKycNotification = async ({
 
   const locale = getLanguageOrDefault(user.language)
   const phraseBase = `notification.bridgeKyc.${outcome}`
-  const rejectionReason = formatRejectionReason(rejectionReasons)
+  const rejectionReason = customerRejectionReasons(rejectionReasons).join(", ")
 
   const title = i18n.__({ phrase: `${phraseBase}.title`, locale })
   const bodyPhrase =
     outcome === "rejected" && rejectionReason
       ? `${phraseBase}.bodyWithReason`
       : `${phraseBase}.body`
-  const body = i18n.__({ phrase: bodyPhrase, locale }, { reason: rejectionReason ?? "" })
+  const body = i18n.__({ phrase: bodyPhrase, locale }, { reason: rejectionReason })
 
   const result = await PushNotificationsService().sendFilteredNotification({
     deviceTokens: user.deviceTokens,

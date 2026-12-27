@@ -66,6 +66,7 @@ import BridgeApiClient, {
   type ExternalAccount,
 } from "./client"
 import { PlaidLinkTokenStore } from "./plaid-link-token-store"
+import { customerRejectionReasons } from "./rejection-reasons"
 import {
   capDeveloperFeeUsd,
   presentBridgeWithdrawal,
@@ -465,6 +466,21 @@ const initiateKyc = async ({
     return true
   }
 
+  // A customer this account already holds keeps the status it has. Writing a
+  // fresh one here made Bridge's next event, which still carries the previous
+  // rejection, look like a new result, and the user was told about it again.
+  const fieldsForStart = (
+    customerId: BridgeCustomerId,
+    firstStatus: "open" | "not_started",
+  ) => {
+    if (account.bridgeCustomerId !== customerId || !account.bridgeKycStatus) {
+      return { bridgeCustomerId: customerId, bridgeKycStatus: firstStatus }
+    }
+    return account.bridgeKycStatus === "rejected"
+      ? { bridgeCustomerId: customerId, bridgeKycRetriedAt: new Date() }
+      : { bridgeCustomerId: customerId }
+  }
+
   try {
     // Create KYC link
     const kycLink = await BridgeApiClient.createKycLink({
@@ -485,10 +501,10 @@ const initiateKyc = async ({
     const free = await refuseIfHeldElsewhere(customerId)
     if (free instanceof Error) return free
 
-    const updateResult = await AccountsRepository().updateBridgeFields(accountId, {
-      bridgeCustomerId: customerId,
-      bridgeKycStatus: "open",
-    })
+    const updateResult = await AccountsRepository().updateBridgeFields(
+      accountId,
+      fieldsForStart(customerId, "open"),
+    )
 
     if (updateResult instanceof Error) {
       return updateResult
@@ -517,10 +533,10 @@ const initiateKyc = async ({
       const free = await refuseIfHeldElsewhere(customerId)
       if (free instanceof Error) return free
 
-      await AccountsRepository().updateBridgeFields(accountId, {
-        bridgeCustomerId: customerId,
-        bridgeKycStatus: "not_started",
-      })
+      await AccountsRepository().updateBridgeFields(
+        accountId,
+        fieldsForStart(customerId, "not_started"),
+      )
 
       return {
         kycLink: bridgeError.response.existing_kyc_link.kyc_link,
@@ -1834,6 +1850,37 @@ const getKycStatus = async (accountId: AccountId): Promise<KycStatusResult | Err
 }
 
 /**
+ * Why Bridge rejected the account's customer, in Bridge's words for the
+ * customer. Null when the customer is not rejected (or there is none).
+ */
+const getKycRejectionReasons = async (
+  accountId: AccountId,
+): Promise<string[] | null | Error> => {
+  const enabledCheck = checkBridgeEnabled()
+  if (enabledCheck instanceof Error) return enabledCheck
+
+  const account = await checkAccountLevel(accountId)
+  if (account instanceof Error) return account
+
+  if (!account.bridgeCustomerId) return null
+
+  try {
+    const customer = await BridgeApiClient.getCustomer(
+      toBridgeCustomerId(account.bridgeCustomerId),
+    )
+    if (customer instanceof Error) return customer
+    if (customer.status !== "rejected") return null
+    return customerRejectionReasons(customer.rejection_reasons)
+  } catch (error) {
+    baseLogger.error(
+      { accountId, operation: "getKycRejectionReasons", error },
+      "Bridge operation failed",
+    )
+    return error instanceof Error ? error : new Error(String(error))
+  }
+}
+
+/**
  * Returns virtual account details for an account
  */
 const getVirtualAccount = async (
@@ -2013,6 +2060,7 @@ export default wrapAsyncFunctionsToRunInSpan({
     initiateWithdrawal,
     cancelWithdrawalRequest,
     getKycStatus,
+    getKycRejectionReasons,
     getVirtualAccount,
     getExternalAccounts,
     getWithdrawals,

@@ -99,6 +99,7 @@ interface AccountRecord {
   // Bridge integration:
   bridgeCustomerId?: string
   bridgeKycStatus?: "open" | "pending" | "approved" | "rejected" | "offboarded"
+  bridgeKycRetriedAt?: Date
   bridgeEthereumAddress?: string
 
   cashoutHold?: {

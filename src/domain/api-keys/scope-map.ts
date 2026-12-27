@@ -16,6 +16,7 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     transactionDetails: "read:transactions",
     latestAccountUpgradeRequest: "BLOCKED",
     bridgeKycStatus: "BLOCKED",
+    bridgeKycRejectionReasons: "BLOCKED",
     // Both read card-top-up state for the calling account. BLOCKED alongside
     // the other fiat-rail reads (cashout, Bridge): an API key has no business
     // seeing, or polling, a customer's payment outcomes.

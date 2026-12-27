@@ -105,6 +105,13 @@ export interface Customer {
   // Per-product approval state (e.g. "base", "sepa"); snapshotted onto the
   // ID Verification record when Bridge KYC is the identity source.
   endorsements?: CustomerEndorsement[]
+  // `reason` may be shown to the customer, `developer_reason` may not. Bridge
+  // sends `created_at` as null, so it can't tell an old rejection from a new one.
+  rejection_reasons?: Array<{
+    reason?: string | null
+    developer_reason?: string | null
+    created_at?: string | null
+  }>
 }
 
 export interface CustomerEndorsement {

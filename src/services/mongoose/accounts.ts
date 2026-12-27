@@ -411,6 +411,8 @@ export const AccountsRepository = (): IAccountsRepository => {
   // retries, or customer.created + customer.updated racing) collapse to one
   // winner — losers see changed:false and must skip notifications and
   // side effects. Returns the pre-update status of the winning transition.
+  // A changed status is the result of a repeated check, so it ends the wait
+  // for one.
   const transitionBridgeKycStatus = async (
     id: AccountId,
     nextStatus:
@@ -430,7 +432,7 @@ export const AccountsRepository = (): IAccountsRepository => {
     try {
       const result = await Account.findOneAndUpdate(
         { _id: toObjectId<AccountId>(id), bridgeKycStatus: { $ne: nextStatus } },
-        { $set: { bridgeKycStatus: nextStatus } },
+        { $set: { bridgeKycStatus: nextStatus }, $unset: { bridgeKycRetriedAt: "" } },
         { new: false },
       )
       if (!result) {
@@ -462,6 +464,7 @@ export const AccountsRepository = (): IAccountsRepository => {
         | "approved"
         | "rejected"
         | "offboarded"
+      bridgeKycRetriedAt?: Date
       bridgeEthereumAddress?: string
     },
   ): Promise<Account | RepositoryError> => {
@@ -473,6 +476,39 @@ export const AccountsRepository = (): IAccountsRepository => {
       )
       if (!result) return new RepositoryError("Account not found")
       return translateToAccount(result)
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  const listBridgeKycRetries = async (): Promise<BridgeKycRetry[] | RepositoryError> => {
+    try {
+      const results = await Account.find(
+        { bridgeKycRetriedAt: { $type: "date" } },
+        { _id: 1, bridgeCustomerId: 1, bridgeKycRetriedAt: 1 },
+      ).lean()
+      return results.map((result) => ({
+        accountId: fromObjectId<AccountId>(result._id),
+        bridgeCustomerId: result.bridgeCustomerId as BridgeCustomerId | undefined,
+        retriedAt: new Date(result.bridgeKycRetriedAt as Date),
+      }))
+    } catch (error) {
+      return parseRepositoryError(error)
+    }
+  }
+
+  // Ends the wait for one repeated check. True only for the call that ended it:
+  // false when a status change or a later start got there first.
+  const settleBridgeKycRetry = async ({
+    accountId,
+    retriedAt,
+  }: BridgeKycRetry): Promise<boolean | RepositoryError> => {
+    try {
+      const result = await Account.updateOne(
+        { _id: toObjectId<AccountId>(accountId), bridgeKycRetriedAt: retriedAt },
+        { $unset: { bridgeKycRetriedAt: "" } },
+      )
+      return result.modifiedCount === 1
     } catch (error) {
       return parseRepositoryError(error)
     }
@@ -607,6 +643,8 @@ export const AccountsRepository = (): IAccountsRepository => {
     appendStatus,
     transitionBridgeKycStatus,
     updateBridgeFields,
+    listBridgeKycRetries,
+    settleBridgeKycRetry,
     findByBridgeEthereumAddress,
     findByBridgeCustomerId,
     placeCashoutHold,

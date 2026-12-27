@@ -122,6 +122,13 @@ type Account = {
   cashoutHold?: AccountCashoutHold
 }
 
+// An account waiting for the result of a repeated Bridge check.
+type BridgeKycRetry = {
+  accountId: AccountId
+  bridgeCustomerId?: BridgeCustomerId
+  retriedAt: Date
+}
+
 // A per-account block on cash-outs. The reason and source are for ops only and
 // never reach the account holder.
 type AccountCashoutHold = {
@@ -310,9 +317,12 @@ interface IAccountsRepository {
         | "approved"
         | "rejected"
         | "offboarded"
+      bridgeKycRetriedAt?: Date
       bridgeEthereumAddress?: string
     },
   ): Promise<Account | RepositoryError>
+  listBridgeKycRetries(): Promise<BridgeKycRetry[] | RepositoryError>
+  settleBridgeKycRetry(retry: BridgeKycRetry): Promise<boolean | RepositoryError>
 
   findByBridgeEthereumAddress(address: string): Promise<Account | RepositoryError>
 

@@ -501,6 +501,12 @@ const AccountSchema = new Schema<AccountRecord>(
       ],
       required: false,
     },
+    // Set when a customer Bridge rejected starts the check again, until the new
+    // result is known (see app/bridge/notify-kyc-retry-results).
+    bridgeKycRetriedAt: {
+      type: Date,
+      required: false,
+    },
     bridgeEthereumAddress: {
       type: String,
       required: false,
