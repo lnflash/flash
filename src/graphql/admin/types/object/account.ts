@@ -7,6 +7,8 @@ import { GraphQLObjectType } from "graphql"
 import Wallet from "@graphql/shared/types/abstract/wallet"
 import { mapError } from "@graphql/error-map"
 
+import { effectiveAccountLevel } from "@domain/accounts"
+
 import AccountLevel from "@graphql/shared/types/scalar/account-level"
 import AccountCapabilities from "@graphql/shared/types/object/account-capabilities"
 import AccountStatusHeadline from "@graphql/shared/types/scalar/account-status-headline"
@@ -26,7 +28,10 @@ const Account: GraphQLObjectType<Account> = GT.Object<Account>({
     uuid: { type: GT.NonNull(GT.String) },
     username: { type: Username },
     npub: { type: GT.String },
-    level: { type: GT.NonNull(AccountLevel) },
+    level: {
+      type: GT.NonNull(AccountLevel),
+      resolve: (source) => effectiveAccountLevel(source.level),
+    },
     capabilities: {
       type: GT.NonNull(AccountCapabilities),
       resolve: async (source) => {

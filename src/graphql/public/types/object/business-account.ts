@@ -9,6 +9,7 @@ import {
   SAT_PRICE_PRECISION_OFFSET,
   USD_PRICE_PRECISION_OFFSET,
 } from "@domain/fiat"
+import { effectiveAccountLevel } from "@domain/accounts"
 import { CouldNotFindTransactionsForAccountError } from "@domain/errors"
 
 import { GT } from "@graphql/index"
@@ -78,7 +79,7 @@ const BusinessAccount = GT.Object<Account, GraphQLPublicContextAuth>({
 
     level: {
       type: GT.NonNull(AccountLevel),
-      resolve: (source) => source.level,
+      resolve: (source) => effectiveAccountLevel(source.level),
     },
 
     displayCurrency: {
