@@ -9,6 +9,7 @@ import {
   SAT_PRICE_PRECISION_OFFSET,
   USD_PRICE_PRECISION_OFFSET,
 } from "@domain/fiat"
+import { effectiveAccountLevel } from "@domain/accounts"
 import { CouldNotFindTransactionsForAccountError } from "@domain/errors"
 
 import { GT } from "@graphql/index"
@@ -96,7 +97,7 @@ const ConsumerAccount = GT.Object<Account, GraphQLPublicContextAuth>({
       type: GT.NonNull(AccountLevel),
       description:
         "Internal account level, derived from capabilities (ENG-516). Present capabilities and statusHeadline instead of this.",
-      resolve: (source) => source.level,
+      resolve: (source) => effectiveAccountLevel(source.level),
     },
 
     capabilities: {

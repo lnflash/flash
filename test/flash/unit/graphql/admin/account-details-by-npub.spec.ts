@@ -155,6 +155,23 @@ describe("admin accountDetailsByNpub", () => {
     })
   })
 
+  it("reads an account stored without a level as level zero", async () => {
+    // The field is non-null, so an undefined level used to void the whole answer.
+    mockGetAccountByNpub.mockResolvedValue({ ...account, level: undefined })
+
+    const result = await graphql({
+      schema: adminSchema(),
+      source: SUPPORT_LOOKUP_QUERY,
+      variableValues: { npub: VALID_NPUB },
+    })
+
+    expect(result.errors).toBeUndefined()
+    expect(result.data?.accountDetailsByNpub).toMatchObject({
+      username: "jaceth2009",
+      level: "ZERO",
+    })
+  })
+
   it("resolves the same npub written as an inline literal", async () => {
     // THE REGRESSION. `parseLiteral` returned undefined on its success branch,
     // which graphql-js reads as failed coercion: every inline-literal npub was
