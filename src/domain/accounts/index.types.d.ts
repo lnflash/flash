@@ -134,6 +134,7 @@ type BridgeKycRetry = {
 
 type AccountBridgeKycRetry = {
   accountId: AccountId
+  status?: AccountStatus
   bridgeCustomerId?: BridgeCustomerId
   retry: BridgeKycRetry
 }

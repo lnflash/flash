@@ -469,12 +469,10 @@ const initiateKyc = async ({
 
   // Starting once more must not hide the result of a try already sent.
   const { bridgeCustomerId, bridgeKycRetry } = account
-  const unseenSince =
+  const untold =
     bridgeCustomerId &&
     bridgeKycRetry &&
     (await previousTryHasNews(bridgeCustomerId, bridgeKycRetry))
-      ? bridgeKycRetry.seenAt
-      : undefined
 
   // A customer this account already holds keeps the status it has. Writing a
   // fresh one here made Bridge's next event, which still carries the previous
@@ -486,14 +484,16 @@ const initiateKyc = async ({
     if (account.bridgeCustomerId !== customerId || !account.bridgeKycStatus) {
       return { bridgeCustomerId: customerId, bridgeKycStatus: firstStatus }
     }
-    if (account.bridgeKycStatus !== "rejected") return { bridgeCustomerId: customerId }
+    if (account.bridgeKycStatus !== "rejected" || untold) {
+      return { bridgeCustomerId: customerId }
+    }
 
     const startedAt = new Date()
     return {
       bridgeCustomerId: customerId,
       bridgeKycRetry: {
         startedAt,
-        seenAt: unseenSince ?? new Date(startedAt.getTime() + RETRY_START_MS),
+        seenAt: new Date(startedAt.getTime() + RETRY_START_MS),
       },
     }
   }

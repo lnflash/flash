@@ -22,8 +22,9 @@ export const previousTryHasNews = async (
   try {
     return hasNewsSince(await BridgeApiClient.getCustomer(customerId), retry.seenAt)
   } catch (error) {
-    // Not worth refusing the new start for.
+    // Not worth refusing the new start for. Unknown counts as news: the hourly
+    // job reads the customer again before it tells them anything.
     baseLogger.warn({ error, customerId }, "Could not read the previous Bridge check")
-    return false
+    return true
   }
 }

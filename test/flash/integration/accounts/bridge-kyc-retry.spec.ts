@@ -44,9 +44,20 @@ describe("the wait for a repeated Bridge check", () => {
     expect(await waitOf(idle)).toBeUndefined()
     expect(await waitOf(retrying)).toEqual({
       accountId: retrying,
+      status: "active",
       bridgeCustomerId: expect.any(String),
       retry: RETRY,
     })
+  })
+
+  it("comes with the latest account status", async () => {
+    const accountId = await retryingAccount()
+    await AccountModel.updateOne(
+      { _id: accountId },
+      { $push: { statusHistory: { status: "locked", timestamp: new Date() } } },
+    )
+
+    expect(await waitOf(accountId)).toMatchObject({ status: "locked" })
   })
 
   it("is on the account too, for the next start", async () => {

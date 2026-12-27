@@ -575,37 +575,37 @@ describe("initiateKyc — whose email, whose customer", () => {
 
         beforeEach(() => holding("rejected", earlier))
 
-        it("keeps a result the customer was not told yet in sight", async () => {
-          getCustomer.mockResolvedValueOnce({ updated_at: "2026-01-05T10:15:37.456Z" })
-
-          expectSuccess(await start())
-
-          expect(written().bridgeKycRetry.seenAt).toEqual(earlier.seenAt)
-          expect(written().bridgeKycRetry.startedAt).not.toEqual(earlier.startedAt)
-          // Asking for the link touches the customer, so the read comes first.
-          expect(getCustomer.mock.invocationCallOrder[0]).toBeLessThan(
-            createKycLink.mock.invocationCallOrder[0],
-          )
-        })
-
         it.each([
           [
-            "nothing was sent in it",
+            "the customer was not told its result yet",
             () =>
               getCustomer.mockResolvedValueOnce({
-                updated_at: "2026-01-05T10:00:12.000Z",
+                updated_at: "2026-01-05T10:15:37.456Z",
               }),
           ],
           [
             "Bridge cannot be read",
             () => getCustomer.mockRejectedValueOnce(new Error("timeout")),
           ],
-        ])("waits from the new start when %s", async (_, bridge) => {
+        ])("leaves that wait alone when %s", async (_, bridge) => {
           bridge()
 
           expectSuccess(await start())
 
+          expect(written()).toEqual({ bridgeCustomerId: EXISTING_CUSTOMER })
+          // Asking for the link touches the customer, so the read comes first.
+          expect(getCustomer.mock.invocationCallOrder[0]).toBeLessThan(
+            createKycLink.mock.invocationCallOrder[0],
+          )
+        })
+
+        it("waits from the new start when nothing was sent in it", async () => {
+          getCustomer.mockResolvedValueOnce({ updated_at: "2026-01-05T10:00:12.000Z" })
+
+          expectSuccess(await start())
+
           const { startedAt, seenAt } = written().bridgeKycRetry
+          expect(startedAt).not.toEqual(earlier.startedAt)
           expect(seenAt.getTime() - startedAt.getTime()).toBe(60_000)
         })
       })

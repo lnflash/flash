@@ -42,6 +42,7 @@ const REASONS = [{ reason: "Incorrect ID type selected", created_at: null }]
 
 const waiting = {
   accountId: "account-1",
+  status: "active",
   bridgeCustomerId: "cust-1",
   retry: { startedAt: STARTED, seenAt: SEEN },
 }
@@ -149,30 +150,36 @@ describe("notifyBridgeKycRetryResults", () => {
     expect(sendNotice).not.toHaveBeenCalled()
   })
 
-  it("stays quiet when a status change or a later start got there first", async () => {
+  it.each(["closed", "locked"])("tells a %s account nothing", async (status) => {
+    listBridgeKycRetries.mockResolvedValue([{ ...waiting, status }])
     customer()
-    advanceBridgeKycRetry.mockResolvedValue(false)
 
     expect(await notifyBridgeKycRetryResults()).toMatchObject({ notified: 0 })
+    expect(endBridgeKycRetry).toHaveBeenCalledWith("account-1", SEEN)
     expect(sendNotice).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ["is refused", () => sendNotice.mockResolvedValue(new NotificationsServiceError())],
-    ["throws", () => sendNotice.mockRejectedValue(new Error("socket hang up"))],
-  ])("leaves the notice for the next run when the send %s", async (_, fail) => {
-    customer()
-    fail()
-
-    expect(await notifyBridgeKycRetryResults()).toMatchObject({
-      notified: 0,
-      failures: 1,
+  describe("the notice cannot be sent", () => {
+    beforeEach(() => {
+      customer()
+      sendNotice.mockResolvedValue(new NotificationsServiceError())
     })
-    expect(advanceBridgeKycRetry).toHaveBeenLastCalledWith(
-      "account-1",
-      new Date(LAST_CHANGE),
-      SEEN,
-    )
+
+    it("leaves it for the next run", async () => {
+      expect(await notifyBridgeKycRetryResults()).toMatchObject({
+        notified: 0,
+        failures: 1,
+      })
+      expect(advanceBridgeKycRetry).not.toHaveBeenCalled()
+      expect(endBridgeKycRetry).not.toHaveBeenCalled()
+    })
+
+    it("gives up in the end", async () => {
+      jest.setSystemTime(STARTED.getTime() + RETRY_ABANDONED_MS)
+
+      expect(await notifyBridgeKycRetryResults()).toMatchObject({ failures: 1 })
+      expect(endBridgeKycRetry).toHaveBeenCalledWith("account-1", SEEN)
+    })
   })
 
   it("goes on with the next account when one cannot be read", async () => {

@@ -487,10 +487,16 @@ export const AccountsRepository = (): IAccountsRepository => {
     try {
       const results = await Account.find(
         { "bridgeKycRetry.seenAt": { $type: "date" } },
-        { _id: 1, bridgeCustomerId: 1, bridgeKycRetry: 1 },
+        {
+          _id: 1,
+          bridgeCustomerId: 1,
+          bridgeKycRetry: 1,
+          statusHistory: { $slice: -1 },
+        },
       ).lean()
-      return results.map(({ _id, bridgeCustomerId, bridgeKycRetry }) => ({
+      return results.map(({ _id, bridgeCustomerId, bridgeKycRetry, statusHistory }) => ({
         accountId: fromObjectId<AccountId>(_id),
+        status: statusHistory?.[0]?.status as AccountStatus | undefined,
         bridgeCustomerId: bridgeCustomerId as BridgeCustomerId | undefined,
         retry: bridgeKycRetry as BridgeKycRetry,
       }))
