@@ -175,7 +175,7 @@ mutation {
 
 | `eventType` | Sent when |
 |---|---|
-| `receive.lightning` | a Lightning payment from outside Flash arrived |
+| `receive.lightning` | a Lightning payment arrived. A Flash user who pays your Lightning address can show up here too |
 | `receive.intraledger` | another Flash account paid this one |
 
 ```json
@@ -189,8 +189,9 @@ mutation {
 
 - Deliveries come from Svix, are signed, and are retried. [Verify the signature](https://docs.svix.com/receiving/verifying-payloads/how) with the endpoint's `signingSecret` before acting on one, and treat a repeat of the same `paymentHash` as the same payment.
 - The event carries no amount. Read it with `transactionDetails(input: { transactionId: <txid> })`, or match `paymentHash` to the invoice you created.
-- A wallet with payment splits gets one event for the invoice, without a `txid`, and one `receive.intraledger` for its own share when that is paid in.
-- On-chain receives do not send an event.
+- In rare cases an event is never sent. Compare with the account's transaction list from time to time; the list is the record, the event is a prompt to look.
+- With payment splits, the customer's payment sends an event with `"split": "true"` and no `txid`. What is then paid into each wallet sends its own `receive.intraledger`, also with `"split": "true"`, with a `txid`. Count the one or the other, not both.
+- Moves between the account's own wallets, and on-chain receives, do not send an event.
 
 ## Error reference
 

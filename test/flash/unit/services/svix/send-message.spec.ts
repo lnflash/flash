@@ -10,7 +10,7 @@ const accountUuid = "5f0d9a1e-6c1b-4b0e-9a53-0d6f1f7f0c11" as AccountUuid
 
 type Seen = { method?: string; url?: string; body: Record<string, unknown> }
 
-describe("CallbackService.sendMessage", () => {
+describe("CallbackService", () => {
   let server: Server
   let seen: Seen[] = []
   let answer: { status: number; body: unknown }
@@ -34,15 +34,18 @@ describe("CallbackService.sendMessage", () => {
     seen = []
   })
 
-  const send = () =>
+  const service = () =>
     CallbackService({
       secret: "testsk_local.eu",
       endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    }).sendMessage({
+    })
+
+  const send = () =>
+    service().sendMessage({
       accountUuid,
       eventType: "receive.lightning",
       payload: { txid: "tx-1", paymentHash: "hash" },
-      eventId: "receive.lightning.hash",
+      eventId: "receive.hash",
     })
 
   it("posts one message, with its event id, and creates nothing", async () => {
@@ -64,7 +67,7 @@ describe("CallbackService.sendMessage", () => {
         url: `/api/v1/app/account.${accountUuid}/msg`,
         body: expect.objectContaining({
           eventType: "receive.lightning",
-          eventId: "receive.lightning.hash",
+          eventId: "receive.hash",
           payload: {
             txid: "tx-1",
             paymentHash: "hash",
@@ -88,5 +91,19 @@ describe("CallbackService.sendMessage", () => {
   it("returns an error for a refused key", async () => {
     answer = { status: 401, body: { code: "authentication_failed", detail: "x" } }
     await expect(send()).resolves.toBeInstanceOf(UnknownSvixError)
+  })
+
+  it("lists no endpoints, and creates nothing, for an account that never added one", async () => {
+    answer = { status: 404, body: { code: "not_found", detail: "x" } }
+    await expect(service().listEndpoints(accountUuid)).resolves.toEqual([])
+    expect(seen.map(({ method }) => method)).toEqual(["GET"])
+  })
+
+  it("reads an endpoint's signing secret", async () => {
+    answer = { status: 200, body: { key: "whsec_1" } }
+    await expect(
+      service().getEndpointSecret({ accountUuid, endpointId: "ep_1" }),
+    ).resolves.toBe("whsec_1")
+    expect(seen[0].url).toBe(`/api/v1/app/account.${accountUuid}/endpoint/ep_1/secret`)
   })
 })

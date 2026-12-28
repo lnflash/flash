@@ -2,6 +2,14 @@ const mockFindKeys = jest.fn()
 jest.mock("@services/mongoose/api-keys", () => ({
   ApiKeysRepository: () => ({ findByAccountId: mockFindKeys }),
 }))
+const mockMarkers = jest.fn()
+jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
+  listInternalTransferInvoices: (...args: unknown[]) => mockMarkers(...args),
+}))
+const mockFindWallet = jest.fn()
+jest.mock("@services/mongoose", () => ({
+  WalletsRepository: () => ({ findById: mockFindWallet }),
+}))
 jest.mock("@config", () => ({ getCallbackServiceConfig: () => ({ secret: "s" }) }))
 const mockSendMessage = jest.fn()
 jest.mock("@services/svix", () => ({
@@ -9,7 +17,10 @@ jest.mock("@services/svix", () => ({
 }))
 const mockLogError = jest.fn()
 jest.mock("@services/logger", () => ({
-  baseLogger: { error: (...args: unknown[]) => mockLogError(...args) },
+  baseLogger: {
+    error: (...args: unknown[]) => mockLogError(...args),
+    warn: jest.fn(),
+  },
 }))
 
 import { notifyReceive } from "@app/callback/notify-receive"
@@ -31,7 +42,6 @@ const account = (overrides: Partial<Account> = {}): Account =>
 const notify = (acct: Account, txid: string | undefined = "tx-1") =>
   notifyReceive({
     account: acct,
-    eventType: CallbackEventType.ReceiveLightning,
     txid,
     paymentHash: PAYMENT_HASH,
   })
@@ -39,7 +49,8 @@ const notify = (acct: Account, txid: string | undefined = "tx-1") =>
 describe("notifyReceive", () => {
   beforeEach(() => {
     jest.clearAllMocks()
-    mockFindKeys.mockResolvedValue([{ keyId: "8e8b4f60" }])
+    mockFindKeys.mockResolvedValue([{ status: "active", expiresAt: null }])
+    mockMarkers.mockResolvedValue([])
     mockSendMessage.mockResolvedValue({ id: "msg_1" })
   })
 
@@ -56,19 +67,85 @@ describe("notifyReceive", () => {
       accountUuid: acct.uuid,
       eventType: "receive.lightning",
       payload: { txid: "tx-1", paymentHash: PAYMENT_HASH },
-      eventId: `receive.lightning.${PAYMENT_HASH}`,
+      eventId: `receive.${PAYMENT_HASH}`,
     })
   })
 
   it("leaves txid out when there is none to look up", async () => {
     await notifyReceive({
       account: account(),
-      eventType: CallbackEventType.ReceiveLightning,
       txid: undefined,
       paymentHash: PAYMENT_HASH,
+      isSplitReceive: true,
     })
     expect(mockSendMessage.mock.calls[0][0].payload).toEqual({
       paymentHash: PAYMENT_HASH,
+      split: "true",
+    })
+  })
+
+  describe("who paid", () => {
+    const OTHER = "64df1a2b3c4d5e6f78905678"
+    const sent = () => mockSendMessage.mock.calls[0][0]
+
+    it("reports another Flash account's payment as intraledger, under the same event id", async () => {
+      mockMarkers.mockResolvedValue([{ origin: "ln-send", senderWalletId: "w-other" }])
+      mockFindWallet.mockResolvedValue({ accountId: OTHER })
+      await notify(account())
+      expect(sent()).toEqual(
+        expect.objectContaining({
+          eventType: "receive.intraledger",
+          payload: { txid: "tx-1", paymentHash: PAYMENT_HASH },
+          eventId: `receive.${PAYMENT_HASH}`,
+        }),
+      )
+    })
+
+    it("marks a payment split's payout", async () => {
+      mockMarkers.mockResolvedValue([{ origin: "split" }])
+      await notify(account())
+      expect(sent().eventType).toBe("receive.intraledger")
+      expect(sent().payload.split).toBe("true")
+    })
+
+    it("still reports a payment whose payer can't be looked up", async () => {
+      mockMarkers.mockResolvedValue([{ origin: "intraledger", senderWalletId: "gone" }])
+      mockFindWallet.mockResolvedValue(new UnknownRepositoryError("down"))
+      await notify(account())
+      expect(sent().eventType).toBe("receive.intraledger")
+    })
+
+    it("reports a receive as Lightning when the markers can't be read", async () => {
+      mockMarkers.mockResolvedValue(new UnknownRepositoryError("down"))
+      await notify(account())
+      expect(sent().eventType).toBe("receive.lightning")
+    })
+
+    it("says nothing about a cash wallet migration", async () => {
+      mockMarkers.mockResolvedValue([{ origin: "cutover", senderWalletId: "w-old" }])
+      await notify(account())
+      expect(mockSendMessage).not.toHaveBeenCalled()
+    })
+
+    it("says nothing about a move between the account's own wallets", async () => {
+      mockMarkers.mockResolvedValue([
+        { origin: "intraledger", senderWalletId: "w-usd" },
+        { origin: "ln-send", senderWalletId: "w-usd" },
+      ])
+      mockFindWallet.mockResolvedValue({ accountId: account().id })
+      await notify(account())
+      expect(mockSendMessage).not.toHaveBeenCalled()
+    })
+
+    it("takes a known type as given", async () => {
+      await notifyReceive({
+        account: account(),
+        eventType: CallbackEventType.ReceiveIntraledger,
+        txid: "tx-1",
+        paymentHash: PAYMENT_HASH,
+      })
+      expect(mockMarkers).not.toHaveBeenCalled()
+      expect(sent().eventType).toBe("receive.intraledger")
     })
   })
 
@@ -82,8 +159,11 @@ describe("notifyReceive", () => {
     expect(mockSendMessage).not.toHaveBeenCalled()
   })
 
-  it("sends nothing about an account that holds no API key", async () => {
-    mockFindKeys.mockResolvedValue([])
+  it.each([
+    ["no API key", []],
+    ["only an expired one", [{ status: "active", expiresAt: new Date(0) }]],
+  ])("sends nothing about an account that holds %s", async (_name, keys) => {
+    mockFindKeys.mockResolvedValue(keys)
     await notify(account())
     expect(mockSendMessage).not.toHaveBeenCalled()
     expect(mockLogError).not.toHaveBeenCalled()

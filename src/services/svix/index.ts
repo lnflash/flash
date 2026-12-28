@@ -161,13 +161,12 @@ export const CallbackService = (config: SvixConfig) => {
   const listEndpoints = async (accountUuid: AccountUuid) => {
     const accountCallbackId = getAccountCallbackId(accountUuid)
 
-    const res = await createApplication(accountCallbackId)
-    if (res instanceof Error) return res
-
     try {
       const res = await svix.endpoint.list(accountCallbackId)
       return res.data.map((endpoint) => ({ id: endpoint.id, url: endpoint.url }))
     } catch (err) {
+      // No application: no endpoint was ever added. Looking must not create one.
+      if ((err as SvixError).code === 404) return []
       return new UnknownSvixError(err)
     }
   }

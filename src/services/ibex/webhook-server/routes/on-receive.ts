@@ -9,7 +9,6 @@ import {
   UsersRepository,
   WalletsRepository,
 } from "@services/mongoose"
-import { CallbackEventType } from "@domain/callback"
 import { RepositoryError } from "@domain/errors"
 import { WalletCurrency } from "@domain/shared"
 import {
@@ -25,7 +24,6 @@ import { buildLegs } from "@app/payment-splits/build-legs"
 import { executePendingSplits } from "@app/payment-splits/execute-pending-splits"
 import { resolveShadow } from "@app/payment-splits/receive-account"
 import type { SplitReceiveAccountRecord } from "@services/mongoose/split-receive-accounts"
-import { isInternalTransferInvoice } from "@services/mongoose/internal-transfer-invoices"
 import { PaymentSplitRulesRepository } from "@services/mongoose/payment-split-rules"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
 import {
@@ -212,24 +210,13 @@ const sendReceiveCallback = async (req: PaymentRequest): Promise<void> => {
   const paymentHash = parsePaymentHash(transaction?.invoice?.hash)
   if (!paymentHash) return
 
-  const internal = await isInternalTransferInvoice(paymentHash)
-  if (internal instanceof Error) {
-    logger.warn(
-      { err: internal, paymentHash },
-      "receive callback: could not tell a Flash transfer from a Lightning one; reported as Lightning",
-    )
-  }
-
   await notifyReceive({
     account: recipientAccount,
-    eventType:
-      internal === true
-        ? CallbackEventType.ReceiveIntraledger
-        : CallbackEventType.ReceiveLightning,
     // A split receive settles on the shadow account, whose transaction ids the
     // owner cannot look up.
     txid: splitReceive ? undefined : asString(transaction.id),
     paymentHash,
+    isSplitReceive: Boolean(splitReceive),
   })
 }
 

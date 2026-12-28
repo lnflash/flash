@@ -394,7 +394,7 @@ describe("on-receive webhook, the receiver's own callback", () => {
   it.each([
     ["invoice", paths.invoice],
     ["lnurl", paths.lnurl],
-  ])("reports a Lightning receive on the %s route", async (_name, path) => {
+  ])("reports a receive on the %s route", async (_name, path) => {
     const res = await post(path, ordinary())
     await settle()
 
@@ -402,30 +402,10 @@ describe("on-receive webhook, the receiver's own callback", () => {
     expect(mockNotifyReceive).toHaveBeenCalledTimes(1)
     expect(mockNotifyReceive).toHaveBeenCalledWith({
       account: expect.objectContaining({ id: "acct" }),
-      eventType: "receive.lightning",
       txid: "ibex-tx-1",
       paymentHash: HASH,
+      isSplitReceive: false,
     })
-  })
-
-  it("reports a payment from another Flash account as intraledger", async () => {
-    mockIsInternal.mockResolvedValue(true)
-    await post(paths.invoice, ordinary())
-    await settle()
-
-    expect(mockNotifyReceive).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: "receive.intraledger" }),
-    )
-  })
-
-  it("still reports the receive when the marker can't be read", async () => {
-    mockIsInternal.mockResolvedValue(new Error("mongo down"))
-    await post(paths.invoice, ordinary())
-    await settle()
-
-    expect(mockNotifyReceive).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: "receive.lightning" }),
-    )
   })
 
   it("leaves out the transaction id of a split receive", async () => {
@@ -437,7 +417,11 @@ describe("on-receive webhook, the receiver's own callback", () => {
     await settle()
 
     expect(mockNotifyReceive).toHaveBeenCalledWith(
-      expect.objectContaining({ txid: undefined, paymentHash: HASH }),
+      expect.objectContaining({
+        txid: undefined,
+        paymentHash: HASH,
+        isSplitReceive: true,
+      }),
     )
   })
 
