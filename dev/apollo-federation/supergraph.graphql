@@ -920,6 +920,11 @@ type CallbackEndpointAddPayload
 {
   errors: [Error!]!
   id: EndpointId
+
+  """
+  Verifies that a call came from Flash. Returned only here: store it now. Null when it could not be read; delete the endpoint and add it again.
+  """
+  signingSecret: String
 }
 
 input CallbackEndpointDeleteInput

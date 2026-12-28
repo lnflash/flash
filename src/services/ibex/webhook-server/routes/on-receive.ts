@@ -15,6 +15,7 @@ import {
   DeviceTokensNotRegisteredNotificationsServiceError,
   NotificationsServiceError,
 } from "@domain/notifications"
+import { notifyReceive } from "@app/callback/notify-receive"
 import { getCurrentPriceAsDisplayPriceRatio } from "@app/prices"
 import { getI18nInstance } from "@config"
 import { getLanguageOrDefault } from "@domain/locale"
@@ -197,6 +198,26 @@ const executeSplitLegs = () => {
   executePendingSplits().catch((err) =>
     logger.error({ err }, "inline split execution failed; the split loop will retry"),
   )
+}
+
+// The receiver's own webhook (callbackEndpointAdd), for accounts that integrate
+// with us. Fire-and-forget after the response, like the split executor: a slow
+// callback provider must not hold up our answer to IBEX.
+const sendReceiveCallback = async (req: PaymentRequest): Promise<void> => {
+  if (!req.paymentContext) return
+  const { recipientAccount, splitReceive } = req.paymentContext
+  const { transaction } = req.body
+  const paymentHash = parsePaymentHash(transaction?.invoice?.hash)
+  if (!paymentHash) return
+
+  await notifyReceive({
+    account: recipientAccount,
+    // A split receive settles on the shadow account, whose transaction ids the
+    // owner cannot look up.
+    txid: splitReceive ? undefined : asString(transaction.id),
+    paymentHash,
+    isSplitReceive: Boolean(splitReceive),
+  })
 }
 
 const sendLightningNotification = async (
@@ -658,6 +679,9 @@ const respond200 = (_req: Request, resp: Response) => {
   // §2.3: settle → 200 → execute. Internal pays are synchronous (~0.5 s) and
   // the loop retries anything left pending.
   if ((_req as PaymentRequest).paymentContext?.splitReceive) executeSplitLegs()
+  sendReceiveCallback(_req).catch((err) =>
+    logger.error({ err }, "receive callback failed"),
+  )
   resp.status(200).end()
 }
 

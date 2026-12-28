@@ -12,10 +12,16 @@ jest.mock("dns", () => ({
 }))
 jest.mock("@config", () => ({ getCallbackServiceConfig: () => ({ secret: "s" }) }))
 const mockAddEndpoint = jest.fn()
+const mockGetEndpointSecret = jest.fn()
 jest.mock("@services/svix", () => ({
-  CallbackService: () => ({ addEndpoint: mockAddEndpoint }),
+  CallbackService: () => ({
+    addEndpoint: mockAddEndpoint,
+    getEndpointSecret: mockGetEndpointSecret,
+  }),
 }))
-jest.mock("@services/logger", () => ({ baseLogger: { warn: jest.fn() } }))
+jest.mock("@services/logger", () => ({
+  baseLogger: { warn: jest.fn(), error: jest.fn() },
+}))
 
 import dns from "dns"
 
@@ -42,6 +48,7 @@ describe("addEndpoint", () => {
     clearDevUnsafeModeFlags()
     lookup.mockResolvedValue([{ address: "93.184.216.34", family: 4 }])
     mockAddEndpoint.mockResolvedValue({ id: "ep_1" })
+    mockGetEndpointSecret.mockResolvedValue("whsec_1")
   })
 
   afterAll(() => {
@@ -106,7 +113,7 @@ describe("addEndpoint", () => {
   it.each(["https://shop.example.com/hook", "http://shop.example.com/hook"])(
     "still adds %s, unchanged",
     async (url) => {
-      expect(await add(url)).toEqual({ id: "ep_1" })
+      expect(await add(url)).toEqual({ id: "ep_1", signingSecret: "whsec_1" })
       expect(mockAddEndpoint).toHaveBeenCalledWith({ accountUuid, url })
       expect(mockRecordAbuseStrike).not.toHaveBeenCalled()
     },
@@ -115,6 +122,19 @@ describe("addEndpoint", () => {
   it("still adds an address whose name can't be looked up right now", async () => {
     lookup.mockRejectedValue(new Error("SERVFAIL"))
 
+    expect(await add("https://shop.example.com/hook")).toEqual({
+      id: "ep_1",
+      signingSecret: "whsec_1",
+    })
+  })
+
+  it("reports the endpoint as added when its signing secret can't be read", async () => {
+    mockGetEndpointSecret.mockResolvedValue(new Error("502"))
+
     expect(await add("https://shop.example.com/hook")).toEqual({ id: "ep_1" })
+    expect(mockGetEndpointSecret).toHaveBeenCalledWith({
+      accountUuid,
+      endpointId: "ep_1",
+    })
   })
 })

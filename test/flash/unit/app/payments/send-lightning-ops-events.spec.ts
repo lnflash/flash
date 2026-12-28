@@ -57,8 +57,8 @@ jest.mock("@services/notifications", () => ({
   NotificationsService: jest.fn(() => ({})),
 }))
 
-jest.mock("@services/svix", () => ({
-  CallbackService: jest.fn(() => ({})),
+jest.mock("@app/callback/notify-receive", () => ({
+  notifyReceive: jest.fn(),
 }))
 
 jest.mock("@app/prices", () => ({

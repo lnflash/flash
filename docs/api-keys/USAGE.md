@@ -157,6 +157,42 @@ mutation ApiKeyRevoke {
 
 Both rotate and revoke are scoped to the caller's own account; a key id belonging to another account reads as not-found.
 
+## 8. Webhooks
+
+Register a public address and Flash calls it when the account receives a payment. This works for personal, pro and business accounts, as long as the account holds an active API key.
+
+```graphql
+mutation {
+  callbackEndpointAdd(input: { url: "https://example.com/flash" }) {
+    errors { message }
+    id
+    signingSecret   # whsec_…, SHOWN ONCE
+  }
+}
+```
+
+`callbackEndpointAdd` and `callbackEndpointDelete` need the `admin` scope (or a user session). `me { defaultAccount { callbackEndpoints { id url } } }` lists what is registered.
+
+| `eventType` | Sent when |
+|---|---|
+| `receive.lightning` | a Lightning payment arrived. A Flash user who pays your Lightning address can show up here too |
+| `receive.intraledger` | another Flash account paid this one |
+
+```json
+{
+  "eventType": "receive.lightning",
+  "accountId": "<the account's public id>",
+  "txid": "<transaction id>",
+  "paymentHash": "<the paid invoice's payment hash>"
+}
+```
+
+- Deliveries come from Svix, are signed, and are retried. [Verify the signature](https://docs.svix.com/receiving/verifying-payloads/how) with the endpoint's `signingSecret` before acting on one, and treat a repeat of the same `paymentHash` as the same payment.
+- The event carries no amount. Read it with `transactionDetails(input: { transactionId: <txid> })`, or match `paymentHash` to the invoice you created.
+- In rare cases an event is never sent. Compare with the account's transaction list from time to time; the list is the record, the event is a prompt to look.
+- With payment splits, the customer's payment sends an event with `"split": "true"` and no `txid`. What is then paid into each wallet sends its own `receive.intraledger`, also with `"split": "true"`, with a `txid`. Count the one or the other, not both.
+- Moves between the account's own wallets, and on-chain receives, do not send an event.
+
 ## Error reference
 
 API keys surface two error channels.

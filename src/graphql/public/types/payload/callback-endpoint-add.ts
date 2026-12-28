@@ -12,6 +12,11 @@ const CallbackEndpointAddPayload = GT.Object({
     id: {
       type: EndpointId,
     },
+    signingSecret: {
+      type: GT.String,
+      description:
+        "Verifies that a call came from Flash. Returned only here: store it now. Null when it could not be read; delete the endpoint and add it again.",
+    },
   }),
 })
 

@@ -1,3 +1,4 @@
+import { notifyReceive } from "@app/callback/notify-receive"
 import { removeDeviceTokens } from "@app/users/remove-device-tokens"
 import { getCurrentPriceAsDisplayPriceRatio, usdFromBtcMidPriceFn } from "@app/prices"
 
@@ -35,9 +36,6 @@ import { NotificationsService } from "@services/notifications"
 
 import { elapsedSinceTimestamp, runInParallel } from "@utils"
 import { CallbackEventType } from "@domain/callback"
-import { AccountLevel } from "@domain/accounts"
-import { CallbackService } from "@services/svix"
-import { getCallbackServiceConfig } from "@config"
 import { toDisplayBaseAmount } from "@domain/payments"
 
 export const handleHeldInvoices = async (logger: Logger): Promise<void> => {
@@ -322,20 +320,13 @@ const updatePendingInvoiceBeforeFinally = async ({
       })
     }
 
-    if (
-      recipientAccount.level === AccountLevel.One ||
-      recipientAccount.level === AccountLevel.Two
-    ) {
-      const callbackService = CallbackService(getCallbackServiceConfig())
-      callbackService.sendMessage({
-        accountUuid: recipientAccount.uuid,
-        eventType: CallbackEventType.ReceiveLightning,
-        payload: {
-          // FIXME: [0] might not be correct
-          txid: result.transactionIds[0],
-        },
-      })
-    }
+    notifyReceive({
+      account: recipientAccount,
+      eventType: CallbackEventType.ReceiveLightning,
+      // FIXME: [0] might not be correct
+      txid: result.transactionIds[0],
+      paymentHash,
+    })
 
     return true
   })

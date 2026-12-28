@@ -62,7 +62,22 @@ export const addEndpoint = async ({
   if (res instanceof Error) return res
   if (!res) throw new UnknownSvixError("CallbackService not configured")
 
-  return { id: res.id }
+  // Without it the receiver cannot tell our calls from anyone else's. The
+  // endpoint exists either way, so a failed read is reported as a missing secret
+  // rather than as a failed add, which would invite a second endpoint.
+  const signingSecret = await callbackService.getEndpointSecret({
+    accountUuid,
+    endpointId: res.id,
+  })
+  if (signingSecret instanceof Error) {
+    baseLogger.error(
+      { err: signingSecret, accountId, endpointId: res.id },
+      "addEndpoint: could not read the endpoint's signing secret",
+    )
+    return { id: res.id }
+  }
+
+  return { id: res.id, signingSecret: signingSecret ?? undefined }
 }
 
 export const listEndpoints = async (accountUuid: AccountUuid) => {

@@ -42,6 +42,7 @@ const CallbackEndpointAdd = GT.Field<
     return {
       errors: [],
       id: result.id,
+      signingSecret: result.signingSecret,
     }
   },
 })

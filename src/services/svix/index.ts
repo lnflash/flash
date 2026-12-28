@@ -32,6 +32,7 @@ export const CallbackService = (config: SvixConfig) => {
       sendMessage: nullFn,
       getWebsocketPortal: nullFn,
       addEndpoint: nullFn,
+      getEndpointSecret: nullFn,
       listEndpoints: nullFn,
       deleteEndpoint: nullFn,
     }
@@ -65,20 +66,21 @@ export const CallbackService = (config: SvixConfig) => {
     eventType,
     accountUuid,
     payload,
+    eventId,
   }: {
     eventType: string
     accountUuid: AccountUuid
     payload: Record<string, string>
+    // Names the event, so sending it again (a redelivered webhook) is a no-op.
+    eventId?: string
   }) => {
     const accountCallbackId = getAccountCallbackId(accountUuid)
     addAttributesToCurrentSpan({ "callback.application": accountCallbackId })
 
-    const res = await createApplication(accountCallbackId)
-    if (res instanceof Error) return res
-
     try {
       const res = await svix.message.create(accountCallbackId, {
         eventType,
+        eventId,
         payload: { ...payload, accountId: accountUuid, eventType },
       })
 
@@ -91,6 +93,12 @@ export const CallbackService = (config: SvixConfig) => {
       baseLogger.info({ res }, `message sent successfully to ${accountCallbackId}`)
       return res
     } catch (err) {
+      const { code } = err as SvixError
+      // The application is created when an endpoint is added, so without one
+      // there is nobody to tell.
+      if (code === 404) return
+      // This eventId was already sent.
+      if (code === 409) return
       return new UnknownSvixError(err)
     }
   }
@@ -132,16 +140,33 @@ export const CallbackService = (config: SvixConfig) => {
     }
   }
 
+  const getEndpointSecret = async ({
+    accountUuid,
+    endpointId,
+  }: {
+    accountUuid: AccountUuid
+    endpointId: string
+  }) => {
+    try {
+      const { key } = await svix.endpoint.getSecret(
+        getAccountCallbackId(accountUuid),
+        endpointId,
+      )
+      return key
+    } catch (err) {
+      return new UnknownSvixError(err)
+    }
+  }
+
   const listEndpoints = async (accountUuid: AccountUuid) => {
     const accountCallbackId = getAccountCallbackId(accountUuid)
-
-    const res = await createApplication(accountCallbackId)
-    if (res instanceof Error) return res
 
     try {
       const res = await svix.endpoint.list(accountCallbackId)
       return res.data.map((endpoint) => ({ id: endpoint.id, url: endpoint.url }))
     } catch (err) {
+      // No application: no endpoint was ever added. Looking must not create one.
+      if ((err as SvixError).code === 404) return []
       return new UnknownSvixError(err)
     }
   }
@@ -165,6 +190,13 @@ export const CallbackService = (config: SvixConfig) => {
 
   return wrapAsyncFunctionsToRunInSpan({
     namespace: "services.callback",
-    fns: { sendMessage, getWebsocketPortal, addEndpoint, listEndpoints, deleteEndpoint },
+    fns: {
+      sendMessage,
+      getWebsocketPortal,
+      addEndpoint,
+      getEndpointSecret,
+      listEndpoints,
+      deleteEndpoint,
+    },
   })
 }
