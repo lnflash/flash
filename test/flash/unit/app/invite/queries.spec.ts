@@ -130,6 +130,18 @@ describe("listInvites", () => {
     expect(typeof match.inviterId).toBe("object")
     expect(match.inviterId.toString()).toBe(INVITER)
   })
+
+  it("lists every invite unless asked to leave out the ones sent with an API key", async () => {
+    mockAggregate.mockResolvedValue([{ data: [], count: [] }])
+
+    await listInvites({})
+    expect(mockAggregate.mock.calls[0][0][0]).toEqual({ $match: {} })
+
+    await listInvites({ excludeApiInvites: true })
+    expect(mockAggregate.mock.calls[1][0][0]).toEqual({
+      $match: { apiKeyId: { $exists: false } },
+    })
+  })
 })
 
 describe("getMyReferralStats", () => {
@@ -164,8 +176,13 @@ describe("getMyReferralStats", () => {
     })
     // The pipeline must filter on the caller's ObjectId — never unscoped.
     const pipeline = mockAggregate.mock.calls[0][0] as Array<Record<string, unknown>>
-    const match = pipeline[0].$match as { inviterId: { toString(): string } }
+    const match = pipeline[0].$match as {
+      inviterId: { toString(): string }
+      apiKeyId: unknown
+    }
     expect(match.inviterId.toString()).toBe(INVITER)
+    // Invites sent with an API key are not referrals.
+    expect(match.apiKeyId).toEqual({ $exists: false })
   })
 
   it("wraps repository failures", async () => {

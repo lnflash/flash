@@ -18,6 +18,9 @@ export interface InviteRecord {
   method: InviteMethod
   tokenHash: string
   inviterId: mongoose.Types.ObjectId
+  // The public id of the API key that sent the invite. Absent on an invite sent
+  // from the app. Invites with it earn no referral reward.
+  apiKeyId?: string
   status: InviteStatus
   createdAt: Date
   expiresAt: Date
@@ -62,6 +65,9 @@ const InviteSchema = new Schema<InviteRecord>({
     ref: "Account",
     required: true,
     index: true,
+  },
+  apiKeyId: {
+    type: String,
   },
   status: {
     type: String,

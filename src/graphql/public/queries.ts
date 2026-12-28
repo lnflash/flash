@@ -19,6 +19,8 @@ import AccountDefaultWalletIdQuery from "@graphql/public/root/query/account-defa
 import LnInvoicePaymentStatusQuery from "@graphql/public/root/query/ln-invoice-payment-status"
 import LnInvoicePaymentSendStatusQuery from "@graphql/public/root/query/ln-invoice-payment-send-status"
 
+import InviteQuery from "@graphql/public/root/query/invite"
+
 import NpubByUserNameQuery from "./root/query/username-npub-query"
 import IsFlashNpubQuery from "./root/query/is-flash-npub-query"
 import TransactionDetailsQuery from "./root/query/transaction-details"
@@ -83,6 +85,7 @@ export const queryFields = {
       apiKeys: ApiKeysQuery,
       cashoutRate: CashoutRateQuery,
       myReferrals: MyReferralsQuery,
+      invite: InviteQuery,
       searchUsernames: SearchUsernamesQuery,
       virtualCard: VirtualCardQuery,
       virtualCardPurchases: VirtualCardPurchasesQuery,

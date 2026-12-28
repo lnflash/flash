@@ -57,7 +57,6 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     deviceNotificationTokenCreate: "BLOCKED",
     businessAccountUpgradeRequest: "BLOCKED",
     accountCapabilityUpgradeRequest: "BLOCKED",
-    createInvite: "BLOCKED",
     redeemInvite: "BLOCKED",
     bankAccountUpdateRequest: "BLOCKED",
     bankAccountAdd: "BLOCKED",
@@ -106,6 +105,12 @@ export const apiKeyScopeForField: Readonly<Record<string, ApiKeyFieldAccess>> =
     accountDisableNotificationCategory: "write:user",
     accountEnableNotificationChannel: "write:user",
     accountDisableNotificationChannel: "write:user",
+
+    // ── Invites ────────────────────────────────────────────────────────────
+    // The scope alone sends nothing: the account must also be an approved
+    // partner (apiInvites in the yaml).
+    createInvite: "write:invites",
+    invite: "write:invites",
 
     // ── Mutations: admin ───────────────────────────────────────────────────
     callbackEndpointAdd: "admin",
@@ -178,7 +183,12 @@ export const apiKeyNestedFieldScopes: Record<
   },
 })
 
-// admin grants every non-BLOCKED scope; write:X implies read:X.
+// Scopes a key only has when it was created with them by name. Keys with "admin"
+// existed before these did, and their owners never agreed to them.
+const SCOPES_NOT_IN_ADMIN: ReadonlySet<ApiKeyScope> = new Set(["write:invites"])
+
+// admin grants every non-BLOCKED scope except SCOPES_NOT_IN_ADMIN; write:X
+// implies read:X.
 // BLOCKED fields never reach this check — they are rejected outright.
 export const hasApiKeyScope = ({
   grantedScopes,
@@ -187,8 +197,9 @@ export const hasApiKeyScope = ({
   grantedScopes: string[]
   required: ApiKeyScope
 }): boolean => {
-  if (grantedScopes.includes("admin")) return true
   if (grantedScopes.includes(required)) return true
+  if (SCOPES_NOT_IN_ADMIN.has(required)) return false
+  if (grantedScopes.includes("admin")) return true
   if (required.startsWith("read:")) {
     const writeEquivalent = `write:${required.slice("read:".length)}`
     if (grantedScopes.includes(writeEquivalent)) return true

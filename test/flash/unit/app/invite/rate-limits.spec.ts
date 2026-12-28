@@ -7,6 +7,7 @@ jest.mock("@services/rate-limit", () => ({
 }))
 
 import {
+  checkApiInviteCreateRateLimit,
   checkInviteCreateRateLimit,
   checkInviteTargetRateLimit,
 } from "@app/invite/rate-limits"
@@ -37,6 +38,26 @@ describe("invite rate-limits", () => {
       )
 
       expect(result).toBe(err)
+    })
+  })
+
+  describe("checkApiInviteCreateRateLimit", () => {
+    it("consumes the partner's own number of invites a day, apart from the app's", async () => {
+      mockConsumeLimiter.mockResolvedValue(true)
+      const accountId = "507f1f77bcf86cd799439011" as AccountId
+
+      expect(await checkApiInviteCreateRateLimit({ accountId, dailyLimit: 40 })).toBe(
+        true,
+      )
+
+      const { rateLimitConfig, keyToConsume } = mockConsumeLimiter.mock.calls[0][0]
+      expect(keyToConsume).toBe(accountId)
+      expect(rateLimitConfig.limits).toEqual({
+        points: 40,
+        duration: 24 * 60 * 60,
+        blockDuration: 0,
+      })
+      expect(rateLimitConfig.key).not.toBe(RateLimitConfig.inviteCreate.key)
     })
   })
 

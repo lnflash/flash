@@ -82,11 +82,14 @@ export const awardReferralRewardOnKycApproval = async ({
     })
     if (alreadyProcessed) return
 
-    // Only accepted invites that have not yet been claimed for a reward.
+    // Only accepted invites that have not yet been claimed for a reward. Not the
+    // ones sent with an API key: a business inviting the people it pays is not a
+    // referral, and a program that sends invites could farm the reward.
     const pending = await InviteRepository.findOne({
       redeemedById: accountId,
       status: InviteStatus.ACCEPTED,
       rewardStatus: { $exists: false },
+      apiKeyId: { $exists: false },
     })
     if (!pending) return // not a referred user, or already claimed
 

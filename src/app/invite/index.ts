@@ -2,6 +2,7 @@ import { InviteRepository } from "@services/mongoose/models/invite"
 import {
   InviteStatus,
   InviteMethod,
+  InviteRecord,
   INVITE_EXPIRY_HOURS,
   validateContactForMethod,
 } from "@domain/invite"
@@ -13,7 +14,12 @@ import { checkedToAccountId } from "@domain/accounts"
 import { sendInviteNotification } from "@services/notifications/invite"
 import { generateInviteToken } from "@utils"
 
-import { checkInviteCreateRateLimit, checkInviteTargetRateLimit } from "./rate-limits"
+import { checkApiInvite } from "./check-api-invite"
+import {
+  checkApiInviteCreateRateLimit,
+  checkInviteCreateRateLimit,
+  checkInviteTargetRateLimit,
+} from "./rate-limits"
 
 export { getInviteById, listInvites, getMyReferralStats } from "./queries"
 export { awardReferralRewardOnKycApproval } from "./award-referral-reward"
@@ -22,10 +28,13 @@ export const createInvite = async ({
   accountId,
   contact,
   method,
+  apiKeyId,
 }: {
   accountId: AccountId
   contact: string
   method: InviteMethod
+  // Set when the request came with an API key.
+  apiKeyId?: string
 }) => {
   try {
     // Validate contact format
@@ -33,13 +42,45 @@ export const createInvite = async ({
     if (contactValidation instanceof ValidationError) {
       return contactValidation
     }
+    // Before the text check, which strikes the account: a business passes on what
+    // its own users typed. All that gets past this one is a phone number.
+    const apiInvite = apiKeyId
+      ? checkApiInvite({ accountId, contact, method })
+      : undefined
+    if (apiInvite instanceof Error) return apiInvite
+
     // The format check lets a tag through as an email name. The address goes into
     // messages and records that people open.
     const plain = checkPlainText(accountId, { contact })
     if (plain instanceof Error) return plain
 
+    if (apiInvite) {
+      const earlier = await findApiInviteToReturn({ accountId, contact })
+      if (earlier) return toInvite(earlier)
+    }
+
+    // Get inviter account for username
+    const accounts = AccountsRepository()
+    const inviterAccountId = checkedToAccountId(accountId)
+    if (inviterAccountId instanceof Error) return inviterAccountId
+
+    const inviterAccount = await accounts.findById(inviterAccountId)
+    if (inviterAccount instanceof Error) return inviterAccount
+
+    // "A friend invited you" is no way for a business to reach someone.
+    if (apiInvite && !inviterAccount.username) {
+      return new ValidationError(
+        "Set a username for this account first: the invite names it as the sender",
+      )
+    }
+
     // Check rate limits
-    const dailyLimitCheck = await checkInviteCreateRateLimit(accountId)
+    const dailyLimitCheck = apiInvite
+      ? await checkApiInviteCreateRateLimit({
+          accountId,
+          dailyLimit: apiInvite.dailyLimit,
+        })
+      : await checkInviteCreateRateLimit(accountId)
     if (dailyLimitCheck instanceof Error) {
       return new ValidationError("Daily invite limit exceeded")
     }
@@ -56,18 +97,13 @@ export const createInvite = async ({
       inviterId: accountId,
       contact,
       status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
+      // The status stays SENT after the invite runs out, so without this a
+      // contact who missed the first one could never be invited again.
+      expiresAt: { $gt: new Date() },
     })
     if (existingInvite) {
       return new ValidationError("This contact has already been invited")
     }
-
-    // Get inviter account for username
-    const accounts = AccountsRepository()
-    const inviterAccountId = checkedToAccountId(accountId)
-    if (inviterAccountId instanceof Error) return inviterAccountId
-
-    const inviterAccount = await accounts.findById(inviterAccountId)
-    if (inviterAccount instanceof Error) return inviterAccount
 
     // Generate secure token (20 bytes = 40 hex chars)
     const { token, tokenHash } = generateInviteToken()
@@ -81,6 +117,7 @@ export const createInvite = async ({
       method,
       tokenHash,
       inviterId: accountId,
+      ...(apiKeyId ? { apiKeyId } : {}),
       status: InviteStatus.PENDING,
       createdAt: new Date(),
       expiresAt,
@@ -109,15 +146,41 @@ export const createInvite = async ({
     invite.status = InviteStatus.SENT
     await invite.save()
 
-    return {
-      id: invite._id.toString(),
-      contact: invite.contact,
-      method: invite.method,
-      status: invite.status,
-      createdAt: invite.createdAt,
-      expiresAt: invite.expiresAt,
-    }
+    return toInvite(invite)
   } catch (error) {
     return new UnknownRepositoryError(error)
   }
 }
+
+// Asking again for the same person returns the invite they already have, sends
+// nothing and uses none of the daily limit. The id is the only way to the wallet
+// to pay, so a business whose first request timed out must be able to get it back,
+// also after the person has accepted.
+const findApiInviteToReturn = ({
+  accountId,
+  contact,
+}: {
+  accountId: AccountId
+  contact: string
+}) =>
+  InviteRepository.findOne({
+    inviterId: accountId,
+    contact,
+    apiKeyId: { $exists: true },
+    $or: [
+      { status: InviteStatus.ACCEPTED },
+      {
+        status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
+        expiresAt: { $gt: new Date() },
+      },
+    ],
+  }).sort({ createdAt: -1 })
+
+const toInvite = (invite: InviteRecord & { _id: { toString(): string } }) => ({
+  id: invite._id.toString(),
+  contact: invite.contact,
+  method: invite.method,
+  status: invite.status,
+  createdAt: invite.createdAt,
+  expiresAt: invite.expiresAt,
+})

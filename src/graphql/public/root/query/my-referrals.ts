@@ -65,6 +65,7 @@ const MyReferralsQuery = GT.Field({
         first,
         afterId: args.afterId,
         inviterId: domainAccount.id,
+        excludeApiInvites: true,
       }),
     ])
     if (stats instanceof Error) {

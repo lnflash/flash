@@ -35,7 +35,7 @@ mutation ApiKeyCreate {
 }
 ```
 
-> **GraphQL enum names use underscores.** The `ApiKeyScope` enum values in a query are `read_wallet`, `write_wallet`, `read_transactions`, `write_transactions`, `read_user`, `write_user`, `admin`. Their canonical FIP-07 form (`read:wallet`, …) is what appears in scope error messages and on the wire to the gateway.
+> **GraphQL enum names use underscores.** The `ApiKeyScope` enum values in a query are `read_wallet`, `write_wallet`, `read_transactions`, `write_transactions`, `read_user`, `write_user`, `write_invites`, `admin`. Their canonical FIP-07 form (`read:wallet`, …) is what appears in scope error messages and on the wire to the gateway.
 
 **Response**: the `apiKey.apiKey` field holds the full `fk_{keyId}_{secret}` string. It is returned only here. Store it in your secret manager immediately; Flash cannot show it again. `warning` restates this.
 
@@ -70,12 +70,13 @@ Scopes are enforced **deny-by-default**: an API key may only reach operations ex
 | `write:wallet` | money movement and invoicing, `lnInvoiceCreate`, `lnInvoicePaymentSend`, `intraLedgerPaymentSend`, `onChainPaymentSend`, `lnurlPaymentSend`, etc. |
 | `read:transactions` | transaction history, `transactionDetails`, wallet `transactions`/`transactionsByAddress`, contact `transactions`/`transactionsCount`, CSV export |
 | `write:transactions` | reserved for transaction-creating operations |
-| `admin` | all of the above |
+| `write:invites` | `createInvite`, `invite`. Approved partner accounts only, see §9 |
+| `admin` | all of the above except `write:invites` |
 
 Two implication rules apply:
 
 - **`write:X` implies `read:X`**: a key with `write:wallet` can also perform `read:wallet` operations.
-- **`admin` implies every scope.**
+- **`admin` implies every scope except `write:invites`**, which a key only has when it was created with it.
 
 **Never available to API keys**, regardless of scope: login/identity (`userLogin*`, email/phone/TOTP registration and deletion), device notification tokens, KYC and Bridge fiat rails, cashout, account deletion, feedback, and **API-key management itself**. These require a user session.
 
@@ -177,6 +178,7 @@ mutation {
 |---|---|
 | `receive.lightning` | a Lightning payment arrived. A Flash user who pays your Lightning address can show up here too |
 | `receive.intraledger` | another Flash account paid this one |
+| `invite.account_verified` | a person you invited through the API can now be paid, see §9 |
 
 ```json
 {
@@ -192,6 +194,57 @@ mutation {
 - In rare cases an event is never sent. Compare with the account's transaction list from time to time; the list is the record, the event is a prompt to look.
 - With payment splits, the customer's payment sends an event with `"split": "true"` and no `txid`. What is then paid into each wallet sends its own `receive.intraledger`, also with `"split": "true"`, with a `txid`. Count the one or the other, not both.
 - Moves between the account's own wallets, and on-chain receives, do not send an event.
+
+## 9. Inviting the people you pay
+
+For approved partner accounts. Ask Flash to approve yours; it needs a username, which is the sender the invite names. Then create a key with `write_invites`.
+
+**1. Send the invite.** Only to someone who asked you to be paid on Flash.
+
+```graphql
+mutation {
+  createInvite(input: { contact: "+18765550100", method: WHATSAPP }) {
+    errors
+    invite { id status expiresAt }
+  }
+}
+```
+
+Flash sends the message. `method` is `SMS` or `WHATSAPP`, and the number is in international format, such as `+18765550100`. Keep the `id`. An invite runs out after 24 hours; you can send another then. Your account has a daily limit, and one phone number gets at most three invites a day from all senders together.
+
+If a request times out, send it again: while the invite is open, or once it is accepted, you get the same one back and no second message goes out.
+
+**2. The person signs up in the Flash app**, from the link, with the same phone number. No other number can accept the invite.
+
+**3. You get an event** on your webhook (§8):
+
+```json
+{
+  "eventType": "invite.account_verified",
+  "accountId": "<your account's public id>",
+  "inviteId": "<the invite's id>",
+  "verification": "phone"
+}
+```
+
+`verification` is what Flash checked: the phone number. It is **not** an identity check. The event can be missed, so `invite` below is also how to check on one.
+
+**4. Read the wallet and pay it** with `intraLedgerUsdPaymentSend` (`write:wallet`):
+
+```graphql
+query {
+  invite(id: "<the invite's id>") { status walletId }
+}
+```
+
+`status` is `PENDING` while the message is going out, then `SENT`, `ACCEPTED` or `EXPIRED`. `walletId` is set once it is `ACCEPTED`, and is null again if the account is closed or locked. Read it before each payment rather than storing it.
+
+What this does not do:
+
+- Someone who already has a Flash account can't accept an invite. Ask them for their username and look up their wallet with `accountDefaultWallet`.
+- You learn that the person accepted, and their wallet. Not their username, level or ID check.
+- These invites don't earn referral rewards, for either side.
+- Signing up, ID checks, bank accounts and withdrawals to a bank happen in the Flash app.
 
 ## Error reference
 

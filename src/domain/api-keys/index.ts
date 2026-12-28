@@ -27,6 +27,14 @@ export const API_KEY_SESSION_PREFIX = "apikey:"
 export const isApiKeySessionId = (sessionId: string | undefined): boolean =>
   !!sessionId?.startsWith(API_KEY_SESSION_PREFIX)
 
+// The public id of the key a request came with; undefined for a user session.
+export const apiKeyIdFromSessionId = (
+  sessionId: string | undefined,
+): string | undefined =>
+  isApiKeySessionId(sessionId)
+    ? sessionId?.slice(API_KEY_SESSION_PREFIX.length)
+    : undefined
+
 // A key's stored status can lag reality: expiry is enforced at verification
 // time, not flipped in the DB. This computes the status to display.
 export const effectiveApiKeyStatus = (apiKey: ApiKey): ApiKeyStatus => {
@@ -42,6 +50,7 @@ export const API_KEY_SCOPES: readonly ApiKeyScope[] = [
   "write:transactions",
   "read:user",
   "write:user",
+  "write:invites",
   "admin",
 ]
 

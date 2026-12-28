@@ -57,6 +57,7 @@ export const RateLimitPrefix = {
   onChainAddressCreate: "onchain_address_create",
   inviteCreate: "invite_daily",
   inviteTarget: "invite_target",
+  apiInviteCreate: "api_invite_daily",
   fygaroCheckoutCreate: "fygaro_checkout_create",
   consentLog: "consent_log_ip",
   fygaroTopupAllowance: "fygaro_topup_allowance",
