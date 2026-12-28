@@ -8,6 +8,7 @@ const mockListRules = jest.fn()
 const mockIsInternal = jest.fn()
 const mockExecute = jest.fn()
 const mockResolveShadow = jest.fn()
+const mockNotifyReceive = jest.fn()
 
 jest.mock("@services/ibex/webhook-server/middleware", () => ({
   authenticate: jest.fn((_req, _res, next) => next()),
@@ -81,6 +82,10 @@ jest.mock("@services/mongoose/payment-split-executions", () => ({
 
 jest.mock("@services/mongoose/internal-transfer-invoices", () => ({
   isInternalTransferInvoice: (...args: unknown[]) => mockIsInternal(...args),
+}))
+
+jest.mock("@app/callback/notify-receive", () => ({
+  notifyReceive: (...args: unknown[]) => mockNotifyReceive(...args),
 }))
 
 jest.mock("@app/payment-splits/receive-account", () => ({
@@ -196,6 +201,7 @@ beforeEach(() => {
   ])
   mockIsInternal.mockResolvedValue(false)
   mockExecute.mockResolvedValue({ claimed: 0 })
+  mockNotifyReceive.mockResolvedValue(undefined)
 })
 
 afterAll(() => {
@@ -373,5 +379,78 @@ describe("on-receive webhook payment splits (ENG-717)", () => {
     // No hash → no triggerKey → no legs. The split push itself does not need
     // the hash, so listing the destinations for it is fine.
     expect(mockStore.rows.size).toBe(0)
+  })
+})
+
+describe("on-receive webhook, the receiver's own callback", () => {
+  const settle = () => new Promise((resolve) => setImmediate(resolve))
+  const ordinary = (extra: Record<string, unknown> = {}) => {
+    const body = lightningBody(HASH, WALLET)
+    return { ...body, transaction: { ...body.transaction, id: "ibex-tx-1", ...extra } }
+  }
+
+  beforeEach(() => mockResolveShadow.mockResolvedValue(null))
+
+  it.each([
+    ["invoice", paths.invoice],
+    ["lnurl", paths.lnurl],
+  ])("reports a Lightning receive on the %s route", async (_name, path) => {
+    const res = await post(path, ordinary())
+    await settle()
+
+    expect(res.statusCode).toBe(200)
+    expect(mockNotifyReceive).toHaveBeenCalledTimes(1)
+    expect(mockNotifyReceive).toHaveBeenCalledWith({
+      account: expect.objectContaining({ id: "acct" }),
+      eventType: "receive.lightning",
+      txid: "ibex-tx-1",
+      paymentHash: HASH,
+    })
+  })
+
+  it("reports a payment from another Flash account as intraledger", async () => {
+    mockIsInternal.mockResolvedValue(true)
+    await post(paths.invoice, ordinary())
+    await settle()
+
+    expect(mockNotifyReceive).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "receive.intraledger" }),
+    )
+  })
+
+  it("still reports the receive when the marker can't be read", async () => {
+    mockIsInternal.mockResolvedValue(new Error("mongo down"))
+    await post(paths.invoice, ordinary())
+    await settle()
+
+    expect(mockNotifyReceive).toHaveBeenCalledWith(
+      expect.objectContaining({ eventType: "receive.lightning" }),
+    )
+  })
+
+  it("leaves out the transaction id of a split receive", async () => {
+    mockResolveShadow.mockResolvedValue({ walletId: WALLET, ibexAccountId: SHADOW })
+    await post(paths.invoice, {
+      ...lightningBody(),
+      transaction: { ...lightningBody().transaction, id: "shadow-tx" },
+    })
+    await settle()
+
+    expect(mockNotifyReceive).toHaveBeenCalledWith(
+      expect.objectContaining({ txid: undefined, paymentHash: HASH }),
+    )
+  })
+
+  it("reports nothing without a readable payment hash", async () => {
+    await post(paths.invoice, ordinary({ invoice: { hash: "nope" } }))
+    await settle()
+    expect(mockNotifyReceive).not.toHaveBeenCalled()
+  })
+
+  it("answers 200 even when the callback fails", async () => {
+    mockNotifyReceive.mockRejectedValue(new Error("boom"))
+    const res = await post(paths.invoice, ordinary())
+    await settle()
+    expect(res.statusCode).toBe(200)
   })
 })

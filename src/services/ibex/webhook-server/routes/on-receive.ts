@@ -9,12 +9,14 @@ import {
   UsersRepository,
   WalletsRepository,
 } from "@services/mongoose"
+import { CallbackEventType } from "@domain/callback"
 import { RepositoryError } from "@domain/errors"
 import { WalletCurrency } from "@domain/shared"
 import {
   DeviceTokensNotRegisteredNotificationsServiceError,
   NotificationsServiceError,
 } from "@domain/notifications"
+import { notifyReceive } from "@app/callback/notify-receive"
 import { getCurrentPriceAsDisplayPriceRatio } from "@app/prices"
 import { getI18nInstance } from "@config"
 import { getLanguageOrDefault } from "@domain/locale"
@@ -23,6 +25,7 @@ import { buildLegs } from "@app/payment-splits/build-legs"
 import { executePendingSplits } from "@app/payment-splits/execute-pending-splits"
 import { resolveShadow } from "@app/payment-splits/receive-account"
 import type { SplitReceiveAccountRecord } from "@services/mongoose/split-receive-accounts"
+import { isInternalTransferInvoice } from "@services/mongoose/internal-transfer-invoices"
 import { PaymentSplitRulesRepository } from "@services/mongoose/payment-split-rules"
 import { ZapRequestModel } from "@services/mongoose/zap-request"
 import {
@@ -197,6 +200,37 @@ const executeSplitLegs = () => {
   executePendingSplits().catch((err) =>
     logger.error({ err }, "inline split execution failed; the split loop will retry"),
   )
+}
+
+// The receiver's own webhook (callbackEndpointAdd), for accounts that integrate
+// with us. Fire-and-forget after the response, like the split executor: a slow
+// callback provider must not hold up our answer to IBEX.
+const sendReceiveCallback = async (req: PaymentRequest): Promise<void> => {
+  if (!req.paymentContext) return
+  const { recipientAccount, splitReceive } = req.paymentContext
+  const { transaction } = req.body
+  const paymentHash = parsePaymentHash(transaction?.invoice?.hash)
+  if (!paymentHash) return
+
+  const internal = await isInternalTransferInvoice(paymentHash)
+  if (internal instanceof Error) {
+    logger.warn(
+      { err: internal, paymentHash },
+      "receive callback: could not tell a Flash transfer from a Lightning one; reported as Lightning",
+    )
+  }
+
+  await notifyReceive({
+    account: recipientAccount,
+    eventType:
+      internal === true
+        ? CallbackEventType.ReceiveIntraledger
+        : CallbackEventType.ReceiveLightning,
+    // A split receive settles on the shadow account, whose transaction ids the
+    // owner cannot look up.
+    txid: splitReceive ? undefined : asString(transaction.id),
+    paymentHash,
+  })
 }
 
 const sendLightningNotification = async (
@@ -658,6 +692,9 @@ const respond200 = (_req: Request, resp: Response) => {
   // §2.3: settle → 200 → execute. Internal pays are synchronous (~0.5 s) and
   // the loop retries anything left pending.
   if ((_req as PaymentRequest).paymentContext?.splitReceive) executeSplitLegs()
+  sendReceiveCallback(_req).catch((err) =>
+    logger.error({ err }, "receive callback failed"),
+  )
   resp.status(200).end()
 }
 

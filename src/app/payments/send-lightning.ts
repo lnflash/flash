@@ -1,4 +1,4 @@
-import { AccountLevel, AccountValidator } from "@domain/accounts"
+import { AccountValidator } from "@domain/accounts"
 import {
   decodeInvoice,
   defaultTimeToExpiryInSeconds,
@@ -50,6 +50,7 @@ import {
   recordExceptionInCurrentSpan,
 } from "@services/tracing"
 
+import { notifyReceive } from "@app/callback/notify-receive"
 import { getCurrentPriceAsDisplayPriceRatio } from "@app/prices"
 import { removeDeviceTokens } from "@app/users/remove-device-tokens"
 import { validateIsBtcWallet, validateIsUsdWallet } from "@app/wallets"
@@ -57,8 +58,6 @@ import { validateIsBtcWallet, validateIsUsdWallet } from "@app/wallets"
 import { ResourceExpiredLockServiceError } from "@domain/lock"
 import { DeviceTokensNotRegisteredNotificationsServiceError } from "@domain/notifications"
 
-import { CallbackService } from "@services/svix"
-import { getCallbackServiceConfig } from "@config"
 import { CallbackEventType } from "@domain/callback"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 
@@ -629,21 +628,13 @@ const executePaymentViaIntraledger = async <
       await removeDeviceTokens({ userId: recipientUser.id, deviceTokens: result.tokens })
     }
 
-    if (
-      recipientAccount.level === AccountLevel.One ||
-      recipientAccount.level === AccountLevel.Two
-    ) {
-      const callbackService = CallbackService(getCallbackServiceConfig())
-      callbackService.sendMessage({
-        accountUuid: recipientAccount.uuid,
-        eventType: CallbackEventType.ReceiveIntraledger,
-        payload: {
-          // FIXME: [0] might not be correct
-          txid: journal.transactionIds[0],
-          paymentHash,
-        },
-      })
-    }
+    notifyReceive({
+      account: recipientAccount,
+      eventType: CallbackEventType.ReceiveIntraledger,
+      // FIXME: [0] might not be correct
+      txid: journal.transactionIds[0],
+      paymentHash,
+    })
 
     if (senderAccount.id !== recipientAccount.id) {
       const addContactResult = await addContactsAfterSend({

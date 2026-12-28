@@ -157,6 +157,41 @@ mutation ApiKeyRevoke {
 
 Both rotate and revoke are scoped to the caller's own account; a key id belonging to another account reads as not-found.
 
+## 8. Webhooks
+
+Register a public address and Flash calls it when the account receives a payment. This works for personal, pro and business accounts, as long as the account holds an active API key.
+
+```graphql
+mutation {
+  callbackEndpointAdd(input: { url: "https://example.com/flash" }) {
+    errors { message }
+    id
+    signingSecret   # whsec_…, SHOWN ONCE
+  }
+}
+```
+
+`callbackEndpointAdd` and `callbackEndpointDelete` need the `admin` scope (or a user session). `me { defaultAccount { callbackEndpoints { id url } } }` lists what is registered.
+
+| `eventType` | Sent when |
+|---|---|
+| `receive.lightning` | a Lightning payment from outside Flash arrived |
+| `receive.intraledger` | another Flash account paid this one |
+
+```json
+{
+  "eventType": "receive.lightning",
+  "accountId": "<the account's public id>",
+  "txid": "<transaction id>",
+  "paymentHash": "<the paid invoice's payment hash>"
+}
+```
+
+- Deliveries come from Svix, are signed, and are retried. [Verify the signature](https://docs.svix.com/receiving/verifying-payloads/how) with the endpoint's `signingSecret` before acting on one, and treat a repeat of the same `paymentHash` as the same payment.
+- The event carries no amount. Read it with `transactionDetails(input: { transactionId: <txid> })`, or match `paymentHash` to the invoice you created.
+- A wallet with payment splits gets one event for the invoice, without a `txid`, and one `receive.intraledger` for its own share when that is paid in.
+- On-chain receives do not send an event.
+
 ## Error reference
 
 API keys surface two error channels.
