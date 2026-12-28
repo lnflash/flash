@@ -2,6 +2,7 @@ import { InviteRepository } from "@services/mongoose/models/invite"
 import {
   InviteStatus,
   InviteMethod,
+  InviteRecord,
   INVITE_EXPIRY_HOURS,
   validateContactForMethod,
 } from "@domain/invite"
@@ -41,15 +42,22 @@ export const createInvite = async ({
     if (contactValidation instanceof ValidationError) {
       return contactValidation
     }
+    // Before the text check, which strikes the account: a business passes on what
+    // its own users typed. All that gets past this one is a phone number.
+    const apiInvite = apiKeyId
+      ? checkApiInvite({ accountId, contact, method })
+      : undefined
+    if (apiInvite instanceof Error) return apiInvite
+
     // The format check lets a tag through as an email name. The address goes into
     // messages and records that people open.
     const plain = checkPlainText(accountId, { contact })
     if (plain instanceof Error) return plain
 
-    const apiInvite = apiKeyId
-      ? checkApiInvite({ accountId, contact, method })
-      : undefined
-    if (apiInvite instanceof Error) return apiInvite
+    if (apiInvite) {
+      const earlier = await findApiInviteToReturn({ accountId, contact })
+      if (earlier) return toInvite(earlier)
+    }
 
     // Get inviter account for username
     const accounts = AccountsRepository()
@@ -138,15 +146,41 @@ export const createInvite = async ({
     invite.status = InviteStatus.SENT
     await invite.save()
 
-    return {
-      id: invite._id.toString(),
-      contact: invite.contact,
-      method: invite.method,
-      status: invite.status,
-      createdAt: invite.createdAt,
-      expiresAt: invite.expiresAt,
-    }
+    return toInvite(invite)
   } catch (error) {
     return new UnknownRepositoryError(error)
   }
 }
+
+// Asking again for the same person returns the invite they already have, sends
+// nothing and uses none of the daily limit. The id is the only way to the wallet
+// to pay, so a business whose first request timed out must be able to get it back,
+// also after the person has accepted.
+const findApiInviteToReturn = ({
+  accountId,
+  contact,
+}: {
+  accountId: AccountId
+  contact: string
+}) =>
+  InviteRepository.findOne({
+    inviterId: accountId,
+    contact,
+    apiKeyId: { $exists: true },
+    $or: [
+      { status: InviteStatus.ACCEPTED },
+      {
+        status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
+        expiresAt: { $gt: new Date() },
+      },
+    ],
+  }).sort({ createdAt: -1 })
+
+const toInvite = (invite: InviteRecord & { _id: { toString(): string } }) => ({
+  id: invite._id.toString(),
+  contact: invite.contact,
+  method: invite.method,
+  status: invite.status,
+  createdAt: invite.createdAt,
+  expiresAt: invite.expiresAt,
+})

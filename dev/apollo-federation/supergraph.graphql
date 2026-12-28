@@ -1671,7 +1671,7 @@ type Invite
   status: InviteStatus!
 
   """
-  Where to pay the invited person. Set once they have accepted an invite sent with an API key.
+  Where to pay the invited person, once they have accepted an invite sent with an API key. Only the `invite` query fills it in.
   """
   walletId: WalletId
 }

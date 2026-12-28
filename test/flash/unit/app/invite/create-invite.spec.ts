@@ -266,6 +266,11 @@ describe("createInvite with an API key", () => {
       ...overrides,
     })
 
+  // The first lookup is for an invite to give back, and is sorted; the second is
+  // the duplicate check.
+  const mockEarlierInvite = (earlier: unknown) =>
+    mockFindOne.mockReturnValueOnce({ sort: jest.fn().mockResolvedValue(earlier) })
+
   const expectNothingSent = () => {
     expect(mockApiCreateRateLimit).not.toHaveBeenCalled()
     expect(mockTargetRateLimit).not.toHaveBeenCalled()
@@ -279,8 +284,55 @@ describe("createInvite with an API key", () => {
     mockApiDailyLimit.mockReturnValue(50)
     mockApiCreateRateLimit.mockResolvedValue(true)
     mockTargetRateLimit.mockResolvedValue(true)
+    mockFindOne.mockReset()
+    mockEarlierInvite(null)
     mockFindOne.mockResolvedValue(null)
     mockAccountFindById.mockResolvedValue({ username: "acme" })
+  })
+
+  it.each([InviteStatus.SENT, InviteStatus.ACCEPTED])(
+    "gives back the %s invite when asked again, and sends nothing",
+    async (status) => {
+      mockFindOne.mockReset()
+      mockEarlierInvite({
+        _id: { toString: () => "first-invite-id" },
+        contact: PHONE,
+        method: InviteMethod.WHATSAPP,
+        status,
+        tokenHash: "token-hash",
+        createdAt: new Date(),
+        expiresAt: new Date(),
+      })
+
+      const result = await createWithKey()
+      expect(result).toMatchObject({ id: "first-invite-id", contact: PHONE, status })
+      expect(result).not.toHaveProperty("tokenHash")
+      expectNothingSent()
+
+      // only its own API invites, and only ones still open or accepted
+      expect(mockFindOne).toHaveBeenCalledWith({
+        inviterId: ACCOUNT_ID,
+        contact: PHONE,
+        apiKeyId: { $exists: true },
+        $or: [
+          { status: InviteStatus.ACCEPTED },
+          {
+            status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
+            expiresAt: { $gt: expect.any(Date) },
+          },
+        ],
+      })
+    },
+  )
+
+  it("puts no strike on the account for what its users typed", async () => {
+    const result = await createWithKey({
+      contact: "<script>x</script>@a.co",
+      method: InviteMethod.EMAIL,
+    })
+    expect(result).toBeInstanceOf(ValidationError)
+    expect(mockStrike).not.toHaveBeenCalled()
+    expectNothingSent()
   })
 
   it("sends the invite and records which key sent it", async () => {

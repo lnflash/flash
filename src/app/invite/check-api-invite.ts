@@ -10,6 +10,7 @@ import { isAuthChannelSupportedForCountry } from "@domain/authentication"
 import { InviteMethod } from "@domain/invite"
 import { ChannelType } from "@domain/phone-provider"
 import { ValidationError } from "@domain/shared"
+import { countriesForCallingCode } from "@domain/users/phone-regions"
 
 /**
  * Whether this account may send this invite with an API key, and how many a day.
@@ -41,18 +42,36 @@ export const checkApiInvite = ({
     )
   }
 
-  // Nobody can sign up with a number we don't send codes to, so an invite to one
-  // is a message paid for nothing.
+  // An invite to a number that can't sign up is a message paid for nothing, so
+  // the rules here are those of sign-up (request-code.ts, attachable-phone.ts).
+  // Some numbers in service, such as +1 738, have no country in the metadata and
+  // count as every country with that calling code.
   const phone = parsePhoneNumberFromString(contact)
-  if (!phone?.isValid() || !phone.country) {
+  const countries = !phone
+    ? []
+    : phone.country
+      ? [phone.country as CountryCode]
+      : countriesForCallingCode(phone.countryCallingCode)
+  if (!phone?.isPossible() || countries.length === 0) {
     return new ValidationError("Invalid phone number format")
   }
-  const canSignUp = isAuthChannelSupportedForCountry({
-    countryCode: phone.country as CountryCode,
-    channel: method === InviteMethod.WHATSAPP ? ChannelType.Whatsapp : ChannelType.Sms,
-    blockedSmsCountries: getSmsAuthBlockedCountries(),
-    blockedWhatsAppCountries: getWhatsAppAuthBlockedCountries(),
-  })
+
+  // The invite is matched on the exact number at sign-up, which only takes the
+  // standard spelling.
+  if (String(phone.number) !== contact) {
+    return new ValidationError(`Write this phone number as ${phone.number}`)
+  }
+
+  const channel =
+    method === InviteMethod.WHATSAPP ? ChannelType.Whatsapp : ChannelType.Sms
+  const canSignUp = countries.every((countryCode) =>
+    isAuthChannelSupportedForCountry({
+      countryCode,
+      channel,
+      blockedSmsCountries: getSmsAuthBlockedCountries(),
+      blockedWhatsAppCountries: getWhatsAppAuthBlockedCountries(),
+    }),
+  )
   if (!canSignUp) {
     return new ValidationError("Flash can't sign up phone numbers from this country")
   }

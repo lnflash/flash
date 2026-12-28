@@ -210,7 +210,9 @@ mutation {
 }
 ```
 
-Flash sends the message. `method` is `SMS` or `WHATSAPP`. Keep the `id`. An invite runs out after 24 hours; you can send another then. Your account has a daily limit, and one phone number gets at most three invites a day from all senders together.
+Flash sends the message. `method` is `SMS` or `WHATSAPP`, and the number is in international format, such as `+18765550100`. Keep the `id`. An invite runs out after 24 hours; you can send another then. Your account has a daily limit, and one phone number gets at most three invites a day from all senders together.
+
+If a request times out, send it again: while the invite is open, or once it is accepted, you get the same one back and no second message goes out.
 
 **2. The person signs up in the Flash app**, from the link, with the same phone number. No other number can accept the invite.
 
@@ -235,7 +237,7 @@ query {
 }
 ```
 
-`status` is `SENT`, `ACCEPTED` or `EXPIRED`. `walletId` is set once it is `ACCEPTED`, and is null again if the account is closed or locked. Read it before each payment rather than storing it.
+`status` is `PENDING` while the message is going out, then `SENT`, `ACCEPTED` or `EXPIRED`. `walletId` is set once it is `ACCEPTED`, and is null again if the account is closed or locked. Read it before each payment rather than storing it.
 
 What this does not do:
 

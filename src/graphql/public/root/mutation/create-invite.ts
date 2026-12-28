@@ -37,7 +37,7 @@ export const InviteType = GT.Object({
     walletId: {
       type: WalletId,
       description:
-        "Where to pay the invited person. Set once they have accepted an invite sent with an API key.",
+        "Where to pay the invited person, once they have accepted an invite sent with an API key. Only the `invite` query fills it in.",
     },
   }),
 })

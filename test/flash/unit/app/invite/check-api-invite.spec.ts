@@ -1,7 +1,8 @@
 const mockDailyLimit = jest.fn()
+const mockSmsBlocked = jest.fn()
 jest.mock("@config", () => ({
   getApiInviteDailyLimit: (accountId: unknown) => mockDailyLimit(accountId),
-  getSmsAuthBlockedCountries: () => ["UZ", "NG"],
+  getSmsAuthBlockedCountries: () => mockSmsBlocked(),
   getWhatsAppAuthBlockedCountries: () => ["UZ"],
 }))
 
@@ -21,6 +22,7 @@ describe("checkApiInvite", () => {
   beforeEach(() => {
     jest.clearAllMocks()
     mockDailyLimit.mockReturnValue(50)
+    mockSmsBlocked.mockReturnValue(["UZ", "NG"])
   })
 
   it.each([InviteMethod.SMS, InviteMethod.WHATSAPP])(
@@ -49,7 +51,26 @@ describe("checkApiInvite", () => {
     expect(check(NIGERIA, InviteMethod.WHATSAPP)).toEqual({ dailyLimit: 50 })
   })
 
-  it("refuses a number whose country can't be told", () => {
-    expect(check("+99912345678", InviteMethod.SMS)).toBeInstanceOf(ValidationError)
+  // +1 738 is in service and can sign up, but has no country in the metadata.
+  it("takes a number with no country as any country with its calling code", () => {
+    const newAreaCode = "+17382345678"
+    expect(check(newAreaCode, InviteMethod.SMS)).toEqual({ dailyLimit: 50 })
+
+    mockSmsBlocked.mockReturnValue(["JM"])
+    expect(check(newAreaCode, InviteMethod.SMS)).toBeInstanceOf(ValidationError)
+  })
+
+  it.each([
+    ["with an unassigned calling code", "+99912345678"],
+    ["that is too short", "+1876555010"],
+  ])("refuses a number %s", (_name, contact) => {
+    expect(check(contact, InviteMethod.SMS)).toBeInstanceOf(ValidationError)
+  })
+
+  it("refuses a spelling nobody can sign up with, and says how to write it", () => {
+    const result = check("+4407911123456", InviteMethod.SMS)
+    expect(result).toBeInstanceOf(ValidationError)
+    expect((result as ValidationError).message).toContain("+447911123456")
+    expect(check("+447911123456", InviteMethod.SMS)).toEqual({ dailyLimit: 50 })
   })
 })
