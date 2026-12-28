@@ -3,6 +3,8 @@ import { InviteMethod, InviteStatus } from "@services/mongoose/models/invite"
 import { createInvite } from "@app/invite"
 import { baseLogger } from "@services/logger"
 import { checkedToAccountId } from "@domain/accounts"
+import { apiKeyIdFromSessionId } from "@domain/api-keys"
+import WalletId from "@graphql/shared/types/scalar/wallet-id"
 
 export const InviteMethodEnum = GT.Enum({
   name: "InviteMethod",
@@ -23,7 +25,7 @@ export const InviteStatusEnum = GT.Enum({
   },
 })
 
-const InviteType = GT.Object({
+export const InviteType = GT.Object({
   name: "Invite",
   fields: () => ({
     id: { type: GT.NonNull(GT.ID) },
@@ -32,6 +34,11 @@ const InviteType = GT.Object({
     status: { type: GT.NonNull(InviteStatusEnum) },
     createdAt: { type: GT.NonNull(GT.String) },
     expiresAt: { type: GT.NonNull(GT.String) },
+    walletId: {
+      type: WalletId,
+      description:
+        "Where to pay the invited person. Set once they have accepted an invite sent with an API key.",
+    },
   }),
 })
 
@@ -59,7 +66,7 @@ const CreateInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
   args: {
     input: { type: GT.NonNull(CreateInviteInput) },
   },
-  resolve: async (_, args, { domainAccount }) => {
+  resolve: async (_, args, { domainAccount, sessionId }) => {
     const { contact, method } = args.input
 
     if (!domainAccount) {
@@ -76,6 +83,7 @@ const CreateInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
         accountId,
         contact,
         method,
+        apiKeyId: apiKeyIdFromSessionId(sessionId),
       })
 
       if (result instanceof Error) {

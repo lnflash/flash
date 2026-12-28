@@ -50,6 +50,8 @@ export const retryDeferredReferralRewards = async ({
   const deferred = await InviteRepository.find({
     status: InviteStatus.ACCEPTED,
     rewardStatus: { $exists: false },
+    // Sent with an API key: earns no reward (award-referral-reward.ts).
+    apiKeyId: { $exists: false },
     redeemedById: account ?? { $exists: true },
     ...(inviter ? { inviterId: inviter } : {}),
   })

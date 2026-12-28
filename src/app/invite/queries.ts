@@ -66,6 +66,7 @@ export const listInvites = async ({
   afterId,
   status,
   inviterId,
+  excludeApiInvites = false,
 }: {
   first?: number
   // _id cursor: return invites strictly older than this id (ObjectIds are
@@ -73,6 +74,7 @@ export const listInvites = async ({
   afterId?: string
   status?: InviteStatus
   inviterId?: AccountId
+  excludeApiInvites?: boolean
 }) => {
   if (afterId && !isValidObjectId(afterId)) {
     // Bad client input, not a repository failure — never let a garbage cursor
@@ -91,6 +93,10 @@ export const listInvites = async ({
       // mongoose does not cast inside aggregation pipelines — a raw string
       // would silently match nothing against the ObjectId field.
       matchQuery.inviterId = new mongoose.Types.ObjectId(inviterId)
+    }
+
+    if (excludeApiInvites) {
+      matchQuery.apiKeyId = { $exists: false }
     }
 
     const cursorMatch = afterId
@@ -142,11 +148,17 @@ export const listInvites = async ({
 // the inviter's own leg (inviterRewardedAt set); a reward is "pending" from
 // the inviter's point of view whenever the invite was redeemed but their leg
 // hasn't paid yet — internal failed/processing states are ops' problem, the
-// user just sees it as still pending.
+// user just sees it as still pending. Invites sent with an API key are not
+// referrals and earn nothing, so they are left out.
 export const getMyReferralStats = async (inviterId: AccountId) => {
   try {
     const [result] = await InviteRepository.aggregate([
-      { $match: { inviterId: new mongoose.Types.ObjectId(inviterId) } },
+      {
+        $match: {
+          inviterId: new mongoose.Types.ObjectId(inviterId),
+          apiKeyId: { $exists: false },
+        },
+      },
       {
         $group: {
           _id: null,

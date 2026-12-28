@@ -1440,6 +1440,33 @@ export const configSchema = {
         minAccountAgeDaysForMoneyScopes: 7,
       },
     },
+    // Accounts that may send invites with an API key, and how many a day. Nobody
+    // by default. Each invite is a text message we pay for, sent to a stranger in
+    // our name, so a partner is approved here by us, not by a setting it can reach.
+    //
+    // Same order as nostrAccountsEndpoint below: every pod must run an image that
+    // has this entry before the yaml may name the key, and the key comes out of
+    // the yaml before a rollback to an older image.
+    apiInvites: {
+      type: "object",
+      properties: {
+        partners: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              accountId: { type: "string", pattern: "^[0-9a-f]{24}$" },
+              dailyLimit: { type: "integer", minimum: 1, maximum: 1000 },
+            },
+            required: ["accountId", "dailyLimit"],
+            additionalProperties: false,
+          },
+          default: [],
+        },
+      },
+      additionalProperties: false,
+      default: { partners: [] },
+    },
     // Switch for POST /nostr/accounts on the trigger port
     // (src/servers/trigger-routes.ts). Off by default: unless the yaml says
     // `enabled: true` the route is not registered and the path answers 404.

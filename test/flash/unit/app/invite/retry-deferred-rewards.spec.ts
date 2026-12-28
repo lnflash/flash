@@ -48,6 +48,7 @@ describe("retryDeferredReferralRewards", () => {
     expect(mockFind).toHaveBeenCalledWith({
       status: InviteStatus.ACCEPTED,
       rewardStatus: { $exists: false },
+      apiKeyId: { $exists: false },
       redeemedById: { $exists: true },
     })
   })
@@ -104,6 +105,7 @@ describe("retryDeferredReferralRewards", () => {
       expect(mockFind).toHaveBeenCalledWith({
         status: InviteStatus.ACCEPTED,
         rewardStatus: { $exists: false },
+        apiKeyId: { $exists: false },
         redeemedById: ACCOUNT,
       })
     })
@@ -114,6 +116,7 @@ describe("retryDeferredReferralRewards", () => {
       expect(mockFind).toHaveBeenCalledWith({
         status: InviteStatus.ACCEPTED,
         rewardStatus: { $exists: false },
+        apiKeyId: { $exists: false },
         redeemedById: { $exists: true },
         inviterId: INVITER,
       })
@@ -129,6 +132,7 @@ describe("retryDeferredReferralRewards", () => {
       expect(mockFind).toHaveBeenCalledWith({
         status: InviteStatus.ACCEPTED,
         rewardStatus: { $exists: false },
+        apiKeyId: { $exists: false },
         redeemedById: ACCOUNT,
         inviterId: INVITER,
       })

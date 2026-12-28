@@ -10,6 +10,7 @@ import {
   InvalidApiKeyNameError,
   InvalidApiKeyRateLimitError,
   InvalidApiKeyScopeError,
+  apiKeyIdFromSessionId,
   checkedToApiKeyIpConstraints,
   checkedToApiKeyName,
   checkedToApiKeyRateLimit,
@@ -374,9 +375,35 @@ describe("hasApiKeyScope", () => {
     ).toBe(false)
   })
 
-  it("admin grants every scope", () => {
+  it("admin grants every scope except write:invites", () => {
     for (const required of API_KEY_SCOPES) {
-      expect(hasApiKeyScope({ grantedScopes: ["admin"], required })).toBe(true)
+      expect(hasApiKeyScope({ grantedScopes: ["admin"], required })).toBe(
+        required !== "write:invites",
+      )
     }
+  })
+
+  it("write:invites is granted by name only, and grants nothing else", () => {
+    const everyOther = API_KEY_SCOPES.filter((scope) => scope !== "write:invites")
+    expect(
+      hasApiKeyScope({ grantedScopes: [...everyOther], required: "write:invites" }),
+    ).toBe(false)
+    expect(
+      hasApiKeyScope({ grantedScopes: ["write:invites"], required: "write:invites" }),
+    ).toBe(true)
+    for (const required of everyOther) {
+      expect(hasApiKeyScope({ grantedScopes: ["write:invites"], required })).toBe(false)
+    }
+  })
+})
+
+describe("apiKeyIdFromSessionId", () => {
+  it("returns the key's public id for a request made with a key", () => {
+    expect(apiKeyIdFromSessionId("apikey:8e8b4f60")).toBe("8e8b4f60")
+  })
+
+  it("returns nothing for a user session or no session", () => {
+    expect(apiKeyIdFromSessionId("fa595e7b-7c7e-485c-be06-d968be32ec64")).toBe(undefined)
+    expect(apiKeyIdFromSessionId(undefined)).toBe(undefined)
   })
 })

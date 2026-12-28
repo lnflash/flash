@@ -29,7 +29,7 @@ Only the **SHA-256 hash of the secret** is stored. The full `fk_…` string is r
 ## Security properties
 
 - **Hash-only storage**: the raw secret is never persisted; verification compares a SHA-256 hash in constant time.
-- **Fine-grained scopes**: a key is limited to the FIP-07 scopes granted to it (`read:wallet`, `write:wallet`, `read:transactions`, `write:transactions`, `read:user`, `write:user`, `admin`), enforced deny-by-default. Sensitive operations (login/identity, KYC, cashout, and key management itself) are never callable by any key.
+- **Fine-grained scopes**: a key is limited to the FIP-07 scopes granted to it (`read:wallet`, `write:wallet`, `read:transactions`, `write:transactions`, `read:user`, `write:user`, `write:invites`, `admin`), enforced deny-by-default. Sensitive operations (login/identity, KYC, cashout, and key management itself) are never callable by any key.
 - **IP constraints**: a key may be pinned to one or more IPs/CIDR ranges; requests from other addresses are rejected (fail-closed).
 - **Per-key rate limits**: each key has a requests-per-minute limit (platform default, overridable per key); exceeding it returns a `TOO_MANY_REQUESTS` GraphQL error with retry metadata.
 - **Expiry**: a key may be given a lifetime; expired keys stop authenticating and report status `EXPIRED`.

@@ -10,6 +10,7 @@ type ApiKeyScope =
   | "write:transactions"
   | "read:user"
   | "write:user"
+  | "write:invites"
   | "admin"
 
 type ApiKeyStatus = "active" | "revoked" | "expired"

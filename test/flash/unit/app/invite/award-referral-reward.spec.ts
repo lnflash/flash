@@ -196,6 +196,13 @@ describe("awardReferralRewardOnKycApproval", () => {
     expect(mockPay).not.toHaveBeenCalled()
   })
 
+  it("looks past invites sent with an API key: they earn nothing", async () => {
+    await awardReferralRewardOnKycApproval({ accountId: INVITEE })
+    expect(mockFindOne).toHaveBeenCalledWith(
+      expect.objectContaining({ redeemedById: INVITEE, apiKeyId: { $exists: false } }),
+    )
+  })
+
   it("no-ops when the atomic claim is lost to a concurrent caller", async () => {
     mockFindOneAndUpdate.mockResolvedValue(null)
     await awardReferralRewardOnKycApproval({ accountId: INVITEE })

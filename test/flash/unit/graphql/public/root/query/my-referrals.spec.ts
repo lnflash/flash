@@ -68,6 +68,13 @@ describe("myReferrals query", () => {
     // The caller can never pass someone else's inviterId — there is no such arg.
   })
 
+  it("leaves out invites sent with an API key: they are not referrals", async () => {
+    await resolveQuery()
+    expect(mockListInvites).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeApiInvites: true }),
+    )
+  })
+
   it("returns the aggregate stats verbatim", async () => {
     const out = await resolveQuery()
     expect(out.totalInvites).toBe(3)

@@ -13,7 +13,12 @@ import { checkedToAccountId } from "@domain/accounts"
 import { sendInviteNotification } from "@services/notifications/invite"
 import { generateInviteToken } from "@utils"
 
-import { checkInviteCreateRateLimit, checkInviteTargetRateLimit } from "./rate-limits"
+import { checkApiInvite } from "./check-api-invite"
+import {
+  checkApiInviteCreateRateLimit,
+  checkInviteCreateRateLimit,
+  checkInviteTargetRateLimit,
+} from "./rate-limits"
 
 export { getInviteById, listInvites, getMyReferralStats } from "./queries"
 export { awardReferralRewardOnKycApproval } from "./award-referral-reward"
@@ -22,10 +27,13 @@ export const createInvite = async ({
   accountId,
   contact,
   method,
+  apiKeyId,
 }: {
   accountId: AccountId
   contact: string
   method: InviteMethod
+  // Set when the request came with an API key.
+  apiKeyId?: string
 }) => {
   try {
     // Validate contact format
@@ -38,8 +46,33 @@ export const createInvite = async ({
     const plain = checkPlainText(accountId, { contact })
     if (plain instanceof Error) return plain
 
+    const apiInvite = apiKeyId
+      ? checkApiInvite({ accountId, contact, method })
+      : undefined
+    if (apiInvite instanceof Error) return apiInvite
+
+    // Get inviter account for username
+    const accounts = AccountsRepository()
+    const inviterAccountId = checkedToAccountId(accountId)
+    if (inviterAccountId instanceof Error) return inviterAccountId
+
+    const inviterAccount = await accounts.findById(inviterAccountId)
+    if (inviterAccount instanceof Error) return inviterAccount
+
+    // "A friend invited you" is no way for a business to reach someone.
+    if (apiInvite && !inviterAccount.username) {
+      return new ValidationError(
+        "Set a username for this account first: the invite names it as the sender",
+      )
+    }
+
     // Check rate limits
-    const dailyLimitCheck = await checkInviteCreateRateLimit(accountId)
+    const dailyLimitCheck = apiInvite
+      ? await checkApiInviteCreateRateLimit({
+          accountId,
+          dailyLimit: apiInvite.dailyLimit,
+        })
+      : await checkInviteCreateRateLimit(accountId)
     if (dailyLimitCheck instanceof Error) {
       return new ValidationError("Daily invite limit exceeded")
     }
@@ -56,18 +89,13 @@ export const createInvite = async ({
       inviterId: accountId,
       contact,
       status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
+      // The status stays SENT after the invite runs out, so without this a
+      // contact who missed the first one could never be invited again.
+      expiresAt: { $gt: new Date() },
     })
     if (existingInvite) {
       return new ValidationError("This contact has already been invited")
     }
-
-    // Get inviter account for username
-    const accounts = AccountsRepository()
-    const inviterAccountId = checkedToAccountId(accountId)
-    if (inviterAccountId instanceof Error) return inviterAccountId
-
-    const inviterAccount = await accounts.findById(inviterAccountId)
-    if (inviterAccount instanceof Error) return inviterAccount
 
     // Generate secure token (20 bytes = 40 hex chars)
     const { token, tokenHash } = generateInviteToken()
@@ -81,6 +109,7 @@ export const createInvite = async ({
       method,
       tokenHash,
       inviterId: accountId,
+      ...(apiKeyId ? { apiKeyId } : {}),
       status: InviteStatus.PENDING,
       createdAt: new Date(),
       expiresAt,

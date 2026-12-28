@@ -30,6 +30,11 @@ const ApiKeyScope = GT.Enum({
       value: "write:user",
       description: "Modify user/account data",
     },
+    write_invites: {
+      value: "write:invites",
+      description:
+        "Invite people to Flash and follow those invites. Not part of admin, and only for approved partner accounts",
+    },
     admin: {
       value: "admin",
       description: "Full administrative access",

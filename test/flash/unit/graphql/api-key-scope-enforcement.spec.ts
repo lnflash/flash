@@ -124,6 +124,26 @@ describe("scopedApiKeyAccess", () => {
     expect((res as Error).message).toMatch(/cannot access apiKeys/)
   })
 
+  it("lets a key send invites only when it was given that scope by name", async () => {
+    for (const field of ["createInvite", "invite"]) {
+      const refused = await invoke(scopedApiKeyAccess(field), apiKeyCtx(["admin"]))
+      expect(refused).toBeInstanceOf(InsufficientApiKeyScopeError)
+      expect((refused as Error).message).toMatch(/write:invites/)
+
+      await expect(
+        invoke(scopedApiKeyAccess(field), apiKeyCtx(["write:invites"])),
+      ).resolves.toBe(true)
+    }
+  })
+
+  it("never lets a key accept an invite", async () => {
+    const res = await invoke(
+      scopedApiKeyAccess("redeemInvite"),
+      apiKeyCtx(["admin", "write:invites"]),
+    )
+    expect(res).toBeInstanceOf(InsufficientApiKeyScopeError)
+  })
+
   it("rejects unmapped fields (deny-by-default)", async () => {
     const res = await invoke(scopedApiKeyAccess("someFutureField"), apiKeyCtx(["admin"]))
     expect(res).toBeInstanceOf(InsufficientApiKeyScopeError)

@@ -342,6 +342,11 @@ enum ApiKeyScope {
   """Read wallet balances and details"""
   read_wallet
 
+  """
+  Invite people to Flash and follow those invites. Not part of admin, and only for approved partner accounts
+  """
+  write_invites
+
   """Create transactions"""
   write_transactions
 
@@ -1378,6 +1383,11 @@ type Invite {
   id: ID!
   method: InviteMethod!
   status: InviteStatus!
+
+  """
+  Where to pay the invited person. Set once they have accepted an invite sent with an API key.
+  """
+  walletId: WalletId
 }
 
 enum InviteMethod {
@@ -2333,6 +2343,11 @@ type Query {
   """
   fygaroTopupStatus(checkoutId: String!): FygaroTopupStatus
   globals: Globals
+
+  """
+  One of the invites this account sent with an API key. `walletId` is where to pay the invited person, once they have accepted.
+  """
+  invite(id: ID!): Invite!
   invitePreview(token: String!): InvitePreview
   isFlashNpub(input: IsFlashNpubInput!): IsFlashNpubPayload
   latestAccountUpgradeRequest: AccountUpgradeRequestPayload!

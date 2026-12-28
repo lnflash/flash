@@ -403,6 +403,12 @@ type YamlSchema = {
     defaultRequestsPerMinute?: number
     minAccountAgeDaysForMoneyScopes?: number
   }
+  // Accounts approved to send invites with an API key — see `apiInvites` in
+  // src/config/schema.ts. Optional: a deployment yaml without the key approves
+  // nobody.
+  apiInvites?: {
+    partners: { accountId: string; dailyLimit: number }[]
+  }
   // Switch for POST /nostr/accounts on the trigger port — see
   // `nostrAccountsEndpoint` in src/config/schema.ts. Optional: a deployment
   // yaml without the key reads as off.

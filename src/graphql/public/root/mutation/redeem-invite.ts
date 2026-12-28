@@ -1,6 +1,8 @@
 import { GT } from "@graphql/index"
 import { InviteRepository, InviteStatus } from "@services/mongoose/models/invite"
 import { NEW_USER_INVITE_WINDOW_HOURS, checkedToInviteToken } from "@domain/invite"
+import { AccountLevel, effectiveAccountLevel } from "@domain/accounts"
+import { notifyInviteAccountVerified } from "@app/callback/notify-invite"
 import { hashToken } from "@utils"
 import { baseLogger } from "@services/logger"
 import mongoose from "mongoose"
@@ -168,6 +170,16 @@ const RedeemInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
       //   }
       // }
 
+      // The business behind an API invite is told this person can be paid, so
+      // the account must be past the trial level by now. A verified phone number
+      // puts it there; this only catches a sign-up that has not finished.
+      if (invite.apiKeyId && effectiveAccountLevel(account.level) < AccountLevel.One) {
+        return {
+          success: false,
+          errors: ["Finish signing up with your phone number, then try again"],
+        }
+      }
+
       // Mark invite as accepted and set redeemer information. The unique
       // partial index on redeemedById backstops the check above: a concurrent
       // double-redeem loses with a duplicate-key error, treated as already
@@ -200,12 +212,20 @@ const RedeemInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
         "Invite successfully redeemed by new user",
       )
 
-      // Tell the inviter their invite landed. Fire-and-forget: a push failure
-      // must never affect the redemption result.
-      sendInviteAcceptedNotificationBestEffort({
-        inviterAccountId: invite.inviterId.toString(),
-        inviteeName: domainAccount.username || undefined,
-      })
+      // Tell the inviter their invite landed. Fire-and-forget: a failure must
+      // never affect the redemption result. An invite sent with an API key gets
+      // an event for the business's own systems, which carries no username.
+      if (invite.apiKeyId) {
+        notifyInviteAccountVerified({
+          inviteId: invite._id.toString(),
+          inviterAccountId: invite.inviterId.toString() as AccountId,
+        })
+      } else {
+        sendInviteAcceptedNotificationBestEffort({
+          inviterAccountId: invite.inviterId.toString(),
+          inviteeName: domainAccount.username || undefined,
+        })
+      }
 
       // The referral reward is NOT paid here: payout is deferred until the
       // invitee's Bridge KYC is approved (awardReferralRewardOnKycApproval,

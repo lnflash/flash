@@ -30,6 +30,11 @@ jest.mock("@app/invite/send-referral-notifications", () => ({
   sendInviteAcceptedNotificationBestEffort: (...a: unknown[]) => mockAcceptedPush(...a),
 }))
 
+const mockInviteEvent = jest.fn()
+jest.mock("@app/callback/notify-invite", () => ({
+  notifyInviteAccountVerified: (...a: unknown[]) => mockInviteEvent(...a),
+}))
+
 import RedeemInviteMutation from "@graphql/public/root/mutation/redeem-invite"
 import { InviteStatus } from "@services/mongoose/models/invite"
 
@@ -207,6 +212,7 @@ describe("redeemInvite resolver", () => {
     expect(mockAcceptedPush).toHaveBeenCalledWith(
       expect.objectContaining({ inviterAccountId: INVITER_ACCOUNT }),
     )
+    expect(mockInviteEvent).not.toHaveBeenCalled()
     expect(invite.status).toBe(InviteStatus.ACCEPTED)
     expect(invite.redeemedAt).toBeInstanceOf(Date)
     expect(
@@ -215,5 +221,61 @@ describe("redeemInvite resolver", () => {
       ).redeemedById.toString(),
     ).toBe(REDEEMER_ACCOUNT)
     expect(invite.save).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("redeemInvite of an invite sent with an API key", () => {
+  const apiInvite = () => baseInvite({ apiKeyId: "8e8b4f60" })
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    mockInviteExists.mockResolvedValue(null)
+    mockAccountFindById.mockResolvedValue({ ...freshAccount(), level: 1 })
+    mockUserFindById.mockResolvedValue({ phone: "+18765550100" })
+  })
+
+  it("tells the business's systems instead of pushing the username to its phone", async () => {
+    const invite = apiInvite()
+    mockInviteFindOne.mockResolvedValue(invite)
+
+    expect(await resolveRedeem()).toEqual({ success: true, errors: [] })
+    expect(invite.status).toBe(InviteStatus.ACCEPTED)
+    expect(mockInviteEvent).toHaveBeenCalledTimes(1)
+    expect(mockInviteEvent).toHaveBeenCalledWith({
+      inviteId: "invite-1",
+      inviterAccountId: INVITER_ACCOUNT,
+    })
+    expect(mockAcceptedPush).not.toHaveBeenCalled()
+  })
+
+  it.each([0, undefined])(
+    "leaves the invite open while the account is at level %s",
+    async (level) => {
+      const invite = apiInvite()
+      mockInviteFindOne.mockResolvedValue(invite)
+      mockAccountFindById.mockResolvedValue({ ...freshAccount(), level })
+
+      const result = await resolveRedeem()
+      expect(result.success).toBe(false)
+      expect(result.errors[0]).toMatch(/Finish signing up/)
+      expect(invite.status).toBe(InviteStatus.SENT)
+      expect(invite.save).not.toHaveBeenCalled()
+      expect(mockInviteEvent).not.toHaveBeenCalled()
+    },
+  )
+
+  it("says nothing when someone else's phone number tries it", async () => {
+    mockInviteFindOne.mockResolvedValue(apiInvite())
+    mockUserFindById.mockResolvedValue({ phone: "+18765559999" })
+    expect((await resolveRedeem()).success).toBe(false)
+    expect(mockInviteEvent).not.toHaveBeenCalled()
+  })
+
+  it("says nothing when the invite could not be saved as accepted", async () => {
+    const invite = apiInvite()
+    invite.save.mockRejectedValue(Object.assign(new Error("dup"), { code: 11000 }))
+    mockInviteFindOne.mockResolvedValue(invite)
+    expect((await resolveRedeem()).success).toBe(false)
+    expect(mockInviteEvent).not.toHaveBeenCalled()
   })
 })
