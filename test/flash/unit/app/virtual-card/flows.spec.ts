@@ -1074,6 +1074,23 @@ describe("start when the provider is slow or the customer already exists (ENG-92
   })
 })
 
+describe("starting a card below the card level", () => {
+  it.each([
+    ["level zero", 0],
+    ["no stored level", undefined],
+  ])("is refused with %s", async (_, level) => {
+    const result = await startVirtualCard({
+      account: { ...ACCOUNT, level } as unknown as Account,
+      legalName: LEGAL_NAME,
+      termsVersion: await termsVersion(),
+      acceptTerms: true,
+      ip: IP,
+    })
+    expect(result).toBeInstanceOf(GridNotReadyError)
+    expect((result as Error).message).toBe("The account level is too low")
+  })
+})
+
 describe("purchase history pages (ENG-927)", () => {
   const OTHER = {
     id: "acct-2",
