@@ -90,6 +90,11 @@ describe("loadVirtualCard refusals", () => {
       CardLoadNotAllowedError,
     ],
     [
+      "an account with no level",
+      (h) => ((h.account as { level?: number }).level = undefined),
+      CardLoadNotAllowedError,
+    ],
+    [
       "a cash-out hold",
       (h) =>
         ((h.account as { cashoutHold?: unknown }).cashoutHold = {

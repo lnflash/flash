@@ -1,5 +1,6 @@
 import { checkPlainText } from "@app/accounts/check-plain-text"
 import { GridConfig } from "@config"
+import { effectiveAccountLevel } from "@domain/accounts"
 import { gridApi } from "@services/grid"
 import { GridApi } from "@services/grid/api"
 import {
@@ -167,7 +168,7 @@ export const startVirtualCard = async ({
 }): Promise<VirtualCardState | Error> => {
   const enabled = checkEnabled()
   if (enabled instanceof Error) return enabled
-  if (account.level < GridConfig.minAccountLevel) {
+  if (effectiveAccountLevel(account.level) < GridConfig.minAccountLevel) {
     return new GridNotReadyError("The account level is too low")
   }
   if (acceptTerms !== true)

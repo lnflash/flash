@@ -20,7 +20,7 @@ import { baseLogger } from "@services/logger"
 import { IpFetcher } from "@services/ipfetcher"
 
 import { AccountCashoutHeldError, AccountValidator } from "@domain/accounts"
-import { AccountStatus } from "@domain/accounts/primitives"
+import { AccountStatus, effectiveAccountLevel } from "@domain/accounts/primitives"
 import { CacheServiceError } from "@domain/cache"
 import { CouldNotFindError, RepositoryError } from "@domain/errors"
 import { isPrivateIp } from "@domain/accounts-ips"
@@ -321,7 +321,7 @@ const checkAccountLevel = async (
     )
     return isActive
   }
-  if (account.level < 1) {
+  if (effectiveAccountLevel(account.level) < 1) {
     const err = new BridgeAccountLevelError()
     baseLogger.warn(
       { accountId, level: account.level, requiredLevel: 1 },
@@ -528,7 +528,7 @@ const initiateKyc = async ({
     }
 
     baseLogger.info(
-      { accountId, operation: "initiateKyc", kycLink },
+      { accountId, operation: "initiateKyc", customerId },
       "Bridge operation completed",
     )
 
