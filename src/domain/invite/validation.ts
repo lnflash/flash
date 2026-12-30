@@ -23,6 +23,7 @@ export const validateContactForMethod = (
       return true
     case InviteMethod.SMS:
     case InviteMethod.WHATSAPP:
+    case InviteMethod.LINK:
       if (!validatePhone(contact)) {
         return new ValidationError("Invalid phone number format")
       }

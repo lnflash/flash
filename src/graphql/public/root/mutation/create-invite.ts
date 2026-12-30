@@ -12,6 +12,11 @@ export const InviteMethodEnum = GT.Enum({
     EMAIL: { value: InviteMethod.EMAIL },
     SMS: { value: InviteMethod.SMS },
     WHATSAPP: { value: InviteMethod.WHATSAPP },
+    LINK: {
+      value: InviteMethod.LINK,
+      description:
+        "API keys only. Flash sends nothing: `createInvite` returns the link for you to send.",
+    },
   },
 })
 
@@ -34,6 +39,11 @@ export const InviteType = GT.Object({
     status: { type: GT.NonNull(InviteStatusEnum) },
     createdAt: { type: GT.NonNull(GT.String) },
     expiresAt: { type: GT.NonNull(GT.String) },
+    link: {
+      type: GT.String,
+      description:
+        "The link to send to the invited person. Only `createInvite` fills it in, for a LINK invite that is still open.",
+    },
     walletId: {
       type: WalletId,
       description:
@@ -99,6 +109,7 @@ const CreateInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
           status: result.status,
           createdAt: result.createdAt.toISOString(),
           expiresAt: result.expiresAt.toISOString(),
+          link: result.link,
         },
       }
     } catch (error) {

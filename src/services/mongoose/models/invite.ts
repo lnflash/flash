@@ -4,6 +4,9 @@ export enum InviteMethod {
   EMAIL = "EMAIL",
   SMS = "SMS",
   WHATSAPP = "WHATSAPP",
+  // To a phone number, but Flash sends nothing: the partner gets the link and
+  // sends it. API keys only.
+  LINK = "LINK",
 }
 
 export enum InviteStatus {
@@ -21,6 +24,10 @@ export interface InviteRecord {
   // The public id of the API key that sent the invite. Absent on an invite sent
   // from the app. Invites with it earn no referral reward.
   apiKeyId?: string
+  // The raw token of a LINK invite, so that a partner who asks again gets the
+  // link it may already have sent. Only while the invite is open. The token alone
+  // accepts nothing: that takes an account on the invited phone number.
+  linkToken?: string
   status: InviteStatus
   createdAt: Date
   expiresAt: Date
@@ -67,6 +74,9 @@ const InviteSchema = new Schema<InviteRecord>({
     index: true,
   },
   apiKeyId: {
+    type: String,
+  },
+  linkToken: {
     type: String,
   },
   status: {

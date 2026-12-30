@@ -6,7 +6,7 @@ import {
 } from "@services/notification"
 import { baseLogger } from "@services/logger"
 
-const buildInviteLink = (token: string): string => {
+export const buildInviteLink = (token: string): string => {
   const firebaseDomain = process.env.FIREBASE_DYNAMIC_LINK_DOMAIN
   const appInstallUrl = process.env.APP_INSTALL_URL || "https://getflash.io/app"
   const androidPackage = process.env.ANDROID_PACKAGE_NAME || "com.lnflash"

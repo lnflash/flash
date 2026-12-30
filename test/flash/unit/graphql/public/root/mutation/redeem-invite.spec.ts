@@ -36,7 +36,7 @@ jest.mock("@app/callback/notify-invite", () => ({
 }))
 
 import RedeemInviteMutation from "@graphql/public/root/mutation/redeem-invite"
-import { InviteStatus } from "@services/mongoose/models/invite"
+import { InviteMethod, InviteStatus } from "@services/mongoose/models/invite"
 
 // 24-hex ids: the resolver constructs mongoose ObjectIds from them.
 const REDEEMER_ACCOUNT = "507f1f77bcf86cd799439011"
@@ -187,12 +187,19 @@ describe("redeemInvite resolver", () => {
     expect(result.errors[0]).toBe("This invitation is for new users only")
   })
 
-  it("rejects a phone-method invite when the redeemer's phone differs", async () => {
-    mockInviteFindOne.mockResolvedValue(baseInvite())
-    mockUserFindById.mockResolvedValue({ phone: "+18765559999" })
-    const result = await resolveRedeem()
-    expect(result.errors[0]).toBe("This invitation was sent to a different phone number")
-  })
+  it.each(Object.values(InviteMethod).filter((method) => method !== InviteMethod.EMAIL))(
+    "rejects a %s invite when the redeemer's phone differs",
+    async (method) => {
+      const invite = baseInvite({ method })
+      mockInviteFindOne.mockResolvedValue(invite)
+      mockUserFindById.mockResolvedValue({ phone: "+18765559999" })
+      const result = await resolveRedeem()
+      expect(result.errors[0]).toBe(
+        "This invitation was sent to a different phone number",
+      )
+      expect(invite.save).not.toHaveBeenCalled()
+    },
+  )
 
   it("does not phone-match EMAIL invites (identity check deferred)", async () => {
     const invite = baseInvite({ method: "EMAIL", contact: "friend@example.com" })
@@ -225,7 +232,12 @@ describe("redeemInvite resolver", () => {
 })
 
 describe("redeemInvite of an invite sent with an API key", () => {
-  const apiInvite = () => baseInvite({ apiKeyId: "8e8b4f60" })
+  const apiInvite = () =>
+    baseInvite({
+      apiKeyId: "8e8b4f60",
+      method: InviteMethod.LINK,
+      linkToken: TOKEN as string | undefined,
+    })
 
   beforeEach(() => {
     jest.clearAllMocks()
@@ -240,6 +252,8 @@ describe("redeemInvite of an invite sent with an API key", () => {
 
     expect(await resolveRedeem()).toEqual({ success: true, errors: [] })
     expect(invite.status).toBe(InviteStatus.ACCEPTED)
+    // the raw token is kept only while the link can still be used
+    expect(invite).toMatchObject({ linkToken: undefined })
     expect(mockInviteEvent).toHaveBeenCalledTimes(1)
     expect(mockInviteEvent).toHaveBeenCalledWith({
       inviteId: "invite-1",

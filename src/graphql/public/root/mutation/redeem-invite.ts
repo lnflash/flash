@@ -1,5 +1,9 @@
 import { GT } from "@graphql/index"
-import { InviteRepository, InviteStatus } from "@services/mongoose/models/invite"
+import {
+  InviteMethod,
+  InviteRepository,
+  InviteStatus,
+} from "@services/mongoose/models/invite"
 import { NEW_USER_INVITE_WINDOW_HOURS, checkedToInviteToken } from "@domain/invite"
 import { AccountLevel, effectiveAccountLevel } from "@domain/accounts"
 import { notifyInviteAccountVerified } from "@app/callback/notify-invite"
@@ -140,7 +144,7 @@ const RedeemInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
       const inviteContact = invite.contact.toLowerCase()
       const userPhone = userDetails.phone?.toLowerCase()
 
-      if (invite.method === "SMS" || invite.method === "WHATSAPP") {
+      if (invite.method !== InviteMethod.EMAIL) {
         if (!userPhone || userPhone !== inviteContact) {
           baseLogger.info(
             {
@@ -187,6 +191,7 @@ const RedeemInviteMutation = GT.Field<null, GraphQLPublicContextAuth>({
       invite.status = InviteStatus.ACCEPTED
       invite.redeemedAt = new Date()
       invite.redeemedById = new mongoose.Types.ObjectId(domainAccount.id)
+      invite.linkToken = undefined
       try {
         await invite.save()
       } catch (saveError) {

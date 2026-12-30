@@ -199,22 +199,22 @@ mutation {
 
 For approved partner accounts. Ask Flash to approve yours; it needs a username, which is the sender the invite names. Then create a key with `write_invites`.
 
-**1. Send the invite.** Only to someone who asked you to be paid on Flash.
+**1. Create the invite and send the link yourself.** Only to someone who asked you to be paid on Flash.
 
 ```graphql
 mutation {
-  createInvite(input: { contact: "+18765550100", method: WHATSAPP }) {
+  createInvite(input: { contact: "+18765550100", method: LINK }) {
     errors
-    invite { id status expiresAt }
+    invite { id link status expiresAt }
   }
 }
 ```
 
-Flash sends the message. `method` is `SMS` or `WHATSAPP`, and the number is in international format, such as `+18765550100`. Keep the `id`. An invite runs out after 24 hours; you can send another then. Your account has a daily limit, and one phone number gets at most three invites a day from all senders together.
+Flash sends nothing: `link` is for you to pass on, by text message, WhatsApp, email or in your own app. `method` is always `LINK`, and the number is the person's own, in international format, such as `+18765550100`. Keep the `id`. An invite runs out after 24 hours; you can create another then. Your account has a daily limit, and one phone number gets at most three invites a day from all businesses and people together.
 
-If a request times out, send it again: while the invite is open, or once it is accepted, you get the same one back and no second message goes out.
+If a request times out, send it again: while the invite is open you get the same one back, with the same link. Once it is accepted you get it back without a link.
 
-**2. The person signs up in the Flash app**, from the link, with the same phone number. No other number can accept the invite.
+**2. The person signs up in the Flash app**, from the link, with the same phone number. No other number can accept the invite. Someone who doesn't have the app yet installs it first, then opens the link again before signing up; tell them so in your message.
 
 **3. You get an event** on your webhook (§8):
 
@@ -237,7 +237,7 @@ query {
 }
 ```
 
-`status` is `PENDING` while the message is going out, then `SENT`, `ACCEPTED` or `EXPIRED`. `walletId` is set once it is `ACCEPTED`, and is null again if the account is closed or locked. Read it before each payment rather than storing it.
+`status` is `SENT` from the start, then `ACCEPTED` or `EXPIRED`. `walletId` is set once it is `ACCEPTED`, and is null again if the account is closed or locked. Read it before each payment rather than storing it.
 
 What this does not do:
 

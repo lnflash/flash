@@ -7,6 +7,11 @@ const InviteMethod = GT.Enum({
     EMAIL: { value: DomainInviteMethod.EMAIL },
     SMS: { value: DomainInviteMethod.SMS },
     WHATSAPP: { value: DomainInviteMethod.WHATSAPP },
+    LINK: {
+      value: DomainInviteMethod.LINK,
+      description:
+        "API keys only. Flash sends nothing: `createInvite` returns the link for you to send.",
+    },
   },
 })
 
