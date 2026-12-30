@@ -335,6 +335,7 @@ describe("createInvite with an API key", () => {
         $or: [
           { status: InviteStatus.ACCEPTED },
           {
+            method: InviteMethod.LINK,
             status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
             expiresAt: { $gt: expect.any(Date) },
           },

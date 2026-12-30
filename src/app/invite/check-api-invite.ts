@@ -63,9 +63,10 @@ export const checkApiInvite = ({
     return new ValidationError(`Write this phone number as ${phone.number}`)
   }
 
-  // The person picks how to get their sign-up code, so one open way is enough.
-  const canSignUp = countries.every((countryCode) =>
-    [ChannelType.Sms, ChannelType.Whatsapp].some((channel) =>
+  // The person picks how to get their sign-up code, so one open way is enough. It
+  // has to be open for every country the number may belong to, as at sign-up.
+  const canSignUp = [ChannelType.Sms, ChannelType.Whatsapp].some((channel) =>
+    countries.every((countryCode) =>
       isAuthChannelSupportedForCountry({
         countryCode,
         channel,

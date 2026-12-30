@@ -66,6 +66,14 @@ describe("checkApiInvite", () => {
     expect(check(newAreaCode)).toBeInstanceOf(ValidationError)
   })
 
+  // Sign-up needs one kind of code that every possible country gets.
+  it("refuses a number with no country when each kind of code is blocked somewhere", () => {
+    mockSmsBlocked.mockReturnValue(["JM"])
+    mockWhatsAppBlocked.mockReturnValue(["TT"])
+    expect(check("+17382345678")).toBeInstanceOf(ValidationError)
+    expect(check(JAMAICA)).toEqual({ dailyLimit: 50 })
+  })
+
   it.each([
     ["with an unassigned calling code", "+99912345678"],
     ["that is too short", "+1876555010"],

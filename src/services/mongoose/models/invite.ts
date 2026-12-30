@@ -25,8 +25,8 @@ export interface InviteRecord {
   // from the app. Invites with it earn no referral reward.
   apiKeyId?: string
   // The raw token of a LINK invite, so that a partner who asks again gets the
-  // link it may already have sent. Only while the invite is open. The token alone
-  // accepts nothing: that takes an account on the invited phone number.
+  // link it may already have sent. Removed once the invite is accepted. The token
+  // alone accepts nothing: that takes an account on the invited phone number.
   linkToken?: string
   status: InviteStatus
   createdAt: Date

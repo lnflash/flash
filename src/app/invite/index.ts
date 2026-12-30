@@ -176,6 +176,8 @@ const findApiInviteToReturn = ({
     $or: [
       { status: InviteStatus.ACCEPTED },
       {
+        // An open one is only of use with its link.
+        method: InviteMethod.LINK,
         status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
         expiresAt: { $gt: new Date() },
       },
