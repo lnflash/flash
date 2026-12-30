@@ -1,7 +1,7 @@
 import { Types } from "mongoose"
 
 import { GridConfig } from "@config"
-import { AccountStatus } from "@domain/accounts"
+import { AccountStatus, effectiveAccountLevel } from "@domain/accounts"
 import { CouldNotFindError } from "@domain/errors"
 import { notifyOpsEvent } from "@services/alerts/ops-events"
 import { gridApi } from "@services/grid"
@@ -214,7 +214,7 @@ export const loadVirtualCard = async ({
   if (amount instanceof Error) return amount
   if (
     account.status !== AccountStatus.Active ||
-    account.level < GridConfig.minAccountLevel ||
+    effectiveAccountLevel(account.level) < GridConfig.minAccountLevel ||
     account.cashoutHold
   ) {
     return new CardLoadNotAllowedError("This account cannot load the card")

@@ -176,6 +176,7 @@ import { IdentityRepository } from "@services/kratos"
 import {
   BridgeKycEmailInUseError,
   BridgeKycEmailNotVerifiedError,
+  BridgeAccountLevelError,
 } from "@services/bridge/errors"
 import { sendBridgeWithdrawalNotificationBestEffort } from "@app/bridge/send-withdrawal-notification"
 
@@ -753,6 +754,21 @@ describe("Bridge operations on an account that is not active", () => {
     expect(BridgeClient.createKycLink).not.toHaveBeenCalled()
     expect(BridgeClient.getCustomer).not.toHaveBeenCalled()
     expect(BridgeClient.createVirtualAccount).not.toHaveBeenCalled()
+  })
+})
+
+describe("Bridge operations on an account below level one", () => {
+  it.each([
+    ["level zero", 0],
+    ["no stored level", undefined],
+  ])("are refused with %s", async (_, level) => {
+    ;(AccountsRepository as jest.Mock).mockReturnValue({
+      findById: jest.fn().mockResolvedValue({ ...mockAccount, level }),
+    })
+
+    expect(await BridgeService.getKycStatus(ACCOUNT_ID as AccountId)).toBeInstanceOf(
+      BridgeAccountLevelError,
+    )
   })
 })
 
