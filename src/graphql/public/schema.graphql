@@ -1381,6 +1381,11 @@ type Invite {
   createdAt: String!
   expiresAt: String!
   id: ID!
+
+  """
+  The link to send to the invited person. Only `createInvite` fills it in, for a LINK invite that is still open.
+  """
+  link: String
   method: InviteMethod!
   status: InviteStatus!
 
@@ -1392,6 +1397,11 @@ type Invite {
 
 enum InviteMethod {
   EMAIL
+
+  """
+  API keys only. Flash sends nothing: `createInvite` returns the link for you to send.
+  """
+  LINK
   SMS
   WHATSAPP
 }

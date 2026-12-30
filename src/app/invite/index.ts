@@ -11,7 +11,7 @@ import { UnknownRepositoryError } from "@domain/errors"
 import { ValidationError } from "@domain/shared"
 import { checkPlainText } from "@app/accounts/check-plain-text"
 import { checkedToAccountId } from "@domain/accounts"
-import { sendInviteNotification } from "@services/notifications/invite"
+import { buildInviteLink, sendInviteNotification } from "@services/notifications/invite"
 import { generateInviteToken } from "@utils"
 
 import { checkApiInvite } from "./check-api-invite"
@@ -48,6 +48,9 @@ export const createInvite = async ({
       ? checkApiInvite({ accountId, contact, method })
       : undefined
     if (apiInvite instanceof Error) return apiInvite
+    if (method === InviteMethod.LINK && !apiInvite) {
+      return new ValidationError("Invalid invite method")
+    }
 
     // The format check lets a tag through as an email name. The address goes into
     // messages and records that people open.
@@ -118,12 +121,15 @@ export const createInvite = async ({
       tokenHash,
       inviterId: accountId,
       ...(apiKeyId ? { apiKeyId } : {}),
-      status: InviteStatus.PENDING,
+      ...(method === InviteMethod.LINK ? { linkToken: token } : {}),
+      // Nothing to send for a link, so it is ready as soon as it is stored.
+      status: method === InviteMethod.LINK ? InviteStatus.SENT : InviteStatus.PENDING,
       createdAt: new Date(),
       expiresAt,
     })
 
     await invite.save()
+    if (method === InviteMethod.LINK) return toInvite(invite)
 
     // Send notification with username
     const senderName = inviterAccount.username || "A friend"
@@ -152,8 +158,8 @@ export const createInvite = async ({
   }
 }
 
-// Asking again for the same person returns the invite they already have, sends
-// nothing and uses none of the daily limit. The id is the only way to the wallet
+// Asking again for the same person returns the invite they already have, with the
+// same link, and uses none of the daily limit. The id is the only way to the wallet
 // to pay, so a business whose first request timed out must be able to get it back,
 // also after the person has accepted.
 const findApiInviteToReturn = ({
@@ -170,6 +176,8 @@ const findApiInviteToReturn = ({
     $or: [
       { status: InviteStatus.ACCEPTED },
       {
+        // An open one is only of use with its link.
+        method: InviteMethod.LINK,
         status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
         expiresAt: { $gt: new Date() },
       },
@@ -183,4 +191,5 @@ const toInvite = (invite: InviteRecord & { _id: { toString(): string } }) => ({
   status: invite.status,
   createdAt: invite.createdAt,
   expiresAt: invite.expiresAt,
+  link: invite.linkToken ? buildInviteLink(invite.linkToken) : undefined,
 })

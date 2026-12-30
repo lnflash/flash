@@ -30,6 +30,7 @@ jest.mock("@services/mongoose", () => ({
 
 const mockSendInviteNotification = jest.fn()
 jest.mock("@services/notifications/invite", () => ({
+  buildInviteLink: (token: string) => `https://invite.test/${token}`,
   sendInviteNotification: (args: unknown) => mockSendInviteNotification(args),
 }))
 
@@ -236,6 +237,17 @@ describe("createInvite", () => {
     expect(mockSave).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps links for partners", async () => {
+    const result = await createInvite({
+      accountId: ACCOUNT_ID,
+      contact: "+18765550100",
+      method: InviteMethod.LINK,
+    })
+    expect((result as ValidationError).message).toBe("Invalid invite method")
+    expect(mockCreateRateLimit).not.toHaveBeenCalled()
+    expect(mockSave).not.toHaveBeenCalled()
+  })
+
   it("falls back to 'A friend' when the inviter has no username", async () => {
     okLimits()
     mockFindOne.mockResolvedValue(null)
@@ -261,7 +273,7 @@ describe("createInvite with an API key", () => {
     createInvite({
       accountId: ACCOUNT_ID,
       contact: PHONE,
-      method: InviteMethod.WHATSAPP,
+      method: InviteMethod.LINK,
       apiKeyId: API_KEY_ID,
       ...overrides,
     })
@@ -271,7 +283,7 @@ describe("createInvite with an API key", () => {
   const mockEarlierInvite = (earlier: unknown) =>
     mockFindOne.mockReturnValueOnce({ sort: jest.fn().mockResolvedValue(earlier) })
 
-  const expectNothingSent = () => {
+  const expectNothingCreated = () => {
     expect(mockApiCreateRateLimit).not.toHaveBeenCalled()
     expect(mockTargetRateLimit).not.toHaveBeenCalled()
     expect(mockSave).not.toHaveBeenCalled()
@@ -290,24 +302,30 @@ describe("createInvite with an API key", () => {
     mockAccountFindById.mockResolvedValue({ username: "acme" })
   })
 
-  it.each([InviteStatus.SENT, InviteStatus.ACCEPTED])(
-    "gives back the %s invite when asked again, and sends nothing",
-    async (status) => {
+  it.each([
+    [InviteStatus.SENT, "first-token", "https://invite.test/first-token"],
+    [InviteStatus.ACCEPTED, undefined, undefined],
+  ])(
+    "gives back the %s invite when asked again, with the link it had",
+    async (status, linkToken, link) => {
       mockFindOne.mockReset()
       mockEarlierInvite({
         _id: { toString: () => "first-invite-id" },
         contact: PHONE,
-        method: InviteMethod.WHATSAPP,
+        method: InviteMethod.LINK,
         status,
         tokenHash: "token-hash",
+        linkToken,
         createdAt: new Date(),
         expiresAt: new Date(),
       })
 
       const result = await createWithKey()
       expect(result).toMatchObject({ id: "first-invite-id", contact: PHONE, status })
+      expect((result as { link?: string }).link).toBe(link)
       expect(result).not.toHaveProperty("tokenHash")
-      expectNothingSent()
+      expect(result).not.toHaveProperty("linkToken")
+      expectNothingCreated()
 
       // only its own API invites, and only ones still open or accepted
       expect(mockFindOne).toHaveBeenCalledWith({
@@ -317,6 +335,7 @@ describe("createInvite with an API key", () => {
         $or: [
           { status: InviteStatus.ACCEPTED },
           {
+            method: InviteMethod.LINK,
             status: { $in: [InviteStatus.PENDING, InviteStatus.SENT] },
             expiresAt: { $gt: expect.any(Date) },
           },
@@ -332,19 +351,29 @@ describe("createInvite with an API key", () => {
     })
     expect(result).toBeInstanceOf(ValidationError)
     expect(mockStrike).not.toHaveBeenCalled()
-    expectNothingSent()
+    expectNothingCreated()
   })
 
-  it("sends the invite and records which key sent it", async () => {
+  it("returns the link, sends nothing and records which key made the invite", async () => {
+    const token = "t".repeat(40)
     const result = await createWithKey()
 
-    expect(result).toMatchObject({ contact: PHONE, status: InviteStatus.SENT })
+    expect(result).toMatchObject({
+      contact: PHONE,
+      status: InviteStatus.SENT,
+      link: `https://invite.test/${token}`,
+    })
     expect(inviteRepo).toHaveBeenCalledWith(
-      expect.objectContaining({ inviterId: ACCOUNT_ID, apiKeyId: API_KEY_ID }),
+      expect.objectContaining({
+        inviterId: ACCOUNT_ID,
+        apiKeyId: API_KEY_ID,
+        status: InviteStatus.SENT,
+        linkToken: token,
+        tokenHash: "token-hash",
+      }),
     )
-    expect(mockSendInviteNotification).toHaveBeenCalledWith(
-      expect.objectContaining({ contact: PHONE, senderName: "acme" }),
-    )
+    expect(mockSave).toHaveBeenCalledTimes(1)
+    expect(mockSendInviteNotification).not.toHaveBeenCalled()
   })
 
   it("counts against the partner's own daily limit, not the app's", async () => {
@@ -360,33 +389,37 @@ describe("createInvite with an API key", () => {
     mockApiCreateRateLimit.mockResolvedValue(new Error("limited"))
     const result = await createWithKey()
     expect((result as ValidationError).message).toBe("Daily invite limit exceeded")
-    expect(mockSendInviteNotification).not.toHaveBeenCalled()
+    expect(mockSave).not.toHaveBeenCalled()
   })
 
   it("still limits how often one person is invited", async () => {
     mockTargetRateLimit.mockResolvedValue(new Error("limited"))
     const result = await createWithKey()
     expect(result).toBeInstanceOf(ValidationError)
-    expect(mockSendInviteNotification).not.toHaveBeenCalled()
+    expect(mockSave).not.toHaveBeenCalled()
   })
 
   it("refuses an account that is not an approved partner", async () => {
     mockApiDailyLimit.mockReturnValue(undefined)
     const result = await createWithKey()
     expect((result as ValidationError).message).toMatch(/not set up to send invites/)
-    expectNothingSent()
+    expectNothingCreated()
   })
 
-  it("refuses an email invite", async () => {
-    const result = await createWithKey({ contact: EMAIL, method: InviteMethod.EMAIL })
-    expect((result as ValidationError).message).toMatch(/need a phone number/)
-    expectNothingSent()
+  it.each([
+    [InviteMethod.EMAIL, EMAIL],
+    [InviteMethod.SMS, PHONE],
+    [InviteMethod.WHATSAPP, PHONE],
+  ])("refuses %s: Flash sends nothing for a partner", async (method, contact) => {
+    const result = await createWithKey({ contact, method })
+    expect((result as ValidationError).message).toMatch(/use LINK with a phone number/)
+    expectNothingCreated()
   })
 
   it("refuses an account with no username to sign the invite", async () => {
     mockAccountFindById.mockResolvedValue({ username: undefined })
     const result = await createWithKey()
     expect((result as ValidationError).message).toMatch(/Set a username/)
-    expectNothingSent()
+    expectNothingCreated()
   })
 })

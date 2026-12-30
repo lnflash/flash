@@ -15,10 +15,11 @@ import { countriesForCallingCode } from "@domain/users/phone-regions"
 /**
  * Whether this account may send this invite with an API key, and how many a day.
  *
- * Phone invites only. An invited person is paid on the strength of the invite, and
- * only a phone invite is tied to the person: it can be accepted by the account
- * that verified that number and no other. An email invite is accepted by whoever
- * opens the link.
+ * Links to a phone number only. An invited person is paid on the strength of the
+ * invite, and only a phone invite is tied to the person: it can be accepted by the
+ * account that verified that number and no other. An email invite is accepted by
+ * whoever opens the link. The partner sends the link: Flash has no text message or
+ * WhatsApp sender for invites, and a partner's own number is known to its people.
  */
 export const checkApiInvite = ({
   accountId,
@@ -36,14 +37,14 @@ export const checkApiInvite = ({
     )
   }
 
-  if (method !== InviteMethod.SMS && method !== InviteMethod.WHATSAPP) {
+  if (method !== InviteMethod.LINK) {
     return new ValidationError(
-      "Invites sent through the API need a phone number: use SMS or WHATSAPP",
+      "Flash doesn't send invites made through the API: use LINK with a phone number, and send the link yourself",
     )
   }
 
-  // An invite to a number that can't sign up is a message paid for nothing, so
-  // the rules here are those of sign-up (request-code.ts, attachable-phone.ts).
+  // A number that can't sign up can't accept, so the rules here are those of
+  // sign-up (request-code.ts, attachable-phone.ts).
   // Some numbers in service, such as +1 738, have no country in the metadata and
   // count as every country with that calling code.
   const phone = parsePhoneNumberFromString(contact)
@@ -62,15 +63,17 @@ export const checkApiInvite = ({
     return new ValidationError(`Write this phone number as ${phone.number}`)
   }
 
-  const channel =
-    method === InviteMethod.WHATSAPP ? ChannelType.Whatsapp : ChannelType.Sms
-  const canSignUp = countries.every((countryCode) =>
-    isAuthChannelSupportedForCountry({
-      countryCode,
-      channel,
-      blockedSmsCountries: getSmsAuthBlockedCountries(),
-      blockedWhatsAppCountries: getWhatsAppAuthBlockedCountries(),
-    }),
+  // The person picks how to get their sign-up code, so one open way is enough. It
+  // has to be open for every country the number may belong to, as at sign-up.
+  const canSignUp = [ChannelType.Sms, ChannelType.Whatsapp].some((channel) =>
+    countries.every((countryCode) =>
+      isAuthChannelSupportedForCountry({
+        countryCode,
+        channel,
+        blockedSmsCountries: getSmsAuthBlockedCountries(),
+        blockedWhatsAppCountries: getWhatsAppAuthBlockedCountries(),
+      }),
+    ),
   )
   if (!canSignUp) {
     return new ValidationError("Flash can't sign up phone numbers from this country")

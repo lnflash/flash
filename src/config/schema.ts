@@ -1441,8 +1441,8 @@ export const configSchema = {
       },
     },
     // Accounts that may send invites with an API key, and how many a day. Nobody
-    // by default. Each invite is a text message we pay for, sent to a stranger in
-    // our name, so a partner is approved here by us, not by a setting it can reach.
+    // by default. An invite brings a stranger to our sign-up page on the partner's
+    // word, so a partner is approved here by us, not by a setting it can reach.
     //
     // Same order as nostrAccountsEndpoint below: every pod must run an image that
     // has this entry before the yaml may name the key, and the key comes out of

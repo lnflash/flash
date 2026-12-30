@@ -18,7 +18,7 @@ const resolveCreate = (sessionId: string | undefined) => {
   }
   return mutation.resolve(
     null,
-    { input: { contact: "+18765550100", method: "WHATSAPP" } },
+    { input: { contact: "+18765550100", method: "LINK" } },
     { domainAccount: { id: ACCOUNT_ID }, sessionId },
     undefined as never,
   )
@@ -37,6 +37,19 @@ describe("createInvite resolver", () => {
     expect(mockCreateInvite).toHaveBeenCalledWith(
       expect.objectContaining({ accountId: ACCOUNT_ID, apiKeyId: "8e8b4f60" }),
     )
+  })
+
+  it("hands the partner the link to send", async () => {
+    const link = "https://getflash.io/invite?token=abc"
+    mockCreateInvite.mockResolvedValue({
+      id: "invite-1",
+      createdAt: new Date(),
+      expiresAt: new Date(),
+      link,
+    })
+    const result = await resolveCreate("apikey:8e8b4f60")
+    expect(result.errors).toEqual([])
+    expect(result.invite).toMatchObject({ id: "invite-1", link })
   })
 
   it("passes no key id for a person in the app", async () => {

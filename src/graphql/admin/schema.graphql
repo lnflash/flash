@@ -388,6 +388,11 @@ type InitiationViaOnChain {
 
 enum InviteMethod {
   EMAIL
+
+  """
+  API keys only. Flash sends nothing: `createInvite` returns the link for you to send.
+  """
+  LINK
   SMS
   WHATSAPP
 }
