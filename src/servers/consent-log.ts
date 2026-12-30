@@ -212,8 +212,16 @@ const redactCardVariables = (body: unknown): unknown => {
 const SESSION_TOKEN = /ory_st_[a-zA-Z0-9_-]+/g
 const TOKEN_KEYS = new Set(["authtoken"])
 
+// A login code or password is as good as a token while it lasts, and a fixed one lasts.
+// Masked by key at any depth, and in text: a literal in the query, or string-typed
+// variables. `code: $code` and `$code: OneTimeAuthCode!` in a query are left readable.
+const CODE_KEYS = new Set(["code", "totpcode", "password"])
+const CODE_IN_TEXT = /\b((?:totp)?code|password)(\\*"?\s*:\s*)(?:(?:\\*")+[^"\\]*|\d+)/gi
+
 const maskTokens = (value: unknown, depth = 0): unknown => {
-  if (typeof value === "string") return value.replace(SESSION_TOKEN, "[token]")
+  if (typeof value === "string") {
+    return value.replace(SESSION_TOKEN, "[token]").replace(CODE_IN_TEXT, '$1$2"[code]')
+  }
   if (typeof value !== "object" || value === null || Buffer.isBuffer(value)) return value
   if (depth > MAX_DEPTH) return "[nested too deep to check]"
   if (Array.isArray(value)) {
@@ -221,10 +229,12 @@ const maskTokens = (value: unknown, depth = 0): unknown => {
     return items.some((item, i) => item !== value[i]) ? items : value
   }
   const entries = Object.entries(value as Record<string, unknown>)
-  const masked = entries.map(([key, item]) => [
-    key,
-    TOKEN_KEYS.has(key.toLowerCase()) ? "[token]" : maskTokens(item, depth + 1),
-  ])
+  const maskEntry = (key: string, item: unknown): unknown => {
+    if (TOKEN_KEYS.has(key.toLowerCase())) return "[token]"
+    if (CODE_KEYS.has(key.toLowerCase())) return "[code]"
+    return maskTokens(item, depth + 1)
+  }
+  const masked = entries.map(([key, item]) => [key, maskEntry(key, item)])
   return masked.some(([, item], i) => item !== entries[i][1])
     ? Object.fromEntries(masked)
     : value
@@ -239,8 +249,8 @@ export const redactUrlForLog = (url: string | undefined): string | undefined =>
 // rule above as it is; drops the card webhook body entirely (a signed provider event); and
 // replaces a GraphQL body's `variables` when any key inside them is a sensitive one (the
 // start mutation's `legalName`) or the query or operation name is a card operation. Batched
-// GraphQL bodies are checked entry by entry. Session tokens are masked in every body. A
-// body with nothing to hide comes back unchanged.
+// GraphQL bodies are checked entry by entry. Session tokens, login codes and passwords are
+// masked in every body. A body with nothing to hide comes back unchanged.
 export const redactBodyForLog = (
   req: { originalUrl?: string; url?: string },
   res: { locals?: { consentLogIp?: unknown } },
