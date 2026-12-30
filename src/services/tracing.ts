@@ -243,15 +243,27 @@ const SENSITIVE_ATTRIBUTE_LEAF =
   /(^|\.)(legalName|fullName|birthDate|identifier|panEmbedUrl|kycUrl)$/i
 // With allowValues the query text keeps inline literals: an inline legal name would ride in
 // `graphql.source`.
-const SENSITIVE_SOURCE = /\blegalName\s*:\s*"/i
+const SENSITIVE_SOURCE = /\b(legalName|(?:totp)?code|password|authToken)\s*:\s*["\d]/i
+// Login codes, passwords and session tokens, in request variables and function arguments
+// only: a bare `code` elsewhere is an error code or a status, which has to stay readable.
+const CREDENTIAL_ATTRIBUTE =
+  /^(graphql\.variables|code\.function\.params)\.(.*\.)?(code|totpCode|password|authToken)$/i
 // A coercion error echoes the variable's value: `Variable "$input" got invalid value { legalName: … }`.
-const ERROR_MESSAGE_ATTRIBUTE = /^graphql\.error(\.\d+)?\.message$/
+// recordGqlErrors and recordException copy that text to several attributes and to the span's
+// exception event, so all of them are checked.
+const GRAPHQL_ERROR_MESSAGE = /^graphql\.error(\.\d+)?\.message$/
+const ERROR_TEXT_ATTRIBUTE =
+  /^((graphql\.(data\.)?)?error(\.\d+)?(\.original)?\.message|exception\.(message|stacktrace))$/
+const ECHOES_A_VALUE = /invalid value/i
+const SENSITIVE_IN_ERROR = /\b(legalName|(?:totp)?code|password|authToken)"?\s*:/i
 export const REDACTED_ATTRIBUTE = "[redacted]"
 
 export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
   for (const key of Object.keys(attributes)) {
     const value = attributes[key]
-    if (SENSITIVE_ATTRIBUTE_LEAF.test(key) && value !== undefined && value !== null) {
+    const sensitiveKey =
+      SENSITIVE_ATTRIBUTE_LEAF.test(key) || CREDENTIAL_ATTRIBUTE.test(key)
+    if (sensitiveKey && value !== undefined && value !== null) {
       if (typeof value !== "boolean") attributes[key] = REDACTED_ATTRIBUTE
     } else if (
       key === "graphql.source" &&
@@ -260,9 +272,11 @@ export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
     ) {
       attributes[key] = REDACTED_ATTRIBUTE
     } else if (
-      ERROR_MESSAGE_ATTRIBUTE.test(key) &&
       typeof value === "string" &&
-      /legalName/i.test(value)
+      ((GRAPHQL_ERROR_MESSAGE.test(key) && /legalName/i.test(value)) ||
+        (ERROR_TEXT_ATTRIBUTE.test(key) &&
+          ECHOES_A_VALUE.test(value) &&
+          SENSITIVE_IN_ERROR.test(value)))
     ) {
       attributes[key] = REDACTED_ATTRIBUTE
     }
@@ -272,6 +286,9 @@ export const scrubSensitiveSpanAttributes = (attributes: Attributes): void => {
 export class SpanProcessorWrapper extends SimpleSpanProcessor {
   onEnd(span: ReadableSpan) {
     scrubSensitiveSpanAttributes(span.attributes as Attributes)
+    for (const event of span.events ?? []) {
+      if (event.attributes) scrubSensitiveSpanAttributes(event.attributes)
+    }
     super.onEnd(span)
   }
 
